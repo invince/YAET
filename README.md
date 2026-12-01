@@ -14,6 +14,8 @@ One command downloads the latest AppImage, registers it in the application menu,
 curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install.sh | bash
 ```
 
+Prebuilt installer packages (`.exe`, `.AppImage`, `.deb`, `.dmg`/`.zip`) are published at https://github.com/invince/YAET-RELEASE.
+
 On servers without a display, prefer the `.deb` release (AppImage needs FUSE) and follow [docs/headless-cli.md](docs/headless-cli.md) for the headless bootstrap (`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`).
 
 ## Key Features

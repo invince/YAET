@@ -235,6 +235,8 @@ Linux 用户只需运行以下命令即可下载最新 AppImage 并集成到桌�
 curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install.sh | bash
 ```
 
+预编译安装包（`.exe`、`.AppImage`、`.deb`、`.dmg`/`.zip`）发布在 https://github.com/invince/YAET-RELEASE。
+
 无显示器的服务器请用 `.deb` 包，并按 [docs/headless-cli.md](docs/headless-cli.md) 做无头初始化（`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`）。
 
 3. **重新编译原生模块**（安装失败时执行）
