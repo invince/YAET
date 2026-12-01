@@ -117,8 +117,78 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
 - **Tools (8)**: `ssh_execute`, `ssh_sudo_execute`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `local_execute`, `yaet_profiles`
-- **Credential resolution**: supports YAET profile names (resolved from encrypted store) or manual host/username/password
+- **Credential resolution**: name a YAET profile (`profileName`) and the server resolves host/port/username/password/key from the encrypted store — the agent never handles credentials. Manual `host/username/password` is still accepted for one-off hosts
+- **Zero-credential prompts**: an agent can be given full SSH/SCP/SFTP reach and still never receive an address, a login or a password — see [Credentials never enter the agent's context](#-credentials-never-enter-the-agents-context-profilename)
 - **Tested with**: Hermes agent ✅
+
+#### 🔐 Credentials never enter the agent's context (`profileName`)
+
+Every `ssh_*` / `scp_*` tool takes a `profileName` in place of `host` + `username` + `password`. The MCP server decrypts `~/.yaet/profiles.json` / `secrets.json` with the master key **inside the YAET process**, resolves the profile, and passes the raw connection config straight to the SSH/SFTP connector. The agent sees neither the address, the login, nor the password — it only ever names a profile, and those names are the only identity `yaet_profiles` will hand out.
+
+| | Manual credentials | `profileName` |
+|---|---|---|
+| What the model has to supply | host, username, password | a profile name |
+| What ends up in chat / tool-call transcripts | all of it, permanently | the name only |
+| What ends up in agent logs, MCP stderr, provider request logs | the password | nothing secret |
+| Rotation | edit every prompt, config and script | rotate once in YAET, nothing else changes |
+| Blast radius of a prompt injection or a logged session | attacker gets working credentials | there is no credential in the context to leak |
+
+Setup is one-time and happens outside the agent: add each host once as an SSH profile in the YAET app (those profiles are exactly what `yaet_profiles` lists). No prompt, script or config ever needs to know the credential.
+
+**1. Discover — names only.** `yaet_profiles` is deliberately lossy: `id` + `name`, never host, port, auth type or secret.
+
+```jsonc
+// tools/call → yaet_profiles
+[
+  { "id": "ubnp049d86", "name": "DGX" },
+  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc" },
+  { "id": "2gfpr9pxe8l", "name": "00_k3s" }
+]
+```
+
+**2. Execute — one argument.** Same `hostname` command, two ways:
+
+```jsonc
+// ❌ the whole credential lives in the transcript from now on
+{ "name": "ssh_execute", "arguments": {
+    "host": "10.0.0.12", "port": 22, "username": "root",
+    "password": "<password>",
+    "command": "hostname" } }
+
+// ✅ the agent knows a name, the server knows the credential
+{ "name": "ssh_execute", "arguments": {
+    "profileName": "0 PVE Nuc",
+    "command": "hostname" } }
+```
+
+**3. Escalate — still no password.** `ssh_sudo_execute` reuses the profile's stored password for `sudo -S`; there is no password argument to leak, and the password never appears in `ps`, in the command string or in the transcript.
+
+```jsonc
+{ "name": "ssh_sudo_execute", "arguments": {
+    "profileName": "DGX",
+    "command": "systemctl restart nginx" } }
+// → runs as root, agent receives stdout only
+```
+
+**4. Move files — same contract, no path to the credential.**
+
+```jsonc
+{ "name": "scp_write_file", "arguments": {
+    "profileName": "00_k3s",
+    "path": "/tmp/app.yaml",
+    "content": "…file body…",
+    "overwrite": true } }
+```
+
+Because the credential stays inside YAET, an MCP tool-call transcript, an agent session log or a CI log can be pasted into a ticket or a chat with a vendor and contains no access data. This is also what makes it safe to connect an agent to a lot of machines at once: the agent's reach is defined by the profiles you created in the GUI, and revoking one profile revokes the agent's access immediately — no prompt, config or re-deploy involved.
+
+**Edges worth knowing**
+
+- `profileName` matches an exact name first, then a unique prefix (`"DG"` → `"DGX"`). An ambiguous prefix is an error listing the candidates (`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`); it never guesses.
+- When `profileName` is given, `host` / `username` / `password` are ignored — the profile wins.
+- Manual `host/username/password` remains for hosts you have not added yet, but the password then *does* live in the agent's context. The secure path is to add a profile.
+- Masking stops at the credential boundary: command **output** still comes back to the agent, so do not `cat` secret files through these tools.
+- The master key itself is never an MCP argument. The server resolves it in-process, in this order: `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring (see the two scenarios below).
 
 **ACP Server (Agent Communication Protocol)**:
 - **Standalone mode**: run `npm run acp` to start an ACP server via stdin/stdout

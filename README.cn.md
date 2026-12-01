@@ -123,8 +123,78 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **无头启动参数**：被 agent 拉起时（无显示器）需加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
 - **工具（8 个）**：`ssh_execute`、`ssh_sudo_execute`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`local_execute`、`yaet_profiles`
-- **凭据解析**：支持 YAET 配置文件名（从加密存储解析）或手动传入 host/username/password
+- **凭据解析**：只传 YAET 配置名（`profileName`），服务器自己从加密库里解析 host/port/username/password/key —— agent 全程不接触凭据。手动 `host/username/password` 仍保留，用于临时主机
+- **零凭据提示词**：可以把完整的 SSH/SCP/SFTP 能力交给 agent，而它永远拿不到地址、登录名和密码 —— 见下方 [凭据永不进入 agent 上下文](#-凭据永不进入-agent-上下文profilename)
 - **已验证**：Hermes agent ✅
+
+#### 🔐 凭据永不进入 agent 上下文（`profileName`）
+
+所有 `ssh_*` / `scp_*` 工具都支持用 `profileName` 代替 `host` + `username` + `password`。MCP 服务器在 **YAET 进程内部**用主密钥解密 `~/.yaet/profiles.json` / `secrets.json`，解析出该配置，再把连接参数直接交给 SSH/SFTP 连接器。agent 看不到地址、看不到登录名、也看不到密码——它只会说出一个配置名，而 `yaet_profiles` 输出里也只有这些名字。
+
+| | 手动传凭据 | `profileName` |
+|---|---|---|
+| 模型需要提供什么 | host、username、password | 一个配置名 |
+| 聊天记录 / 工具调用记录里留下什么 | 全部，且永久 | 只有名字 |
+| agent 日志、MCP stderr、服务商请求日志里留下什么 | 密码 | 无任何机密 |
+| 轮换密码 | 改每一处 prompt、配置、脚本 | 在 YAET 里改一次，其它都不用动 |
+| 提示词注入或会话日志泄露的后果 | 攻击者拿到可用凭据 | 上下文里根本没有凭据可偷 |
+
+配置只需做一次，而且是在 agent 之外完成的：在 YAET 应用里把每台主机加成一条 SSH 配置（`yaet_profiles` 列出的就是这些配置）。任何 prompt、脚本、配置都不需要知道凭据。
+
+**1. 发现 —— 只给名字。** `yaet_profiles` 是刻意做成「有损」的：只返回 `id` + `name`，不含 host、端口、认证方式，更不含密钥。
+
+```jsonc
+// tools/call → yaet_profiles
+[
+  { "id": "ubnp049d86", "name": "DGX" },
+  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc" },
+  { "id": "2gfpr9pxe8l", "name": "00_k3s" }
+]
+```
+
+**2. 执行 —— 一个参数。** 同样跑 `hostname`，两种写法：
+
+```jsonc
+// ❌ 整条凭据从此留在记录里
+{ "name": "ssh_execute", "arguments": {
+    "host": "10.0.0.12", "port": 22, "username": "root",
+    "password": "<password>",
+    "command": "hostname" } }
+
+// ✅ agent 只认识名字，服务器认识凭据
+{ "name": "ssh_execute", "arguments": {
+    "profileName": "0 PVE Nuc",
+    "command": "hostname" } }
+```
+
+**3. 提权 —— 依然没有密码。** `ssh_sudo_execute` 复用配置里存的密码做 `sudo -S`，没有密码参数可泄露，密码也不会出现在 `ps`、命令串或记录里。
+
+```jsonc
+{ "name": "ssh_sudo_execute", "arguments": {
+    "profileName": "DGX",
+    "command": "systemctl restart nginx" } }
+// → 以 root 执行，agent 只拿到 stdout
+```
+
+**4. 传文件 —— 同样的契约，摸不到凭据。**
+
+```jsonc
+{ "name": "scp_write_file", "arguments": {
+    "profileName": "00_k3s",
+    "path": "/tmp/app.yaml",
+    "content": "…文件内容…",
+    "overwrite": true } }
+```
+
+凭据留在 YAET 内部，所以 MCP 工具调用记录、agent 会话日志、CI 日志都可以直接贴进工单或发给第三方，里面没有任何访问数据。这也是敢把一个 agent 同时接到一堆机器上的原因：agent 能碰到的范围就是你在图形界面里建的那些配置，删掉一个配置，agent 的访问权立刻失效——不用改 prompt、不用改配置、不用重新部署。
+
+**几个边界**
+
+- `profileName` 先精确匹配，再唯一前缀匹配（`"DG"` → `"DGX"`）；前缀有歧义直接报错并列出候选（`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`），不会瞎猜。
+- 传了 `profileName` 后，`host` / `username` / `password` 一律忽略——配置优先。
+- 手动 `host/username/password` 仍可用于还没建配置的主机，但那样密码**确实**会进入 agent 上下文。安全做法是建一个配置。
+- 脱敏止步于凭据边界：命令的**输出**依然会回到 agent，所以别用这些工具去 `cat` 密钥文件。
+- 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
 
 **ACP 服务器 (Agent Communication Protocol)**：
 - **独立模式**：运行 `npm run acp` 启动 ACP 服务器（stdin/stdout）
