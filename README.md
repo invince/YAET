@@ -6,12 +6,26 @@ English | [Chinese](./README.cn.md)
 
 YAET is a comprehensive remote connection and management tool built with Angular and Electron. It provides a unified interface for managing remote servers, executing commands, transferring files, and accessing remote desktops — all from a single application.
 
-## Quick Install (Linux)
+## Quick Install
 
-One command downloads the latest AppImage, registers it in the application menu, and installs the `yaet` headless CLI shim:
+One command downloads the latest release and installs the app plus the `yaet` headless CLI shim.
+
+**Linux** — installs the AppImage, a desktop entry, and `yaet`:
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install.sh | bash
+```
+
+**macOS** — installs the `.app` to `/Applications` (or `~/Applications`) and `yaet`:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install-macos.sh | bash
+```
+
+**Windows** — runs the NSIS installer silently and puts `yaet.cmd` on your user PATH (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/invince/YAET/master/install.ps1 | iex
 ```
 
 Prebuilt installer packages (`.exe`, `.AppImage`, `.deb`, `.dmg`/`.zip`) are published at https://github.com/invince/YAET-RELEASE.
@@ -246,13 +260,9 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
    npm install
    ```
 
-### Quick Install (Linux)
+### Quick Install
 
-For Linux users who just want to use the application, you can use the following command to download the latest AppImage and integrate it into your desktop environment:
-
-```bash
-curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install.sh | bash
-```
+Prefer a prebuilt release? On Linux, macOS, and Windows, run the matching one-line installer from [Quick Install](#quick-install) above — no build toolchain required.
 
 3. **Rebuild native modules** (if installation fails)
    ```bash

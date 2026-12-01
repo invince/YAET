@@ -4,6 +4,7 @@
  * Migrated from src-electron/runtime/connectors/terminal/telnet.js
  */
 const { Telnet } = require('telnet-client');
+const { StringDecoder } = require('string_decoder');
 const { ProxyService } = require('../../../src-electron/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
 
@@ -14,6 +15,9 @@ class TelnetSession extends TerminalRuntimeApi {
     this._initialConfig = config || null;
     this.client = null;
     this._connected = false;
+    // TCP chunks can split a multi-byte UTF-8 char; keep the partial bytes
+    // across events instead of decoding each chunk independently.
+    this._decoder = new StringDecoder('utf8');
   }
 
   async connect(options = {}) {
@@ -43,7 +47,7 @@ class TelnetSession extends TerminalRuntimeApi {
     this.log.info('Telnet connection established');
 
     this.client.on('data', (data) => {
-      this.emit('output', { data: data.toString() });
+      this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
     });
 
     this.client.on('close', () => {

@@ -1,3 +1,4 @@
+const { StringDecoder } = require('string_decoder');
 const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
 
 class SerialSession extends TerminalRuntimeApi {
@@ -7,6 +8,9 @@ class SerialSession extends TerminalRuntimeApi {
     this._initialConfig = config || null;
     this.port = null;
     this._connected = false;
+    // Serial delivers raw byte chunks; decode incrementally so a multi-byte
+    // UTF-8 char split across reads is not mangled.
+    this._decoder = new StringDecoder('utf8');
   }
 
   async connect(options = {}) {
@@ -42,7 +46,7 @@ class SerialSession extends TerminalRuntimeApi {
         this.log.info(`Serial port ${config.path} opened successfully`);
 
         this.port.on('data', (data) => {
-          this.emit('output', { data: data.toString('utf-8') });
+          this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
         });
 
         this.port.on('close', () => {

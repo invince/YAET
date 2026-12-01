@@ -5,6 +5,7 @@
  * References core services via relative paths from plugins/ directory.
  */
 const { Client } = require('ssh2');
+const { StringDecoder } = require('string_decoder');
 const { ProxyService } = require('../../../src-electron/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
 const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
@@ -115,6 +116,10 @@ class SshTerminalSession extends TerminalRuntimeApi {
     this._connected = false;
     this._knownHosts = null;
     this._metricsCpuPrev = null;
+    // SSH delivers raw TCP chunks; a multi-byte UTF-8 char can straddle two
+    // chunks, so a plain per-chunk toString() corrupts CJK/emoji during heavy
+    // output. StringDecoder carries the partial bytes across writes.
+    this._decoder = new StringDecoder('utf8');
   }
 
   _knownHostsSvc() {
@@ -232,7 +237,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
           }
 
           stream.on('data', (data) => {
-            this.emit('output', { data: data.toString() });
+            this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
           });
 
           if (rows && cols) {

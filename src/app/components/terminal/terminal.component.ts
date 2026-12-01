@@ -176,7 +176,11 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
       } else {
         navigator.clipboard.readText()
           .then(text => {
-            this.electron.sendTerminalInput(this.session.id, text);
+            // Route through xterm so bracketed-paste wrapping, newline
+            // normalization and the onData pipeline all apply — injecting
+            // raw text straight into the pty makes multi-line pastes execute
+            // line by line and desyncs the cursor/line editor.
+            this.xtermUnderlying?.paste(text);
           })
       }
     };

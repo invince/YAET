@@ -227,12 +227,26 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
    npm install
    ```
 
-### 快速安装（Linux）
+### 快速安装
 
-Linux 用户只需运行以下命令即可下载最新 AppImage 并集成到桌面环境（同时安装 `yaet` 无头 CLI）：
+一条命令即可下载最新版本并安装应用与 `yaet` 无头 CLI。
+
+**Linux** — 下载 AppImage、注册桌面菜单并安装 `yaet`：
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install.sh | bash
+```
+
+**macOS** — 把 `.app` 安装到 `/Applications`（不可写时用 `~/Applications`）并安装 `yaet`：
+
+```bash
+curl -sSL https://raw.githubusercontent.com/invince/YAET/master/install-macos.sh | bash
+```
+
+**Windows** — 静默运行 NSIS 安装包，并把 `yaet.cmd` 加入用户 PATH（PowerShell）：
+
+```powershell
+irm https://raw.githubusercontent.com/invince/YAET/master/install.ps1 | iex
 ```
 
 预编译安装包（`.exe`、`.AppImage`、`.deb`、`.dmg`/`.zip`）发布在 https://github.com/invince/YAET-RELEASE。
