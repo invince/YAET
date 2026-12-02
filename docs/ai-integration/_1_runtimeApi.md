@@ -1,7 +1,7 @@
 # Phase 1: Runtime API Layer
 
 > Extract business logic from Electron IPC handlers into an Electron-free Runtime layer.
-> Last updated: 2026-09-05
+> Last updated: 2026-12-02
 
 ---
 
@@ -12,7 +12,7 @@ Electron UI / AI Agent / MCP Client / ACP Agent
     |
 Adapter Layer (one per protocol)
     |--- adapter/ipc/          - Electron IPC (UI)
-    |--- adapter/ai/           - AI Chat (function calling loop, 36 tools)
+    |--- adapter/ai/           - Electron AI Chat (function calling loop, 36 built-in tools)
     |--- src-protocol/mcp/     - MCP Server (stdio)
     |--- src-protocol/acp/     - ACP Server (stdin/stdout)
     |
@@ -123,7 +123,7 @@ toolDefinitions.js       -- 36 tool definitions + executeTool dispatcher
 functionLoop.js          -- Recursive function calling loop (max 10 depth)
 ```
 
-### AI Tools (36)
+### Built-in AI Chat Tools (36)
 
 | Category | Tools |
 |----------|-------|
@@ -135,6 +135,8 @@ functionLoop.js          -- Recursive function calling loop (max 10 depth)
 | **Session** | `session_list`, `session_read`, `terminal_open`, `session_write` |
 
 Tools for the same operation across protocols (scp/ftp/samba) share a single implementation via switch fall-through.
+
+The 36-tool table above describes the Electron built-in AI Chat dispatcher only. Standalone protocol servers expose separate tool surfaces: MCP exposes 24 protocol tools and ACP exposes 11 protocol tools. See `AI-Integration.md` for protocol tool contracts.
 
 ---
 
@@ -179,18 +181,27 @@ src-protocol/
 ├── cli.js                     -- Unified CLI entry point
 ├── common/
 │   ├── credentialResolver.js  -- Decrypt YAET profiles/secrets from ~/.yaet/
+│   ├── execDetached.js        -- Shared MCP/ACP background exec, pid tracking, offset reads, kill
+│   ├── execShared.js          -- Shared local/SSH/sudo command helpers and result envelopes
+│   ├── headlessTunnelRuntime.js -- Lazily created TunnelService for headless MCP/ACP runtimes
 │   ├── masterKey.js           -- Master key resolution (--master-key > env > file > keyring)
+│   ├── pathUtil.js            -- Remote path normalization, parent/base joins, absolute checks
+│   ├── sshPool.js             -- Short-lived authenticated SSH connection reuse with fingerprint invalidation
+│   ├── sessionAttach.js       -- Shared MCP/ACP PTY session attach/send/read/close/list tools
+│   ├── toolResult.js          -- Shared exec-result envelope and `YAET_MCP_MAX_OUTPUT_BYTES` output caps
 │   └── logger.js              -- Standalone logger (no Electron)
 ├── mcp/
-│   ├── server.js               -- MCP Server (JSON-RPC 2.0, stdio)
-│   ├── index.js                -- MCP bootstrap
+│   ├── server.js              -- MCP Server (JSON-RPC 2.0, stdio)
+│   ├── index.js               -- MCP bootstrap (24 tools: SSH, SCP, local, detached exec, known hosts, tunnels, PTY sessions)
 │   └── tools/
-│       ├── ssh.js             -- SSH tools (execute, sudo_execute, profiles)
-│       ├── scp.js             -- SCP tools (list, read, write, delete)
-│       └── local.js           -- Local tool (execute)
+│       ├── ssh.js             -- SSH tools (`ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`)
+│       ├── scp.js             -- Shared MCP/ACP SCP tools (`list/read/write/delete`, `stat/rename/mkdir/chmod`)
+│       ├── local.js           -- Local tool (`local_execute`)
+│       ├── knownHosts.js      -- Shared MCP/ACP known-hosts probe/pin tools (`yaet_known_hosts`)
+│       └── tunnel.js          -- Shared MCP/ACP tunnel tools (`tunnel_list`, `tunnel_open`, `tunnel_close`)
 └── acp/
     ├── server.js              -- ACP Server
-    └── index.js               -- ACP entry
+    └── index.js               -- ACP entry (registers the same 24 tools as MCP via tools.js)
 ```
 
 ---
@@ -198,12 +209,15 @@ src-protocol/
 ## Delivery Checklist
 
 - [x] 170+ unit tests pass
-- [x] MCP Server `tools/list` returns tool schemas
-- [x] ACP Server `tools/list` returns tool info
+- [x] MCP Server `tools/list` returns 24 tool schemas (SSH, SCP metadata, local, detached exec, known hosts, tunnels, PTY sessions)
+- [x] ACP Server `tools/list` returns the same 24 tool schemas as MCP (asserted by the ACP/MCP parity test)
+- [x] Shared tunnel tools return protocol-neutral `RUNTIME_UNAVAILABLE` when `TunnelService` is absent
+- [x] Shared PTY session tools track in-memory `sessionId` values, return byte-offset deltas, and expose attach/send/read/close/list through both MCP and ACP
+- [x] MCP detached exec enforces same-server pid ownership for `exec_kill` and byte-offset stdout/stderr reads
 - [x] `npm run mcp` / `npm run acp` scripts work
 - [x] All connection types migrated to plugins (10 bundled + 4 external examples)
 - [x] Runtime layer has zero Electron dependency
-- [x] AI Chat integrates 36 tools (including `local_execute`, `session_*`, `terminal_open`)
+- [x] Built-in Electron AI Chat integrates 36 tools (including `local_execute`, `session_*`, `terminal_open`), separate from MCP/ACP protocol-server tool surfaces
 - [x] `toolDefinitions.js` switch refactored — protocol fall-through grouping
 - [x] `getConnector()` supports empty `profileId` → `LocalTerminalSession`
 - [x] `adapter/ui-ipc/` renamed to `adapter/ipc/`

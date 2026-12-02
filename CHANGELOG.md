@@ -7,28 +7,163 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - A5 Command Palette & Terminal Search
+## [Unreleased]
 ### Added
-- **CLI `upgrade` command**: `yaet upgrade` (and `yaet upgrade --check`) detects the install layout (AppImage in `~/.local/bin` vs /opt system install), compares the current version with the latest release of `invince/YAET-RELEASE`, and for AppImage installs downloads the new AppImage (direct asset link, `latest-linux.yml` fallback — same logic as `install.sh`) and replaces it atomically; system/source installs print upgrade guidance instead
-- **In-terminal search (Ctrl+Shift+F)**: `@xterm/addon-search` integration — live incremental search, Enter/Shift+Enter next/previous, match counter (`1/2`), no-results hint, case/whole-word/regex toggles, Esc to close; SSH terminals get a toolbar button, others a floating search button; Ctrl+Shift+F only opens search on the active tab (`TerminalInstanceService.searchRequest$`)
-- **Command palette (Ctrl+K)**: fuzzy subsequence search dialog with Profiles (connect), Open Tabs (switch) and Actions (new terminal, menus, AI chat, splits, tab cycling) groups; `↑↓↵Esc/Home/End` + `Ctrl+N/P` navigation, `<mark>` match highlight
-- **i18n**: `COMMAND_PALETTE` + two `SHORTCUTS` keys in en/zh/de/es/fr
+- **MCP remote file metadata tools**: `scp_stat`, `scp_rename`, `scp_mkdir`, and `scp_chmod` operate on absolute remote paths through the same profile resolver; `scp_rename` accepts an absolute `target` or a same-directory `newName`, refuses existing targets with `TARGET_EXISTS`, and `scp_chmod` uses a safe octal mode whitelist instead of arbitrary world-writable modes
+- **MCP tunnel tools**: `tunnel_list`, `tunnel_open`, and `tunnel_close` expose tunnels already tracked by `TunnelService`, list status-filtered tracked IDs, and open or close existing `tunnelId`s without accepting arbitrary forwarding parameters; Electron MCP and standalone MCP create the service lazily through `createHeadlessTunnelService`, and missing runtime returns protocol-neutral `RUNTIME_UNAVAILABLE`
+- **ACP tunnel parity**: ACP now exposes the shared `tunnel_list`, `tunnel_open`, and `tunnel_close` tool definitions alongside its exec tools
+- **ACP full tool parity**: ACP's tool list is now built from the same factories as MCP (`src-protocol/acp/tools.js`), so ACP exposes all 24 tools — `yaet_profiles`, the whole `scp_*` family, `exec_detach`/`exec_read`/`exec_kill`, and `yaet_known_hosts` included — instead of a hand-written 11-tool subset that had already drifted from the MCP schemas; `createAcpTools()` also rejects duplicate registrations
+- **MCP/ACP PTY session tools**: `session_attach` opens an SSH or local PTY and returns a process-local `sessionId`; `session_send` and `session_read` return captured PTY deltas by byte offset, `session_list` lists sessions tracked by the current server process, and `session_close` releases a session (default caps: 50 tracked sessions, 60-minute closed-session retention, 1 MiB per-session output buffer; `YAET_MCP_SESSION_MAX_BUFFER_BYTES` overrides)
+- **ACP PTY session parity**: ACP now exposes the same shared `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from PTY `sessionId` values
+- **MCP detached exec tools**: `exec_detach` starts a background command and returns a tracked pid, `exec_read` reads stdout/stderr by byte offset with `limitBytes` capped by `YAET_MCP_MAX_OUTPUT_BYTES`, and `exec_kill` accepts only pids spawned by the same MCP server (default in-memory tracking caps: 200 jobs, 60-minute retention)
+- **Documentation**: `README.md`, `README.cn.md`, `AI-Integration.md`, and runtime/protocol docs now separate the Electron built-in 36-tool AI Chat surface from the MCP and ACP protocol-server surfaces, which both expose the same 24 tools
+- **MCP/ACP SSH connection reuse**: one authenticated connection is kept per profile for a short idle window (default 60s, 100 uses; `YAET_MCP_SSH_POOL_TTL_MS`, `YAET_MCP_SSH_POOL_MAX_REUSES`, disable with `YAET_MCP_SSH_POOL=0`), with credential/known_hosts fingerprint invalidation and a single fresh-connection retry
+- **MCP headless host keys**: `yaet_known_hosts` exposes `list`/`probe`/`pin`; `probe` returns the presented key and `pin` stores it only when the supplied SHA256 fingerprint matches exactly, preserving fail-closed behavior
+- **MCP SCP file contract**: `ssh_*` and `scp_*` MCP tools now expose `profileId` as the preferred stable profile selector while keeping `profileName` as a convenience alias; profile lookup tries exact id first, then exact name, then unique prefix matching across names and ids
+- **MCP SCP path safety**: `scp_read_file`, `scp_write_file`, and `scp_delete_file` require absolute remote paths, `scp_list_files` normalizes and defaults to `/`, and shared remote-path helpers prevent parent-directory joining mistakes
+- **MCP SCP write/delete semantics**: `scp_write_file` verifies the parent directory, rejects existing targets unless `overwrite:true` (using an exclusive create so the no-clobber check stays atomic), returns `{path,parent,name,bytesWritten,overwritten}`; `scp_delete_file` accepts full absolute `path` or legacy `path` + `name`, validates that the target is a file, and returns `{deleted:{path,parent,name}}`
+- **Structured SCP errors**: MCP SCP failures return `ok:false` with `code` values such as `PATH_NOT_ABSOLUTE`, `CONTENT_REQUIRED`, `PARENT_NOT_FOUND`, `PARENT_NOT_DIRECTORY`, `PATH_NOT_FOUND`, `PATH_IS_DIRECTORY`, `TARGET_IS_DIRECTORY`, and `FILE_EXISTS`
+- **Shared exec result envelope**: MCP and ACP exec-style tools (`ssh_execute`, `ssh_sudo_execute`, `local_execute`) now return `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}`; nonzero exit codes are command data and keep `ok:true`
+- **Protocol-level output caps**: stdout/stderr are capped before entering JSON-RPC results, default 64 KiB per stream, override with `YAET_MCP_MAX_OUTPUT_BYTES`; capped results include `truncated:true`, `totalBytes`, and a pagination/narrowing hint
+- **Structured SCP paging**: `scp_read_file` accepts `offset`/`limit`/`maxBytes` and returns `{content,truncated,totalBytes,binary,hint}`; `scp_list_files` accepts `limit`/`offset`/`sort` and returns page metadata (`total`, `offset`, `limit`, `truncated`)
+- **ACP timeout tuning**: ACP `ssh_execute`, `ssh_sudo_execute`, and `local_execute` accept `timeoutSeconds`, matching the MCP tools and removing the old hard-coded SSH/local 30s assumptions
+- **Documentation**: `README.md`, `README.cn.md`, and `AI-Integration.md` now document `profileId` as the preferred profile selector, `yaet_profiles` returning `{id,name,type}`, and MCP SCP file-contract behavior
+### Changed
+- MCP and ACP server success paths now mark structured results with `isError:true` only when the tool result itself reports `ok:false`; SSH auth/host-key/tool failures return readable `ok:false` envelopes instead of crashing
+- `ssh_sudo_execute` connector output now preserves raw stdout/stderr so structured result builders can keep stream separation intact
+### Fixed
+- **Headless SSH failures no longer kill the server**: `SshTerminalSession` emitted `'error'` on a bare `EventEmitter` when a handshake failed (wrong password, closed port, unknown host key). With no listener — the MCP/ACP case — Node throws `ERR_UNHANDLED_ERROR` and terminates the whole protocol server mid-session; the emit is now guarded and the failure still reaches the caller through the connect promise
+- **SCP tools construct the explorer correctly**: `createSCPTools()` called the production `ScpFileExplorer` class without `new`, so every `scp_*` call failed with `Class constructor ScpFileExplorer cannot be invoked without 'new'` while injected-factory unit tests stayed green
+- Local and SSH execution no longer flatten command failures into protocol errors or lose stderr/exit-code information
+- `ssh_sudo_execute` now tries passwordless `sudo -n` when no profile password is stored, so NOPASSWD sudo keeps working; `SUDO_PASSWORD_MISSING` is returned only when sudo actually requires a password
+### Security
+- **MCP plaintext password gate**: manual-mode `password` in SSH/SCP MCP and ACP tools is rejected by default with `PLAINTEXT_PASSWORD_FORBIDDEN` and an error message pointing to `profileName`; set `YAET_MCP_ALLOW_PLAINTEXT=1` (also accepts `true`/`yes`) as an explicit escape hatch
+### Testing
+- `npm run test:main` passes 185/185, including MCP/ACP result-contract, ACP↔MCP tool parity (identical names, `inputSchema` and descriptions), SSH-pool reuse/retry, `yaet_known_hosts` probe/pin, and shared MCP/ACP `session_attach` tool-contract tests; targeted MCP+ACP session suite passes 87/87; source stdio smoke/regression checked `local_execute` nonzero/cap behavior, `ssh_execute` remote exit-code envelope, `scp_read_file` offset/limit, `scp_list_files` sort/paging, and that a failed SSH handshake leaves the server alive
+
+## [7.8.0] - 2026-11-27
+### Added
+- **RDP on Linux and macOS**: native `ironrdp-wasm` proxy path, RDP plugin form/validation updates, and platform-specific session handling
+- **VNC text copy/paste**: clipboard push into the remote session, Ctrl+V paste shortcut forwarding, and per-tab active-session guards
+- **SSH session metrics**: opt-in CPU/RAM/disk polling over the active SSH connection, shown in the bottom toolbar with warning/critical levels and a 3s interval
+### Changed
+- **Profile form refactor**: shared `ProfileFormBase`, auth validators and model-form bridge replace duplicated FTP/RDP/Samba/Serial/VNC/custom/remote-terminal form logic; added unit/e2e coverage
 ### Fixed
 - n/a
 
-## [Unreleased] - A1 SSH Port Forwarding / Tunnel Manager
+## [7.7.1] - 2026-11-14
+### Added
+- **MCP SSH key auth**: profile resolution now supports `SSH_KEY` secrets (private key + optional passphrase), so MCP `ssh_*` tools can use key-only profiles
+### Changed
+- Release workflow now auto-bumps `develop` to the next patch version after a tag release
+### Fixed
+- n/a
+
+## [7.7.0] - 2026-11-10
+### Added
+- **CLI `upgrade` command**: `yaet upgrade` (and `yaet upgrade --check`) detects the install layout (AppImage in `~/.local/bin` vs /opt system install), compares the current version with the latest release of `invince/YAET-RELEASE`, and for AppImage installs downloads the new AppImage (direct asset link, `latest-linux.yml` fallback — same logic as `install.sh`) and replaces it atomically; system/source installs print upgrade guidance instead
+### Security
+- Closed CodeQL code-scanning alerts with least-privilege workflow permissions and documented suppressions at the reported lines
+- Cleared all Dependabot/npm audit alerts (60 → 0), including `simple-git`, `dompurify`, `basic-ftp`, `multer`, Electron and Angular updates
+### Changed
+- Playwright 1.65.0 for Ubuntu 26.04 CI runners; e2e suite verified
+### Fixed
+- n/a
+
+## [7.6.0] - 2026-11-07
+### Changed
+- Headless test mode now creates the BrowserWindow hidden (`--headless`), and tunnel-delete e2e waits for the confirmation dialog state
+### Fixed
+- n/a
+
+## [7.5.1] - 2026-11-06
+### Added
+- **Headless host-key CLI**: `yaet known-hosts probe|pin|import|list` for MCP/ACP hosts without a renderer; `pin` stores only an exact user-confirmed SHA-256 fingerprint and exits with distinct unknown/changed-key codes
+### Changed
+- SSH host-key errors now carry `keyType` and `sha256` in the error message so headless callers can relay the fingerprint for out-of-band approval
+### Fixed
+- Tunnel cloud-sync fix; restored the delete-error path and node-mode MCP/ACP launch
+### Testing
+- `npm run test:main` covers known-hosts, tunnels, SOCKS and runtime units
+
+## [7.5.0] - 2026-10-14
 ### Added
 - **SSH tunnels (local/remote/dynamic SOCKS5) as first-class citizens**: stored in encrypted `tunnels.json` (own save/reload IPC + manifest + `Tunnel` cloud-sync checkbox); each tunnel binds forwarding params with a connection — either an existing SSH profile or an adhoc host with secret ref / inline login+password / optional proxy; legacy profile-embedded rules auto-migrate on load (id-preserving, source cleared)
 - **Tunnel manager CRUD**: add/edit dialog with live direction hints, per-tunnel start/stop, stop-all, traffic/uptime/error display; command palette TUNNEL group reads the tunnel store
 - **Public server bind for -R with per-connection approval**: `remoteBind` option per remote tunnel (loopback default, `0.0.0.0` for server-LAN exposure); every inbound connection on a public tunnel pops an approval dialog (tunnel, source IP:port, allow-once/deny plus trust-this-IP-10-min), fail-closed on deny/timeout (60s)/tunnel stop; trust is per tunnel+source in main-process memory, cleared on stop; LAN badge in the manager
 - Per-tunnel dedicated ssh2 connection with auto-reconnect (backoff, 10 attempts), byte counters, `will-quit` cleanup
-- **Security posture**: loopback-only local listeners (non-loopback bind rejected server-side); renderer sends only `{tunnelId}`, tunnel re-read + re-validated in main (`RuntimeAPI.resolveTunnel`); adhoc passwords encrypted at rest like profile login auth
-- **`npm run test:main`**: Node built-in test runner for main-process units (48 tests: rule validation, SOCKS5 handshake on real loopback sockets, tunnel lifecycle with fake ssh2 connection, `resolveTunnel` profile/adhoc/secret/proxy paths incl. a fake HTTP-CONNECT proxy)
-- **i18n**: `TUNNELS.*` + `SHORTCUTS.TOGGLE_TUNNELS` + `COMMAND_PALETTE.GROUP_TUNNEL` in en/zh/de/es/fr
+- **Tunnel security posture**: loopback-only local listeners (non-loopback bind rejected server-side); renderer sends only `{tunnelId}`, tunnel re-read + re-validated in main (`RuntimeAPI.resolveTunnel`); adhoc passwords encrypted at rest like profile login auth
+- **In-terminal search (Ctrl+Shift+F)**: `@xterm/addon-search` integration — live incremental search, Enter/Shift+Enter next/previous, match counter (`1/2`), no-results hint, case/whole-word/regex toggles, Esc to close; SSH terminals get a toolbar button, others a floating search button; Ctrl+Shift+F only opens search on the active tab (`TerminalInstanceService.searchRequest$`)
+- **Command palette (Ctrl+K)**: fuzzy subsequence search dialog with Profiles (connect), Open Tabs (switch) and Actions (new terminal, menus, AI chat, splits, tab cycling) groups; `↑↓↵Esc/Home/End` + `Ctrl+N/P` navigation, `<mark>` match highlight
+- **SSH jumper/bastion support**: connect to a jump host, open a `direct-tcpip` channel, and dial the final target through it for terminal, exec and sudo paths
+- **Known-host management**: encrypted `known_hosts` store, GUI approval modal for unknown/changed keys, settings-page manager, and MCP resources/prompts for host-key operations
+- **i18n**: `TUNNELS.*` + `SHORTCUTS.TOGGLE_TUNNELS` + `COMMAND_PALETTE.GROUP_TUNNEL` + `COMMAND_PALETTE` and two `SHORTCUTS` keys in en/zh/de/es/fr
 ### Fixed
+- xterm resize issue when the terminal pane changes size
 - e2e main-process `decrypt` mock now performs real AES (was a `'{}'` stub that blinded all main-side profile reads in tests)
 - `Compatibility` moved from `main.ts` to `app/compatibility.ts` (breaks the service→main→app.component→cloud.service evaluation cycle that crashed karma bundles with `ProfileService` TDZ errors)
+### Testing
+- **`npm run test:main`**: Node built-in test runner for main-process units (48 tests: rule validation, SOCKS5 handshake on real loopback sockets, tunnel lifecycle with fake ssh2 connection, `resolveTunnel` profile/adhoc/secret/proxy paths incl. a fake HTTP-CONNECT proxy)
 
+## [7.4.9] - 2026-10-06
+### Fixed
+- Sudo command chains (`cmd1 && cmd2`) now wrap each segment, so the second command also runs under sudo
+
+## [7.4.8] - 2026-10-03
+### Added
+- **AI chat streaming**: SSE output support and incremental message rendering
+### Changed
+- AI chat UI/UX overhaul (header, history, input, messages, tools)
+- Local terminal path handling fixed in AI chat tool calls
+### Fixed
+- AI chat e2e/security coverage updated for the new backend IPC path
+
+## [7.4.7] - 2026-09-24
+### Added
+- **MCP on Windows**: MCP server launch/path handling now works on Windows
+### Fixed
+- Logger path/console behavior under Windows
+### Changed
+- MCP/ACP launcher uses the shared protocol entry point on all platforms
+
+## [7.4.6] - 2026-09-18
+### Changed
+- Electron upgraded; lockfile and e2e workflow updated for the new runtime
+### Security
+- Dependency refresh included the npm/yarn group updates
+### Fixed
+- n/a
+
+## [7.4.5] - 2026-09-18
+### Added
+- **Headless cloud setup**: `yaet cloud setup` to configure sync on servers without the GUI
+- **Settings backup**: GUI/IPC backup for settings data
+- **`doctor --fix-shim`**: creates the `yaet` shim automatically
+### Changed
+- `install.sh` improved (AppImage/.deb/headless paths)
+### Fixed
+- n/a
+
+## [7.4.4] - 2026-09-12
+### Fixed
+- macOS terminal startup/path issues
+- Auto-updater behavior on macOS
+
+## [7.4.2] - 2026-09-11
+### Changed
+- Headless CLI follow-up fixes
+### Fixed
+- Sudo in packaged builds (sandbox removal); underscore glyph clipping by setting line-height to 1
+
+## [7.4.1] - 2026-09-08
+### Added
+- **Headless CLI**: `doctor`, `masterkey` and `cloud` commands plus documented install/bootstrap flow for servers and containers
+- **Dev/prod isolation**: `NODE_ENV=development` uses `~/.yaet-debug` and a separate keytar identity
+### Fixed
+- QR-code display
+- Local terminal close behavior
+### Changed
+- Documentation updated for headless deployment
 
 ## [7.3.0] - 2026-09-05 Sept review
 ### Security

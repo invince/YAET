@@ -103,7 +103,7 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Two Provider Modes**:
   - **Web Mode**: Connect to any OpenAI-compatible API (OpenAI, local LLM, etc.) with a URL and API key
 - **Agent Mode**: Enable the AI to execute commands directly in your terminal for autonomous problem solving
-- **36 AI Tools**: profile management, terminal execution, SCP/FTP/Samba file operations, session management
+- **Built-in AI Chat (36 tools)**: profile management, terminal execution, SCP/FTP/Samba file operations, session management, tunnel control
 - **Context Awareness**: Ask questions about your active terminal output or specific session context
 - **Command Approval**: Dangerous commands require user approval before execution
 - **Persistent Chat History**: Manage multiple chat sessions with persistent storage, renaming, and history tracking
@@ -116,33 +116,42 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Packaged app**: the installed binary handles it directly — no wrapper script needed (source stays inside asar): `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
-- **Tools (8)**: `ssh_execute`, `ssh_sudo_execute`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `local_execute`, `yaet_profiles`
-- **Credential resolution**: name a YAET profile (`profileName`) and the server resolves host/port/username/password/key from the encrypted store — the agent never handles credentials. Manual `host/username/password` is still accepted for one-off hosts
-- **Zero-credential prompts**: an agent can be given full SSH/SCP/SFTP reach and still never receive an address, a login or a password — see [Credentials never enter the agent's context](#-credentials-never-enter-the-agents-context-profilename)
+- **Tools (24)**: `ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `scp_stat`, `scp_rename`, `scp_mkdir`, `scp_chmod`, `local_execute`, `exec_detach`, `exec_read`, `exec_kill`, `yaet_known_hosts`, `tunnel_list`, `tunnel_open`, `tunnel_close`, `session_attach`, `session_send`, `session_read`, `session_close`, `session_list`
+- **Remote file metadata**: `scp_stat`, `scp_rename`, `scp_mkdir`, and `scp_chmod` operate on absolute remote paths through the same profile resolver; `scp_rename` refuses existing destinations by default, and `scp_chmod` accepts the safe octal modes `400`, `444`, `500`, `550`, `555`, `600`, `640`, `644`, `660`, `664`, `700`, `750`, `755`, `770`, `775`.
+- **Detached exec**: `exec_detach` starts a background command and returns a tracked pid; `exec_read` reads stdout or stderr by byte offset, and `exec_kill` can terminate only pids spawned by the same MCP server.
+- **Tunnel controls**: `tunnel_list`, `tunnel_open`, and `tunnel_close` expose YAET-managed tunnels already tracked by `TunnelService`. They can list tracked tunnels and open or close an existing `tunnelId`; they do not create arbitrary forwarding rules. If the runtime has no `TunnelService`, the tools return `RUNTIME_UNAVAILABLE`.
+- **PTY sessions**: `session_attach` opens an SSH or local PTY and returns a tracked `sessionId`; `session_send` and `session_read` return only output captured since the previous call, `session_list` shows tracked sessions, and `session_close` releases one. Sessions are in-memory, capped at 50 tracked sessions, with each session's retained output buffer defaulting to 1 MiB (`YAET_MCP_SESSION_MAX_BUFFER_BYTES` overrides).
+- **Connection reuse**: MCP/ACP keep one authenticated SSH connection per profile for a short idle window (60s TTL, 100 uses; `YAET_MCP_SSH_POOL_TTL_MS` / `YAET_MCP_SSH_POOL_MAX_REUSES`, disable with `YAET_MCP_SSH_POOL=0`); a failed command retries once on a fresh connection
+- **Headless host keys**: `yaet_known_hosts` exposes `list`/`probe`/`pin`; `probe` returns the presented `SHA256`, and `pin` stores it only when the supplied fingerprint matches exactly (fail-closed)
+- **Exec result envelope**: `ssh_execute`, `ssh_sudo_execute`, and `local_execute` return `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}`; a nonzero exit code is command data, not a protocol error, and stdout/stderr are capped at 64 KiB per stream by default (`YAET_MCP_MAX_OUTPUT_BYTES` overrides)
+- **Remote file paging**: `scp_list_files` defaults to `/` and supports `limit`/`offset`/`sort`; `scp_read_file` supports byte `offset`/`limit`/`maxBytes`, reports `truncated` plus a next-page `hint`, and flags NUL-bearing files as `binary`
+- **MCP SCP file contract**: `scp_write_file` writes UTF-8 content to an absolute remote path only after its parent directory exists, and it fails atomically with `FILE_EXISTS` unless `overwrite:true` is passed for an existing target; `scp_delete_file` deletes file paths and returns the normalized `deleted` object
+- **Credential resolution**: prefer a YAET profile id (`profileId` from `yaet_profiles`); `profileName` remains a convenience alias. The server resolves host/port/username/password/key from the encrypted store, so the agent never handles credentials. Manual `host/username/password` is still accepted for one-off hosts, but a manual plaintext `password` is rejected with `PLAINTEXT_PASSWORD_FORBIDDEN` unless `YAET_MCP_ALLOW_PLAINTEXT=1` is set — prefer a profile instead
+- **Zero-credential prompts**: an agent can be given full SSH/SCP/SFTP reach and still never receive an address, a login or a password — see [Credentials never enter the agent's context](#-credentials-never-enter-the-agents-context-profileid)
 - **Tested with**: Hermes agent ✅
 
-#### 🔐 Credentials never enter the agent's context (`profileName`)
+#### 🔐 Credentials never enter the agent's context (`profileId`)
 
-Every `ssh_*` / `scp_*` tool takes a `profileName` in place of `host` + `username` + `password`. The MCP server decrypts `~/.yaet/profiles.json` / `secrets.json` with the master key **inside the YAET process**, resolves the profile, and passes the raw connection config straight to the SSH/SFTP connector. The agent sees neither the address, the login, nor the password — it only ever names a profile, and those names are the only identity `yaet_profiles` will hand out.
+Every `ssh_*` / `scp_*` tool takes a `profileId` in place of `host` + `username` + `password`, while `profileName` remains a convenience alias. The MCP server decrypts `~/.yaet/profiles.json` / `secrets.json` with the master key **inside the YAET process**, resolves the profile, and passes the raw connection config straight to the SSH/SFTP connector. The agent sees neither the address, the login, nor the password — it only ever names a profile id/alias, and those are the only profile identities `yaet_profiles` will hand out.
 
-| | Manual credentials | `profileName` |
+| | Manual credentials | `profileId` / alias |
 |---|---|---|
-| What the model has to supply | host, username, password | a profile name |
-| What ends up in chat / tool-call transcripts | all of it, permanently | the name only |
+| What the model has to supply | host, username, password | a profile id (or profile-name alias) |
+| What ends up in chat / tool-call transcripts | all of it, permanently | the profile id/alias only |
 | What ends up in agent logs, MCP stderr, provider request logs | the password | nothing secret |
 | Rotation | edit every prompt, config and script | rotate once in YAET, nothing else changes |
 | Blast radius of a prompt injection or a logged session | attacker gets working credentials | there is no credential in the context to leak |
 
 Setup is one-time and happens outside the agent: add each host once as an SSH profile in the YAET app (those profiles are exactly what `yaet_profiles` lists). No prompt, script or config ever needs to know the credential.
 
-**1. Discover — names only.** `yaet_profiles` is deliberately lossy: `id` + `name`, never host, port, auth type or secret.
+**1. Discover — ids, names and types only.** `yaet_profiles` is deliberately lossy: `id` + `name` + `type`, never host, port, login, auth details or secret.
 
 ```jsonc
 // tools/call → yaet_profiles
 [
-  { "id": "ubnp049d86", "name": "DGX" },
-  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc" },
-  { "id": "2gfpr9pxe8l", "name": "00_k3s" }
+  { "id": "ubnp049d86", "name": "DGX", "type": "SSH_TERMINAL" },
+  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc", "type": "SSH_TERMINAL" },
+  { "id": "2gfpr9pxe8l", "name": "00_k3s", "type": "SSH_TERMINAL" }
 ]
 ```
 
@@ -155,9 +164,9 @@ Setup is one-time and happens outside the agent: add each host once as an SSH pr
     "password": "<password>",
     "command": "hostname" } }
 
-// ✅ the agent knows a name, the server knows the credential
+// ✅ the agent knows an id, the server knows the credential
 { "name": "ssh_execute", "arguments": {
-    "profileName": "0 PVE Nuc",
+    "profileId": "e07841fa-95dd-4cb1-b2de-1843d631fff3",
     "command": "hostname" } }
 ```
 
@@ -165,7 +174,7 @@ Setup is one-time and happens outside the agent: add each host once as an SSH pr
 
 ```jsonc
 { "name": "ssh_sudo_execute", "arguments": {
-    "profileName": "DGX",
+    "profileId": "ubnp049d86",
     "command": "systemctl restart nginx" } }
 // → runs as root, agent receives stdout only
 ```
@@ -174,7 +183,7 @@ Setup is one-time and happens outside the agent: add each host once as an SSH pr
 
 ```jsonc
 { "name": "scp_write_file", "arguments": {
-    "profileName": "00_k3s",
+    "profileId": "2gfpr9pxe8l",
     "path": "/tmp/app.yaml",
     "content": "…file body…",
     "overwrite": true } }
@@ -184,8 +193,8 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 
 **Edges worth knowing**
 
-- `profileName` matches an exact name first, then a unique prefix (`"DG"` → `"DGX"`). An ambiguous prefix is an error listing the candidates (`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`); it never guesses.
-- When `profileName` is given, `host` / `username` / `password` are ignored — the profile wins.
+- `profileId` is the stable selector and is resolved first when supplied. `profileName` remains a convenience alias; it matches exact names first, then unique prefixes (`"DG"` → `"DGX"`). An ambiguous prefix is an error listing the candidates (`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`); it never guesses.
+- When `profileId` or `profileName` is supplied, `host` / `username` / `password` are ignored — the profile wins.
 - Manual `host/username/password` remains for hosts you have not added yet, but the password then *does* live in the agent's context. The secure path is to add a profile.
 - Masking stops at the credential boundary: command **output** still comes back to the agent, so do not `cat` secret files through these tools.
 - The master key itself is never an MCP argument. The server resolves it in-process, in this order: `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring (see the two scenarios below).
@@ -193,7 +202,10 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 **ACP Server (Agent Communication Protocol)**:
 - **Standalone mode**: run `npm run acp` to start an ACP server via stdin/stdout
 - **Sessions**: create, prompt, close sessions with tools
-- **Same toolset** as MCP server
+- **Tools (24)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `tunnel_*`, `session_*`
+- **One tool source**: ACP and MCP build their tools from the same factories (`src-protocol/mcp/tools/*`, `common/execDetached.js`, `common/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
+- **Shared tunnel parity**: ACP uses the same `tunnel_list`, `tunnel_open`, and `tunnel_close` tool definitions as MCP, including ID-only open/close behavior and the protocol-neutral `RUNTIME_UNAVAILABLE` result when `TunnelService` is absent.
+- **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
 The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
 
@@ -258,6 +270,8 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 AppImage needs FUSE — on servers prefer the .deb.
 See [docs/headless-cli.md](docs/headless-cli.md) for the full flow and command reference.
 
+**CLI mode syncs profile secrets; it does not create them.** There is no GUI profile editor in headless mode, so create or rotate connections and their credentials in the desktop app first. Typical setup: configure all connections on your PC → sync them to your own Gitea → set up an Ubuntu Server → install Hermes → install the YAET headless CLI and run `cloud setup` / `cloud download`. Hermes can then call `yaet_profiles` and use those preconfigured remote connections through MCP without ever seeing the credentials.
+
 ### 🧩 Plugin System
 - **Modular architecture**: each connection type is an independent plugin with manifest, backend, and frontend
 - **10 bundled plugins**: SSH, Telnet, WinRM, Serial, SCP, SFTP, FTP, Samba, VNC, RDP — ship with the app under `plugins/`
@@ -299,6 +313,8 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 │  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+> The `AI Chat (36 tools)` box denotes Electron built-in AI Chat only. MCP and ACP are separate protocol-server adapters, and both expose the same 24 tools.
 
 - **Runtime Layer** has zero Electron dependency — shared by all adapters
 - **Plugin Layer** makes all connection types interchangeable and extensible
@@ -489,7 +505,7 @@ Application logs can be found at:
 - **Terminal**: xterm.js
 - **File Transfer**: ssh2 (SFTP), basic-ftp (FTP), v9u-smb2 (SMB)
 - **Remote Desktop**: @novnc/novnc (VNC)
-- **AI Integration**: OpenAI-compatible API, function calling (36 tools)
+- **AI Integration**: OpenAI-compatible API, built-in function calling (36 tools)
 - **Protocols**: MCP (Model Context Protocol), ACP (Agent Communication Protocol)
 - **Security**: AES encryption (main process, CryptoJS), system keychain (keytar), master key never exposed to renderer
 - **Plugins**: Bundled + external plugin architecture with dynamic loading

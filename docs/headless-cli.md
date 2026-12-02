@@ -172,6 +172,11 @@ be persisted silently. Re-running `pin --fingerprint <new>` after a
 verified server replacement is the deliberate way to update a rotated
 key. Exit codes: 0 ok, 1 error, 2 unknown key, 3 changed key.
 
+MCP clients without shell access can run the same two-step flow with the
+`yaet_known_hosts` tool: `action:"list"`, `action:"probe"`, then
+`action:"pin"` with the confirmed `fingerprint`. `pin` applies the same
+exact-match rule and never overwrites a different pinned key.
+
 ### `doctor [--fix-shim]`
 
 Local-only self-check, no network: config dir, key resolution,
@@ -207,5 +212,35 @@ JSONs cannot be decrypted.
 | `dlopen(): error loading libfuse.so.2` | AppImage needs FUSE — use the .deb release instead (see §0) |
 | `Missing X server or $DISPLAY` | Chromium headless flags missing — call through the `yaet` shim, not the raw binary |
 | `Unknown command/subcommand` | bare form needs the full words, e.g. `masterkey set` — not `masterkey se` |
-| `Unknown SSH host key for <host> …` | host not pinned yet — `yaet known-hosts probe` then `pin --fingerprint` (or `import ~/.ssh/known_hosts`) |
+| `Unknown SSH host key for <host> …` | host not pinned yet — `yaet known-hosts probe` then `pin --fingerprint` (or `import ~/.ssh/known_hosts`); MCP clients can use `yaet_known_hosts` with `action:"probe"` → `action:"pin"` |
 | `SSH host key for <host> has changed` | server was replaced/reinstalled or MITM — verify out of band, then `pin --fingerprint <new>` |
+
+## 5. Tunnel and detached exec runtime notes
+
+MCP and ACP `tunnel_list`, `tunnel_open`, and `tunnel_close` operate only
+on tunnels already tracked by YAET `TunnelService`. The Electron MCP entry
+and the standalone MCP/ACP entries create that service lazily through
+`createHeadlessTunnelService`; clients should call `tunnel_list` first and
+then pass an existing `tunnelId` to open or close. These tools do not
+create arbitrary forwarding rules. If no `TunnelService` is available, they
+return protocol-neutral `RUNTIME_UNAVAILABLE` instead of an MCP/ACP
+transport error.
+
+`exec_detach`, `exec_read`, and `exec_kill` are MCP-only. Detached commands
+write stdout/stderr into per-pid output files under the MCP output directory
+(override with `YAET_MCP_OUTPUT_DIR`; default `/tmp/yaet-mcp-output`), and
+the server tracks spawned pids in memory (default caps: 200 jobs, 60-minute
+retention). `exec_kill` refuses pids that were not spawned by the same MCP
+server.
+
+## 6. PTY session tools runtime notes
+
+MCP and ACP `session_attach`, `session_send`, `session_read`, `session_close`,
+and `session_list` open interactive SSH or local PTY sessions inside the YAET
+protocol-server process. `session_attach` returns a process-local `sessionId`,
+and `session_send`/`session_read` return captured PTY deltas by advancing a
+byte-offset cursor. SSH attach uses the same profile/credential rules as
+`ssh_execute`; local attach uses YAET's `LocalTerminalSession` PTY connector.
+The registry is in-memory, caps the current process at 50 tracked sessions,
+prunes closed sessions after 60 minutes, and stores each session's retained
+output buffer under `YAET_MCP_SESSION_MAX_BUFFER_BYTES` (default 1 MiB).

@@ -1,7 +1,7 @@
 ﻿# YAET AI Integration Architecture
 
 > How YAET exposes its capabilities to AI Agents via MCP, ACP, and built-in AI Chat.
-> Last updated: 2026-09-06
+> Last updated: 2026-12-02
 
 ---
 
@@ -36,6 +36,8 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 │  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+> Note: `AI Chat (36 tools)` refers to Electron built-in AI Chat only. MCP exposes 24 protocol tools and ACP exposes 11 protocol tools.
 
 ### Design Principles
 
@@ -196,25 +198,32 @@ src-protocol/
 ├── cli.js                     ← Unified CLI entry point
 ├── common/
 │   ├── credentialResolver.js  ← Decrypt YAET profiles/secrets from ~/.yaet/
+│   ├── execDetached.js        ← MCP detached exec tools (exec_detach/exec_read/exec_kill)
+│   ├── headlessTunnelRuntime.js ← Shared lazy TunnelService for headless MCP/ACP
 │   ├── logger.js              ← Standalone logger (no Electron)
 │   └── masterKey.js           ← Master key derivation/shared logic
 ├── mcp/
 │   ├── server.js              ← MCP Server (JSON-RPC 2.0, stdio)
-│   ├── index.js               ← MCP bootstrap
+│   ├── setup.js               ← Shared MCP tool registration (exec, SCP, known hosts, tunnels)
+│   ├── index.js               ← MCP bootstrap + runtime wiring
 │   └── tools/
 │       ├── ssh.js             ← SSH tools (execute, sudo_execute, profiles)
-│       ├── scp.js             ← SCP tools (list, read, write, delete)
-│       └── local.js           ← Local tool (execute)
+│       ├── scp.js             ← Shared MCP/ACP SCP tools (file ops + stat/rename/mkdir/chmod)
+│       ├── knownHosts.js      ← host-key list/probe/pin
+│       ├── local.js           ← Local tool (execute)
+│       └── tunnel.js          ← Shared MCP/ACP tunnel tools (list/open/close)
 └── acp/
     ├── server.js              ← ACP Server
-    └── index.js               ← ACP entry
+    └── index.js               ← ACP entry + shared tunnel tools
 ```
 
 ---
 
-## AI Tools (36)
+## AI Tool Surfaces
 
-### Built-in AI Chat Tools
+The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 24 tools, built from the same factories (`src-protocol/acp/tools.js`), so they cannot drift apart.
+
+### Built-in AI Chat Tools (36)
 
 | Category | Tools |
 |----------|-------|
@@ -227,22 +236,56 @@ src-protocol/
 
 Tools for the same operation across protocols (scp/ftp/samba) share a single implementation via switch fall-through.
 
-### MCP Server Tools
+### MCP Server Tools (24)
 
-| Tool | Description |
-|------|-------------|
-| `ssh_execute` | Execute command on remote server |
-| `ssh_sudo_execute` | Execute sudo command (reuses profile password) |
-| `scp_list_files` | List remote directory |
-| `scp_read_file` | Read remote file content |
-| `scp_write_file` | Write file to remote server |
-| `scp_delete_file` | Delete remote file |
-| `local_execute` | Execute local command |
-| `yaet_profiles` | List available profiles |
+| Tool | Parameters | Description |
+|------|------------|-------------|
+| `ssh_execute` | `profileId` / `profileName` or `host`, `username`, `password`; `command`; optional `timeoutSeconds` | Execute a command on the selected SSH profile; returns `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}` |
+| `ssh_sudo_execute` | Same selectors as `ssh_execute`; `command`; optional `timeoutSeconds` | Execute a sudo command and return the structured exec envelope; reuses the profile password and falls back to passwordless `sudo -n` when needed |
+| `yaet_profiles` | None | List YAET profiles as `{id, name, type}` only; no credentials are exposed |
+| `scp_list_files` | Profile selector or manual credentials; optional `path`, `limit`, `offset`, `sort` | List a remote directory; defaults to `/`, supports paging and `name`/`size`/`mtime` sorting, and returns `{ok, path, files, total, offset, limit, truncated}` |
+| `scp_read_file` | Profile selector or manual credentials; absolute `path`; optional `offset`, `limit`, `maxBytes` | Read a remote file with byte-range paging and binary detection; returns `{path, offset, bytesRead, totalBytes, truncated, binary, content?, hint?}` |
+| `scp_write_file` | Profile selector or manual credentials; absolute `path`, `content`; optional `overwrite` | Write UTF-8 content to a remote file; existing files fail with `FILE_EXISTS` unless `overwrite:true` is supplied |
+| `scp_delete_file` | Profile selector or manual credentials; full absolute `path`, or legacy parent `path` + `name` | Delete a remote file and return `{ok:true, deleted:{path,parent,name}}` |
+| `scp_stat` | Profile selector or manual credentials; absolute `path` | Read remote file or directory metadata |
+| `scp_rename` | Profile selector or manual credentials; `source`; `target` or `newName` | Rename or move a remote file or directory; `target` takes precedence over `newName` |
+| `scp_mkdir` | Profile selector or manual credentials; `path`; optional `recursive` | Create a remote directory; recursive by default and idempotent when the directory already exists |
+| `scp_chmod` | Profile selector or manual credentials; `path`, `mode` | Set permissions from a safe octal-mode whitelist; `644` or `0755` are accepted and broad modes such as `777` are rejected |
+| `local_execute` | `command`; optional `cwd`, `timeoutSeconds` | Execute a foreground local shell command; returns the structured exec envelope |
+| `exec_detach` | `command`; optional `cwd`, `env` | Start a local background process and return its tracked pid |
+| `exec_read` | `pid`; optional `stream`, `offset`, `limitBytes` | Read stdout or stderr captured for a pid returned by `exec_detach`; supports byte offsets and size limits |
+| `exec_kill` | `pid`; optional `timeoutSeconds` | Terminate a local pid spawned by the same MCP server; refuses arbitrary pids |
+| `session_attach` | optional `target`, SSH `profileId`/`profileName` or manual SSH fields, local `cwd`/`terminalExec`, optional `command`, `initCmd`, `rows`, `cols`, `waitSeconds`, `idleMs` | Open a stateful SSH or local PTY, return a tracked `sessionId`, and return the first captured PTY output; SSH selector uses the same profile resolution rules as `ssh_execute` |
+| `session_send` | `sessionId`, `input`; optional `raw`, `waitSeconds`, `idleMs` | Write input to an open PTY session, wait for output to settle, and return the captured stdout delta since the previous send/read |
+| `session_read` | `sessionId`; optional `offset`, `limitBytes`, `waitSeconds`, `idleMs` | Read PTY output from the stored byte offset or an explicit offset; defaults to output since the previous read/send |
+| `session_close` | `sessionId` | Close the PTY, return any final captured delta, and remove the session from the in-memory registry |
+| `session_list` | None | List PTY sessions currently tracked by the current MCP/ACP process, including closed sessions not yet pruned |
+| `yaet_known_hosts` | `action: "list" | "probe" | "pin"`; probe requires `host`; pin also requires exact `fingerprint` | List, probe, or pin OpenSSH host keys; `pin` refuses writes when the presented SHA256 fingerprint does not match exactly |
+| `tunnel_list` | Optional `status` filter: `all`, `active`, `starting`, `reconnecting`, `stopped`, `error` | List tunnels tracked by `TunnelService`, returning status, forward rules, and error information |
+| `tunnel_open` | Existing `tunnelId` | Start an existing tracked tunnel by stable ID; does not accept arbitrary forwarding parameters |
+| `tunnel_close` | Existing `tunnelId` | Stop an existing tracked tunnel by stable ID; does not modify tunnel configuration |
 
-### ACP Server Tools
+MCP SSH and SCP tools accept `profileId` from `yaet_profiles`; `profileName` is a convenience alias. `profileId` is resolved first, `profileName` matches exact names then unique prefixes, and ambiguous prefixes fail with candidate list. When either profile selector is supplied, manual `host`, `username`, and `password` are ignored.
 
-Same toolset as MCP server, plus session management (create, prompt, close).
+When resolving manual credentials (no profile selector), a plaintext `password` is rejected with `PLAINTEXT_PASSWORD_FORBIDDEN` by default; set `YAET_MCP_ALLOW_PLAINTEXT=1` to override. The error message points the caller to `profileName`.
+
+Exec-style tools do **not** turn nonzero exit codes into JSON-RPC `isError`. `isError` is true only when tool execution fails or the structured result has `ok:false`.
+
+`ssh_sudo_execute` runs `sudo -n` when no profile password is stored, so NOPASSWD sudo works; if sudo requires a password, it returns `ok:false` with `code:"SUDO_PASSWORD_MISSING"`.
+
+MCP and ACP reuse one authenticated SSH connection per profile for a short idle window (default 60s, `YAET_MCP_SSH_POOL_TTL_MS`; max 100 uses, `YAET_MCP_SSH_POOL_MAX_REUSES`; disable with `YAET_MCP_SSH_POOL=0`). A failed pooled command retries once on a fresh connection; host-key and sudo-password failures do not retry.
+
+Detached exec tools are available on both MCP and ACP. `exec_detach` starts a local shell process and returns only a tracked pid. `exec_read` supports `stdout`/`stderr`, byte `offset`, and `limitBytes`, while `exec_kill` accepts only pids spawned by the same MCP server; it does not terminate arbitrary OS pids. The registry is in-memory with a default retention window of 60 minutes and a maximum of 200 tracked jobs.
+
+Tunnel tools are available to both MCP and ACP, but require a YAET runtime that exposes `TunnelService`. YAET's Electron MCP entry and standalone Node entry create it lazily through `createHeadlessTunnelService`; when no service is available, the tools return `{ok:false, error:{code:"RUNTIME_UNAVAILABLE", message:"TunnelService is not available in this YAET runtime", hint:"Run tunnel tools through a YAET runtime that exposes TunnelService."}}`. `tunnel_open` and `tunnel_close` only address existing tracked `tunnelId` values and never accept arbitrary forwarding parameters.
+
+PTY session tools are available to both MCP and ACP. `session_attach` opens a YAET SSH or local terminal session and returns a process-local `sessionId`; `session_send` and `session_read` advance a byte-offset cursor and return only newly captured PTY output, while `session_close` releases the session and `session_list` shows the sessions still tracked by the current server process. SSH attach uses the same credential/profile rules as `ssh_execute`; manual plaintext passwords obey `YAET_MCP_ALLOW_PLAINTEXT`. The session registry is in-memory, caps the current process at 50 tracked sessions, prunes closed sessions after 60 minutes, and stores each session's retained output buffer under `YAET_MCP_SESSION_MAX_BUFFER_BYTES` (default 1 MiB).
+
+### ACP Server Tools (11)
+
+ACP exposes `ssh_execute`, `ssh_sudo_execute`, and `local_execute`, plus `tunnel_list`, `tunnel_open`, and `tunnel_close` through the shared tunnel tools and `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` through the shared PTY session tools. These exec-style tools use the same structured result envelope, `timeoutSeconds`, and output caps as MCP, and they accept `profileId` (preferred) or `profileName` (alias). PTY sessions use process-local `sessionId` values; ACP protocol session management remains separate from that tool family and includes `session/new`, `session/prompt`, and `session/close`.
+
+ACP does not expose MCP SCP tools, `yaet_profiles`, `yaet_known_hosts`, or detached exec tools; use MCP for those capabilities.
 
 ---
 

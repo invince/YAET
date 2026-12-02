@@ -85,6 +85,8 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+> `AI Chat（36 工具）` 方框仅指 Electron 内置 AI Chat；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 24 个工具。
+
 - **运行时层**零 Electron 依赖 — 所有适配器共享
 - **插件层**使所有连接类型可互换和可扩展
 - **适配器层**是薄协议桥接 — 添加新接口只需添加新适配器
@@ -109,7 +111,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **两种提供商模式**：
   - **Web 模式**：通过 URL 和 API Key 连接任意 OpenAI 兼容 API（OpenAI、本地 LLM 等）
 - **代理模式**：允许 AI 直接在终端中执行命令，实现自主问题解决
-- **36 AI 工具**：配置管理、终端执行、SCP/FTP/Samba 文件操作、会话管理
+- **内置 AI Chat（36 个工具）**：配置管理、终端执行、SCP/FTP/Samba 文件操作、会话管理、隧道控制
 - **上下文感知**：可就当前终端输出或特定会话上下文提问
 - **命令审批**：危险命令需要用户批准后才能执行
 - **持久聊天记录**：管理多个聊天会话，支持持久存储、重命名和历史追踪
@@ -122,33 +124,42 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **打包后运行**：安装好的二进制直接支持，无需 wrapper 脚本（源码留在 asar 内）：`~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **无头启动参数**：被 agent 拉起时（无显示器）需加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
-- **工具（8 个）**：`ssh_execute`、`ssh_sudo_execute`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`local_execute`、`yaet_profiles`
-- **凭据解析**：只传 YAET 配置名（`profileName`），服务器自己从加密库里解析 host/port/username/password/key —— agent 全程不接触凭据。手动 `host/username/password` 仍保留，用于临时主机
-- **零凭据提示词**：可以把完整的 SSH/SCP/SFTP 能力交给 agent，而它永远拿不到地址、登录名和密码 —— 见下方 [凭据永不进入 agent 上下文](#-凭据永不进入-agent-上下文profilename)
+- **工具（24 个）**：`ssh_execute`、`ssh_sudo_execute`、`yaet_profiles`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod`、`local_execute`、`exec_detach`、`exec_read`、`exec_kill`、`yaet_known_hosts`、`tunnel_list`、`tunnel_open`、`tunnel_close`、`session_attach`、`session_send`、`session_read`、`session_close`、`session_list`
+- **远端文件元数据**：`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod` 走同一套 profile 解析器，只接受绝对远端路径；`scp_rename` 默认拒绝覆盖已存在目标，`scp_chmod` 只允许安全八进制模式 `400`、`444`、`500`、`550`、`555`、`600`、`640`、`644`、`660`、`664`、`700`、`750`、`755`、`770`、`775`。
+- **后台执行**：`exec_detach` 启动后台命令并返回受追踪的 pid；`exec_read` 按字节偏移读取 stdout/stderr；`exec_kill` 只能终止由同一个 MCP 服务器派生的 pid。
+- **隧道控制**：`tunnel_list`、`tunnel_open`、`tunnel_close` 只暴露 `TunnelService` 已追踪的 YAET 隧道，可列出隧道并按现有 `tunnelId` 开启或关闭；它们不会创建任意转发规则。运行时没有 `TunnelService` 时返回 `RUNTIME_UNAVAILABLE`。
+- **PTY 会话**：`session_attach` 打开 SSH 或本地 PTY，并返回受追踪的 `sessionId`；`session_send` 和 `session_read` 只返回自上次调用以来捕获的输出，`session_list` 列出受追踪会话，`session_close` 释放会话。会话仅保存在内存中，最多追踪 50 个；单个会话的输出缓冲默认上限为 1 MiB，可用 `YAET_MCP_SESSION_MAX_BUFFER_BYTES` 调整。
+- **连接复用**：MCP/ACP 按 profile 复用一条已认证 SSH 连接（默认空闲 60s、最多 100 次；`YAET_MCP_SSH_POOL_TTL_MS` / `YAET_MCP_SSH_POOL_MAX_REUSES`，`YAET_MCP_SSH_POOL=0` 关闭）；复用连接失败会自动换新连接重试一次
+- **无头主机密钥**：`yaet_known_hosts` 提供 `list`/`probe`/`pin`；`probe` 返回服务器出示的 `SHA256`，`pin` 只有指纹完全一致才写入（fail-closed）
+- **执行结果信封**：`ssh_execute`、`ssh_sudo_execute`、`local_execute` 返回 `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}`；非零退出码是命令数据而不是协议错误，stdout/stderr 默认每流 64 KiB 截断，可用 `YAET_MCP_MAX_OUTPUT_BYTES` 调整
+- **远程文件分页**：`scp_list_files` 默认列 `/`，支持 `limit`/`offset`/`sort`；`scp_read_file` 支持按字节 `offset`/`limit`/`maxBytes` 分页，返回 `truncated` 与下一页提示，并把含 NUL 字节的文件标记为 `binary`
+- **MCP SCP 文件契约**：`scp_write_file` 只向绝对远端路径写入 UTF-8 文本，且只有在父目录已存在时才执行；目标已存在时，不传 `overwrite:true` 会原子地以 `FILE_EXISTS` 失败。`scp_delete_file` 删除文件路径，并返回规范化的 `deleted` 对象
+- **凭据解析**：优先传 YAET 配置 ID（`profileId`，来自 `yaet_profiles`）；`profileName` 仍作为便利别名。服务器自己从加密库里解析 host/port/username/password/key —— agent 全程不接触凭据。手动 `host/username/password` 对一次性主机仍保留；但明文 `password` 默认会被拒绝（`PLAINTEXT_PASSWORD_FORBIDDEN`），需设 `YAET_MCP_ALLOW_PLAINTEXT=1` 才放行，否则应改用 profile
+- **零凭据提示词**：可以把完整的 SSH/SCP/SFTP 能力交给 agent，而它永远拿不到地址、登录名和密码 —— 见下方 [凭据永不进入 agent 上下文](#-凭据永不进入-agent-上下文profileid)
 - **已验证**：Hermes agent ✅
 
-#### 🔐 凭据永不进入 agent 上下文（`profileName`）
+#### 🔐 凭据永不进入 agent 上下文（`profileId`）
 
-所有 `ssh_*` / `scp_*` 工具都支持用 `profileName` 代替 `host` + `username` + `password`。MCP 服务器在 **YAET 进程内部**用主密钥解密 `~/.yaet/profiles.json` / `secrets.json`，解析出该配置，再把连接参数直接交给 SSH/SFTP 连接器。agent 看不到地址、看不到登录名、也看不到密码——它只会说出一个配置名，而 `yaet_profiles` 输出里也只有这些名字。
+所有 `ssh_*` / `scp_*` 工具都优先用 `profileId` 代替 `host` + `username` + `password`；`profileName` 仍作为便利别名保留。MCP 服务器在 **YAET 进程内部**用主密钥解密 `~/.yaet/profiles.json` / `secrets.json`，解析出该配置，再把连接参数直接交给 SSH/SFTP 连接器。agent 看不到地址、看不到登录名、也看不到密码——它只会说出一个配置 ID/别名，而 `yaet_profiles` 输出里也只有这些身份。
 
-| | 手动传凭据 | `profileName` |
+| | 手动传凭据 | `profileId` / 别名 |
 |---|---|---|
-| 模型需要提供什么 | host、username、password | 一个配置名 |
-| 聊天记录 / 工具调用记录里留下什么 | 全部，且永久 | 只有名字 |
+| 模型需要提供什么 | host、username、password | 一个配置 ID（或别名） |
+| 聊天记录 / 工具调用记录里留下什么 | 全部，且永久 | 只有配置 ID/别名 |
 | agent 日志、MCP stderr、服务商请求日志里留下什么 | 密码 | 无任何机密 |
 | 轮换密码 | 改每一处 prompt、配置、脚本 | 在 YAET 里改一次，其它都不用动 |
 | 提示词注入或会话日志泄露的后果 | 攻击者拿到可用凭据 | 上下文里根本没有凭据可偷 |
 
 配置只需做一次，而且是在 agent 之外完成的：在 YAET 应用里把每台主机加成一条 SSH 配置（`yaet_profiles` 列出的就是这些配置）。任何 prompt、脚本、配置都不需要知道凭据。
 
-**1. 发现 —— 只给名字。** `yaet_profiles` 是刻意做成「有损」的：只返回 `id` + `name`，不含 host、端口、认证方式，更不含密钥。
+**1. 发现 —— 只给 id、名字和类型。** `yaet_profiles` 是刻意做成「有损」的：只返回 `id` + `name` + `type`，不含 host、端口、登录名、认证细节，更不含密钥。
 
 ```jsonc
 // tools/call → yaet_profiles
 [
-  { "id": "ubnp049d86", "name": "DGX" },
-  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc" },
-  { "id": "2gfpr9pxe8l", "name": "00_k3s" }
+  { "id": "ubnp049d86", "name": "DGX", "type": "SSH_TERMINAL" },
+  { "id": "e07841fa-95dd-4cb1-b2de-1843d631fff3", "name": "0 PVE Nuc", "type": "SSH_TERMINAL" },
+  { "id": "2gfpr9pxe8l", "name": "00_k3s", "type": "SSH_TERMINAL" }
 ]
 ```
 
@@ -161,9 +172,9 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
     "password": "<password>",
     "command": "hostname" } }
 
-// ✅ agent 只认识名字，服务器认识凭据
+// ✅ agent 只认识配置 ID/别名，服务器认识凭据
 { "name": "ssh_execute", "arguments": {
-    "profileName": "0 PVE Nuc",
+    "profileId": "e07841fa-95dd-4cb1-b2de-1843d631fff3",
     "command": "hostname" } }
 ```
 
@@ -171,7 +182,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 
 ```jsonc
 { "name": "ssh_sudo_execute", "arguments": {
-    "profileName": "DGX",
+    "profileId": "ubnp049d86",
     "command": "systemctl restart nginx" } }
 // → 以 root 执行，agent 只拿到 stdout
 ```
@@ -180,7 +191,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 
 ```jsonc
 { "name": "scp_write_file", "arguments": {
-    "profileName": "00_k3s",
+    "profileId": "2gfpr9pxe8l",
     "path": "/tmp/app.yaml",
     "content": "…文件内容…",
     "overwrite": true } }
@@ -190,8 +201,8 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 
 **几个边界**
 
-- `profileName` 先精确匹配，再唯一前缀匹配（`"DG"` → `"DGX"`）；前缀有歧义直接报错并列出候选（`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`），不会瞎猜。
-- 传了 `profileName` 后，`host` / `username` / `password` 一律忽略——配置优先。
+- `profileId` 是稳定选择器，传入时优先解析。`profileName` 仍作为便利别名保留；它先精确匹配名称，再唯一前缀匹配（`"DG"` → `"DGX"`）；前缀有歧义直接报错并列出候选（`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`），不会瞎猜。
+- 传入 `profileId` 或 `profileName` 后，`host` / `username` / `password` 一律忽略——配置优先。
 - 手动 `host/username/password` 仍可用于还没建配置的主机，但那样密码**确实**会进入 agent 上下文。安全做法是建一个配置。
 - 脱敏止步于凭据边界：命令的**输出**依然会回到 agent，所以别用这些工具去 `cat` 密钥文件。
 - 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
@@ -199,7 +210,10 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 **ACP 服务器 (Agent Communication Protocol)**：
 - **独立模式**：运行 `npm run acp` 启动 ACP 服务器（stdin/stdout）
 - **会话管理**：创建、提示、关闭会话
-- **相同工具集**：与 MCP 服务器共享工具
+- **工具（24 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`tunnel_*`、`session_*`
+- **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`src-protocol/mcp/tools/*`、`common/execDetached.js`、`common/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
+- **共享隧道能力**：ACP 使用与 MCP 相同的 `tunnel_list`、`tunnel_open`、`tunnel_close` 工具定义，包括只按 `tunnelId` 开启/关闭的行为，以及没有 `TunnelService` 时返回协议中立的 `RUNTIME_UNAVAILABLE`
+- **共享 PTY 会话能力**：ACP 暴露与 MCP 相同的 `session_attach`、`session_send`、`session_read`、`session_close`、`session_list` 工具；ACP 协议自身的 `session/new`、`session/prompt`、`session/close` 与这些工具返回的 PTY `sessionId` 彼此独立
 
 主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都直接指向安装好的 YAET 二进制（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：
 
@@ -261,6 +275,8 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 ```
 
 **无头 CLI（只读摆渡）**：无桌面机器上按 `masterkey set` → `cloud download` → `doctor` → `--mcp` 四步摆渡后开服（安装后二进制直接认裸子命令，`--cli …` 写法等价）。AppImage 需要 FUSE，服务器上优先用 .deb 或 `--appimage-extract`。完整流程与命令手册见 [docs/headless-cli.md](docs/headless-cli.md)。
+
+**CLI 模式只负责同步 profile secret，不负责创建。** 无头模式没有 GUI 配置编辑器，请先在桌面版里创建或轮换连接及其凭据。典型场景：在 PC 上配置好所有连接 → 同步到自建 Gitea → 准备一台 Ubuntu Server → 安装 Hermes → 再安装 YAET headless CLI 并执行 `cloud setup` / `cloud download` 同步配置。之后 Hermes 就能通过 MCP 调用 `yaet_profiles`，访问这些预先配置好的远程连接，全程拿不到密码。
 
 ### 🧩 插件系统
 - **模块化架构**：每种连接类型都是独立的插件，包含清单、后端和前端
