@@ -8,13 +8,37 @@
 const { createSSHTools } = require('./tools/ssh');
 const { createSCPTools } = require('./tools/scp');
 const { createLocalTools } = require('./tools/local');
+const { createExecTools } = require('../common/execDetached');
+const { createKnownHostsTools } = require('./tools/knownHosts');
+const { createTunnelTools } = require('./tools/tunnel');
+const { createSessionAttachTools } = require('../common/sessionAttach');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
 
-function registerAll(server, getMasterKey, log) {
-  const say = (m) => { if (log) log.info(m); };
+function resolveTunnelService(options = {}) {
+  if (!options || typeof options !== 'object') return null;
+  if (typeof options.tunnelService === 'function') return options.tunnelService();
+  return options.tunnelService || (options.services && options.services.tunnelService) || null;
+}
 
-  for (const tool of [...createSSHTools(), ...createSCPTools(), ...createLocalTools()]) {
+function registerAll(server, getMasterKey, log, createSession, options = {}) {
+  const say = (m) => { if (log) log.info(m); };
+  const tunnelService = resolveTunnelService(options);
+
+  for (const tool of [
+    ...createSSHTools(getMasterKey, createSession),
+    ...createSCPTools(getMasterKey),
+    ...createLocalTools(),
+    ...createExecTools(),
+    ...createKnownHostsTools(getMasterKey),
+    ...createTunnelTools(tunnelService),
+    ...createSessionAttachTools({
+      log,
+      getMasterKey,
+      createSshSession: createSession || undefined,
+      createLocalSession: options.localTerminalSessionFactory || undefined,
+    }),
+  ]) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
     say(`Registered tool: ${tool.name}`);
   }

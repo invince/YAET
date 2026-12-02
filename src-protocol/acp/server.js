@@ -1,5 +1,6 @@
 const readline = require('readline');
 const crypto = require('crypto');
+const { auditToolCall } = require('../common/auditLog');
 
 class ACPServer {
   constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
@@ -85,9 +86,11 @@ class ACPServer {
       try {
         const args = { prompt: promptText, sessionId, model: model || session.model };
         const result = await tool.handler(args);
+        this._auditToolCall(toolName, args, result, null);
         const resultStr = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         accumulatedResult += `\n[Tool: ${toolName}]\n${resultStr}\n`;
       } catch (err) {
+        this._auditToolCall(toolName, { prompt: promptText, sessionId, model: model || session.model }, null, err);
         accumulatedResult += `\n[Tool: ${toolName} Error: ${err.message}]\n`;
       }
     }
@@ -126,13 +129,21 @@ class ACPServer {
 
     try {
       const result = await this.tools.get(name).handler(args || {});
+      this._auditToolCall(name, args || {}, result, null);
+      const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: { type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) },
+        ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
+      this._auditToolCall(name, args || {}, null, error);
+      const errorData = {};
+      if (error.code) errorData.code = error.code;
+      if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
       return this._createResult(id, {
         content: { type: 'text', text: `Error: ${error.message}` },
         isError: true,
+        ...(Object.keys(errorData).length ? { structuredContent: errorData, data: errorData } : {}),
       });
     }
   }
@@ -143,6 +154,14 @@ class ACPServer {
 
   _createError(id, code, message) {
     return { jsonrpc: '2.0', id, error: { code, message } };
+  }
+
+  _auditToolCall(tool, args, result, error) {
+    if (typeof this.auditToolCall === 'function') {
+      this.auditToolCall({ tool, args, result, error });
+      return;
+    }
+    auditToolCall({ tool, args, result, error });
   }
 
   async runStdio() {

@@ -60,12 +60,16 @@ if (process.argv.includes('--mcp') || process.argv.slice(1).includes('mcp')) {
   const { MCPServer } = require('../src-protocol/mcp/server');
   const { registerAll } = require('../src-protocol/mcp/setup');
   const { resolveMasterKey } = require('../src-protocol/common/masterKey');
+  const { createHeadlessTunnelService } = require('../src-protocol/common/headlessTunnelRuntime');
   const { Logger } = require('../src-protocol/common/logger');
 
   const log = new Logger('mcp-server');
   const server = new MCPServer({ name: 'YAET MCP Server', version: '5.0.0' });
+  const getMasterKey = () => resolveMasterKey();
 
-  registerAll(server, () => resolveMasterKey(), log);
+  registerAll(server, getMasterKey, log, undefined, {
+    tunnelService: () => createHeadlessTunnelService({ log, getMasterKey }),
+  });
 
   log.info('Starting MCP server (stdio transport)...');
   server.runStdio().then(() => process.exit(0)).catch((err) => {

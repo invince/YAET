@@ -1,7 +1,7 @@
 const SftpClient = require('ssh2-sftp-client');
-const path = require('path');
 const _ = require('lodash');
 const { FileExplorerRuntimeApi } = require('../../../src-electron/runtime/interfaces/fileExplorerRuntimeApi');
+const { normalizeRemotePath, remoteDir, remoteParentDir, remoteBaseName, joinRemote } = require('../../../src-protocol/common/pathUtil');
 
 class ScpFileExplorer extends FileExplorerRuntimeApi {
   constructor(log, sshConfig) {
@@ -44,12 +44,14 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
 
   async _avoidDuplicateName(sftp, targetFilePathOg) {
     let targetFilePath = targetFilePathOg;
-    const dir = path.dirname(targetFilePathOg);
-    const ext = path.extname(targetFilePathOg);
-    const base = path.basename(targetFilePathOg, ext);
+    const dir = remoteParentDir(targetFilePathOg);
+    const base = remoteBaseName(targetFilePathOg);
+    const dot = base.lastIndexOf('.');
+    const ext = dot > 0 ? base.slice(dot) : '';
+    const stem = dot > 0 ? base.slice(0, dot) : base;
     let idx = 1;
     while (await sftp.exists(targetFilePath)) {
-      targetFilePath = `${dir}/${base}_${idx}${ext}`;
+      targetFilePath = joinRemote(dir, `${stem}_${idx}${ext}`);
       idx++;
     }
     return targetFilePath;
@@ -59,8 +61,8 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
     await sftp.mkdir(targetPath, true);
     const items = await sftp.list(sourcePath);
     for (const item of items) {
-      const src = `${sourcePath}/${item.name}`;
-      const dst = `${targetPath}/${item.name}`;
+      const src = joinRemote(sourcePath, item.name);
+      const dst = joinRemote(targetPath, item.name);
       if (item.type === 'd') {
         await this._copyDirectory(sftp, src, dst);
       } else {
@@ -71,7 +73,7 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
 
   async listFiles(pathParam) {
     return this._withSftp(async (sftp) => {
-      return { files: await this._list(sftp, pathParam || '/') };
+      return { files: await this._list(sftp, normalizeRemotePath(pathParam || '/')) };
     });
   }
 
@@ -81,8 +83,54 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
     });
   }
 
+  async stat(filePath) {
+    return this._withSftp(async (sftp) => {
+      const st = await sftp.stat(filePath);
+      return {
+        size: st.size,
+        mode: st.mode,
+        modifyTime: st.modifyTime,
+        isDirectory: st.isDirectory,
+        isFile: st.isFile,
+        isSymbolicLink: st.isSymbolicLink,
+      };
+    });
+  }
+
+  /**
+   * Read only a byte range [offset, offset+limit) of a file. `offset` and the
+   * returned offsets are BYTES, not characters. Reads the file's stat first so
+   * callers know totalBytes and can detect truncation without pulling the file.
+   */
+  async readFileRange(filePath, opts = {}) {
+    const offset = Math.max(0, Number(opts.offset) || 0);
+    const limit = opts.limit == null ? null : Math.max(0, Number(opts.limit) || 0);
+
+    return this._withSftp(async (sftp) => {
+      const st = await sftp.stat(filePath);
+      const totalBytes = st.size;
+      const start = Math.min(offset, totalBytes);
+      const end = limit == null
+        ? totalBytes - 1
+        : Math.min(totalBytes - 1, start + limit - 1);
+
+      if (totalBytes === 0 || start > end) {
+        return { buffer: Buffer.alloc(0), totalBytes, offset: start };
+      }
+
+      const buffer = await sftp.get(filePath, undefined, {
+        readStreamOptions: { start, end },
+      });
+      return { buffer, totalBytes, offset: start };
+    });
+  }
+
   async writeFile(remotePath, data, options) {
     return this._withSftp(async (sftp) => {
+      if (options && options.exclusive) {
+        await sftp.put(data, remotePath, { writeStreamOptions: { flags: 'wx' } });
+        return { path: remotePath };
+      }
       if (options && options.overwrite === false) {
         remotePath = await this._avoidDuplicateName(sftp, remotePath);
       }
@@ -93,30 +141,62 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
 
   async deleteFiles(pathParam, items) {
     return this._withSftp(async (sftp) => {
+      const dir = remoteDir(pathParam || '/');
       for (const item of items) {
-        const abs = `${pathParam}${item.name}`;
+        const abs = joinRemote(dir, item.name);
         if (item.type === 'folder') {
           await sftp.rmdir(abs, true);
         } else {
           await sftp.delete(abs);
         }
       }
-      return { files: await this._list(sftp, pathParam) };
+      return { files: await this._list(sftp, dir) };
     });
   }
 
   async renameFile(pathParam, name, newName) {
     return this._withSftp(async (sftp) => {
-      await sftp.rename(`${pathParam}${name}`, `${pathParam}${newName}`);
-      return { files: await this._list(sftp, pathParam) };
+      const dir = remoteDir(pathParam || '/');
+      await sftp.rename(joinRemote(dir, name), joinRemote(dir, newName));
+      return { files: await this._list(sftp, dir) };
+    });
+  }
+
+  async renamePath(source, target) {
+    return this._withSftp(async (sftp) => {
+      await sftp.rename(source, target);
+      return { source, target };
+    });
+  }
+
+  async createDirectory(path, recursive = true) {
+    return this._withSftp(async (sftp) => {
+      if (await sftp.exists(path)) {
+        const stats = await sftp.stat(path);
+        if (stats.isDirectory) return { path, created: false };
+        throw Object.assign(new Error(`Remote path '${path}' exists and is not a directory`), { code: 'ENOTDIR' });
+      }
+      await sftp.mkdir(path, recursive !== false);
+      return { path, created: true };
+    });
+  }
+
+  async chmodFile(path, mode) {
+    return this._withSftp(async (sftp) => {
+      const numericMode = typeof mode === 'number' ? mode : Number.parseInt(String(mode), 8);
+      await sftp.chmod(path, numericMode);
+      const stats = await sftp.stat(path);
+      return { path, mode: numericMode.toString(8).padStart(4, '0') };
     });
   }
 
   async copyFiles(pathParam, names, targetPath) {
     return this._withSftp(async (sftp) => {
+      const dir = remoteDir(pathParam || '/');
+      const targetDir = remoteDir(targetPath || '/');
       for (const name of names) {
-        const srcPath = `${pathParam}${name}`;
-        const dstPath = await this._avoidDuplicateName(sftp, `${targetPath}${name}`);
+        const srcPath = joinRemote(dir, name);
+        const dstPath = await this._avoidDuplicateName(sftp, joinRemote(targetDir, name));
         const stats = await sftp.stat(srcPath);
         if (stats.isDirectory) {
           await this._copyDirectory(sftp, srcPath, dstPath);
@@ -124,16 +204,18 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
           await sftp.rcopy(srcPath, dstPath);
         }
       }
-      return { files: await this._list(sftp, targetPath, names) };
+      return { files: await this._list(sftp, targetDir, names) };
     });
   }
 
   async moveFiles(pathParam, names, targetPath) {
     return this._withSftp(async (sftp) => {
-      if (targetPath !== pathParam) {
+      const dir = remoteDir(pathParam || '/');
+      const targetDir = remoteDir(targetPath || '/');
+      if (targetDir !== dir) {
         for (const name of names) {
-          const srcPath = `${pathParam}${name}`;
-          const dstPath = await this._avoidDuplicateName(sftp, `${targetPath}${name}`);
+          const srcPath = joinRemote(dir, name);
+          const dstPath = await this._avoidDuplicateName(sftp, joinRemote(targetDir, name));
           const stats = await sftp.stat(srcPath);
           if (stats.isDirectory) {
             await this._copyDirectory(sftp, srcPath, dstPath);
@@ -144,13 +226,13 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
           }
         }
       }
-      return { files: await this._list(sftp, targetPath, names) };
+      return { files: await this._list(sftp, targetDir, names) };
     });
   }
 
   async createFolder(pathParam, name) {
     return this._withSftp(async (sftp) => {
-      const newPath = `${pathParam}${name}`;
+      const newPath = joinRemote(pathParam || '/', name);
       if (await sftp.exists(newPath)) {
         return { error: { code: 416, message: 'folder already exists' } };
       }
@@ -161,7 +243,7 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
 
   async search(pathParam, searchString, options) {
     return this._withSftp(async (sftp) => {
-      const files = await sftp.list(pathParam);
+      const files = await sftp.list(normalizeRemotePath(pathParam || '/'));
       const regexFlags = (options && options.caseSensitive) ? '' : 'i';
       const escaped = _.escapeRegExp(searchString).replace(/\\\*/g, '.*');
       const regex = new RegExp(escaped, regexFlags);

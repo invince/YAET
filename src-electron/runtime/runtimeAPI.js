@@ -1,13 +1,16 @@
 const {LocalTerminalSession} = require('./connectors/terminal/local');
 const {ConfigService} = require('../services/configService');
 const {ProxyService} = require('../services/proxyService');
-const {decrypt} = require('../services/securityService');
 const {ProfileService} = require('../services/profileService');
 
 class RuntimeAPI {
-  constructor(log) {
+  constructor(log, options = {}) {
     this.log = log;
-    this.configService = new ConfigService(log);
+    this.configService = options.configService || new ConfigService(log);
+    this.decrypt = options.decrypt || (async (encrypted) => {
+      const {decrypt} = require('../services/securityService');
+      return decrypt(encrypted);
+    });
     this.secretRepo = null;
     this.proxyRepo = null;
     this._connectors = {};
@@ -84,7 +87,7 @@ class RuntimeAPI {
     const encrypted = await this.configService.getProfiles();
     if (!encrypted) return {profiles: []};
 
-    const decrypted = await decrypt(encrypted);
+    const decrypted = await this.decrypt(encrypted);
     const data = JSON.parse(decrypted);
     const profiles = data.profiles || [];
 
@@ -141,7 +144,7 @@ class RuntimeAPI {
     const encrypted = await this.configService.getProfiles();
     if (!encrypted) throw new Error('No profiles found');
 
-    const decrypted = await decrypt(encrypted);
+    const decrypted = await this.decrypt(encrypted);
     const data = JSON.parse(decrypted);
     const profile = data.profiles?.find(p => p.id === profileId);
     if (!profile) throw new Error(`Profile not found: ${profileId}`);
@@ -177,7 +180,7 @@ class RuntimeAPI {
     const encrypted = await this.configService.getTunnels();
     if (!encrypted) throw new Error('No tunnels found');
 
-    const decrypted = await decrypt(encrypted);
+    const decrypted = await this.decrypt(encrypted);
     const data = JSON.parse(decrypted);
     const tunnel = data.tunnels?.find(t => t && t.id === tunnelId);
     if (!tunnel) throw new Error(`Tunnel not found: ${tunnelId}`);
@@ -208,7 +211,7 @@ class RuntimeAPI {
       if (!conn.profileId) throw new Error(`${label} has no SSH profile selected`);
       const encrypted = await this.configService.getProfiles();
       if (!encrypted) throw new Error('No profiles found');
-      const data = JSON.parse(await decrypt(encrypted));
+      const data = JSON.parse(await this.decrypt(encrypted));
       const profile = data.profiles?.find(p => p.id === conn.profileId);
       if (!profile) throw new Error(`Profile not found: ${conn.profileId}`);
       if (profile.profileType !== 'SSH_TERMINAL') {
@@ -291,7 +294,7 @@ class RuntimeAPI {
     const encrypted = await this.configService.getProfiles();
     if (!encrypted) throw new Error('No profiles found');
 
-    const decrypted = await decrypt(encrypted);
+    const decrypted = await this.decrypt(encrypted);
     const data = JSON.parse(decrypted);
     const profiles = data.profiles || [];
     const profile = profiles.find(p => p.id === profileId);

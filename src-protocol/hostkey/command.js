@@ -78,7 +78,9 @@ function normalizeFingerprint(value) {
   if (!/^[A-Za-z0-9+/]{40,50}$/.test(bare)) {
     throw new Error(`Fingerprint must be in SHA256:<base64> form — got '${value}'`);
   }
-  return bare.toUpperCase();
+  // Base64 is case-sensitive; preserve it so "exact fingerprint" really means
+  // exact. Only the optional algorithm prefix and padding are normalized.
+  return bare;
 }
 
 function credArgs(opts, target) {
@@ -211,4 +213,4 @@ async function runHostkey(argv) {
   return 0;
 }
 
-module.exports = { runHostkey };
+module.exports = { runHostkey, handshake, normalizeFingerprint };

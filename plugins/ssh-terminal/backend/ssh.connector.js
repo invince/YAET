@@ -11,6 +11,21 @@ const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces
 const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
 
 /**
+ * Emit an 'error' event only when someone is listening.
+ *
+ * `EventEmitter#emit('error')` with zero listeners THROWS (`ERR_UNHANDLED_ERROR`)
+ * and takes the whole process down. The GUI terminal always subscribes, but the
+ * MCP/ACP servers drive this connector headlessly (exec/execWithSudo only) and
+ * have no 'error' handler — a single failed SSH handshake (wrong password, host
+ * down, port closed) used to kill the MCP server mid-session. The failure still
+ * reaches the caller through the connect promise, so suppressing the event is
+ * safe: it is a notification, not the error transport.
+ */
+function emitSessionError(session, payload) {
+  if (session.listenerCount('error') > 0) session.emit('error', payload);
+}
+
+/**
  * Parse the key-type string from a raw SSH public-key blob (wire format:
  * string key-type, ...). ssh2's hostVerifier only hands us the buffer.
  */
@@ -88,6 +103,21 @@ function parseSystemMetrics(stdout) {
   return out;
 }
 
+function quoteShell(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Build the remote sudo command. Shared by the one-shot `execWithSudo` path
+ * and the pooled `execWithSudoOnLiveSession` path so both quote identically.
+ */
+function buildSudoCommand(command, sudoPassword) {
+  const inner = `sh -c ${quoteShell(command)}`;
+  return sudoPassword
+    ? `printf '%s\\n' ${quoteShell(sudoPassword)} | sudo -S -p '' ${inner}`
+    : `sudo -n ${inner}`;
+}
+
 function hostKeyError(status, leg, host, port, keyType, base64, cause) {
   const info = keyInfo(keyType, base64);
   // Headless protocol-server (MCP/ACP) callers only ever see err.message, so
@@ -116,6 +146,8 @@ class SshTerminalSession extends TerminalRuntimeApi {
     this._connected = false;
     this._knownHosts = null;
     this._metricsCpuPrev = null;
+    this._shellExitCode = null;
+    this._shellExitSignal = null;
     // SSH delivers raw TCP chunks; a multi-byte UTF-8 char can straddle two
     // chunks, so a plain per-chunk toString() corrupts CJK/emoji during heavy
     // output. StringDecoder carries the partial bytes across writes.
@@ -153,7 +185,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
 
   async connect(options = {}) {
     const merged = { ...(this._initialConfig || {}), ...options };
-    const { proxy, secretRepo, initPath, initCmd, rows, cols, id, jumper, trustOnce, knownHostsSvc, ...sshConfig } = merged;
+    const { proxy, secretRepo, initPath, initCmd, rows, cols, id, jumper, trustOnce, knownHostsSvc, noShell, ...sshConfig } = merged;
     if (knownHostsSvc) this._knownHosts = knownHostsSvc;
     const hostKey = {}; // collector for hostVerifier failures (fail-closed)
 
@@ -179,7 +211,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
         this.log.info('SSH session: Proxy tunnel established');
       } catch (error) {
         this.log.error('SSH session: Proxy connection failed:', error);
-        this.emit('error', { error: `Proxy connection failed: ${error.message}` });
+        emitSessionError(this, { error: `Proxy connection failed: ${error.message}` });
         throw error;
       }
     }
@@ -218,6 +250,14 @@ class SshTerminalSession extends TerminalRuntimeApi {
 
       conn.on('ready', () => {
         this.log.info('SSH session ready');
+        if (noShell) {
+          // Pooled exec mode: keep the authenticated connection open without
+          // allocating a PTY. Commands run via execOnLiveSession().
+          this.conn = conn;
+          this._connected = true;
+          resolve();
+          return;
+        }
         const ptyCols = Number(cols) > 0 ? Number(cols) : 80;
         const ptyRows = Number(rows) > 0 ? Number(rows) : 24;
         this.log.info(`SSH pty open requested: cols=${ptyCols} rows=${ptyRows} (raw cols=${cols} rows=${rows})`);
@@ -247,6 +287,13 @@ class SshTerminalSession extends TerminalRuntimeApi {
           this.conn = conn;
           this.stream = stream;
           this._connected = true;
+          stream.on('close', (code, signal) => {
+            this._shellExitCode = code == null ? null : code;
+            this._shellExitSignal = signal || null;
+            this._connected = false;
+            this.stream = null;
+            this.emit('shellClose', { exitCode: this._shellExitCode, signal: this._shellExitSignal });
+          });
           resolve();
         });
       });
@@ -254,7 +301,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
       conn.on('error', (err) => {
         this.log.error('SSH session connection error:', err);
         const coded = failHostKey(err);
-        this.emit('error', { error: `SSH connection error: ${coded.message}`, code: coded.code });
+        emitSessionError(this, { error: `SSH connection error: ${coded.message}`, code: coded.code });
         if (!this._connected) reject(coded);
       });
 
@@ -275,6 +322,19 @@ class SshTerminalSession extends TerminalRuntimeApi {
 
       conn.connect(sshConfig);
     });
+  }
+
+  /**
+   * Authenticate and keep the connection open without opening a shell/PTY.
+   * Used by the MCP/ACP SSH connection pool; commands then go through
+   * execOnLiveSession() / execWithSudoOnLiveSession().
+   */
+  async connectForExec(options = {}) {
+    return this.connect({ ...options, noShell: true });
+  }
+
+  isConnected() {
+    return !!(this._connected && this.conn);
   }
 
   async write(data) {
@@ -477,9 +537,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     if (!sshConfig.hostVerifier) {
       sshConfig.hostVerifier = this._buildVerifier(sshConfig.host, sshConfig.port || 22, 'target', hostKey, trustOnce);
     }
-    const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-    const inner = `sh -c ${sq(command)}`;
-    const sudoCmd = sudoPassword ? `printf '%s\\n' ${sq(sudoPassword)} | sudo -S -p '' ${inner}` : `sudo ${inner}`;
+    const sudoCmd = buildSudoCommand(command, sudoPassword);
     const ms = Math.max(1, Number(timeoutSeconds) || 30) * 1000;
 
     return new Promise((resolve, reject) => {
@@ -509,7 +567,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
           let stderr = '';
           stream.on('close', (code) => {
             cleanup();
-            resolve({ stdout: stdout.trim(), stderr: stderr.trim(), exitCode: code });
+            resolve({ stdout, stderr, exitCode: code });
           });
           stream.on('data', (data) => { stdout += data.toString(); });
           stream.stderr.on('data', (data) => { stderr += data.toString(); });
@@ -566,6 +624,13 @@ class SshTerminalSession extends TerminalRuntimeApi {
         stream.on('error', (e) => finish(reject, e));
       });
     });
+  }
+
+  /**
+   * Sudo variant of execOnLiveSession: same live connection, no new handshake.
+   */
+  async execWithSudoOnLiveSession(command, sudoPassword, timeoutMs = 30000) {
+    return this.execOnLiveSession(buildSudoCommand(command, sudoPassword), timeoutMs);
   }
 
   /**

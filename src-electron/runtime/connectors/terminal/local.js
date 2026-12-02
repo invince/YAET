@@ -45,6 +45,7 @@ class LocalTerminalSession extends TerminalRuntimeApi {
     this.process = null;
     this._connected = false;
     this._closing = false;
+    this._lastExitCode = null;
     // Defensive: 'error' is special on EventEmitter — emitting it without a
     // listener throws ERR_UNHANDLED_ERROR and crashes the main process.
     // Keep a no-op listener so any future emit('error') can never crash us.
@@ -107,7 +108,9 @@ class LocalTerminalSession extends TerminalRuntimeApi {
     ptyProcess.on('exit', (exitCode) => {
       this._connected = false;
       this.process = null;
-      this.emit('disconnect', { error: false });
+      this._lastExitCode = exitCode == null ? null : exitCode;
+      this.emit('shellClose', { exitCode: this._lastExitCode });
+      this.emit('disconnect', { error: false, exitCode: this._lastExitCode });
     });
 
     this.process = ptyProcess;

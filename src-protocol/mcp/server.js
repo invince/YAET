@@ -1,4 +1,5 @@
 const readline = require('readline');
+const { auditToolCall } = require('../common/auditLog');
 
 const LATEST_PROTOCOL_VERSION = '2024-11-05';
 
@@ -103,6 +104,8 @@ class MCPServer {
 
     try {
       const result = await tool.handler(args);
+      this._auditToolCall(toolName, args, result, null);
+      const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: [
           {
@@ -110,8 +113,13 @@ class MCPServer {
             text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
           },
         ],
+        ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
+      this._auditToolCall(toolName, args, null, error);
+      const errorData = {};
+      if (error.code) errorData.code = error.code;
+      if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
       return this._createResult(id, {
         content: [
           {
@@ -120,6 +128,7 @@ class MCPServer {
           },
         ],
         isError: true,
+        ...(Object.keys(errorData).length ? { structuredContent: errorData, data: errorData } : {}),
       });
     }
   }
@@ -187,6 +196,14 @@ class MCPServer {
 
   _createError(id, code, message) {
     return { jsonrpc: '2.0', id, error: { code, message } };
+  }
+
+  _auditToolCall(tool, args, result, error) {
+    if (typeof this.auditToolCall === 'function') {
+      this.auditToolCall({ tool, args, result, error });
+      return;
+    }
+    auditToolCall({ tool, args, result, error });
   }
 
   // ---- Transport: stdio ----
