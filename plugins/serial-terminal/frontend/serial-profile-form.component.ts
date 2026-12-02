@@ -1,5 +1,5 @@
 import {Component} from '@angular/core';
-import {CommonModule} from '@angular/common';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInput} from '@angular/material/input';
@@ -26,7 +26,6 @@ interface SerialProfileData {
   selector: 'app-serial-profile-form',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
@@ -36,7 +35,7 @@ interface SerialProfileData {
     MatIcon,
     MatButton,
     MatIconButton
-  ],
+],
   providers: profileFormProviders(() => SerialProfileFormComponent),
   template: `
     <div [formGroup]="form" class="serial-form-container">

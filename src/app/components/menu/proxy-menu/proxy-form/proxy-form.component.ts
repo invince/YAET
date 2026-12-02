@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+
 import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -20,7 +20,6 @@ import { ProxyFormMixin } from './proxyFormMixin';
   selector: 'app-proxy-form',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     FormsModule,
     MatFormFieldModule,
@@ -29,7 +28,7 @@ import { ProxyFormMixin } from './proxyFormMixin';
     MatButtonModule,
     MatIconModule,
     TranslateModule
-  ],
+],
   templateUrl: './proxy-form.component.html',
   styleUrl: './proxy-form.component.scss'
 })

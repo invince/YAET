@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, OnDestroy, OnInit} from '@angular/core';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -27,7 +27,7 @@ export interface KnownHostEntry {
 @Component({
   selector: 'app-known-hosts',
   standalone: true,
-  imports: [CommonModule, MatIcon, MatIconButton, MatButton, TranslateModule],
+  imports: [MatIcon, MatIconButton, MatButton, TranslateModule],
   templateUrl: './known-hosts.component.html',
   styleUrl: './known-hosts.component.scss'
 })

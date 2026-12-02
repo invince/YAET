@@ -1,5 +1,5 @@
 import {NestedTreeControl} from '@angular/cdk/tree';
-import {CommonModule} from '@angular/common';
+
 import {EmptyStateComponent} from '../../empty-state/empty-state.component';
 import {listAnimation} from '../../../animations/menuAnimation';
 import {ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild} from '@angular/core';
@@ -32,7 +32,6 @@ import {PluginRegistryService} from '../../../plugin/services/plugin-registry.se
 @Component({
   selector: 'app-profiles-menu',
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     MatFormFieldModule,
@@ -45,7 +44,7 @@ import {PluginRegistryService} from '../../../plugin/services/plugin-registry.se
     FilterKeywordPipe,
     TranslateModule,
     EmptyStateComponent
-  ],
+],
   templateUrl: './profiles-menu.component.html',
   styleUrl: './profiles-menu.component.scss',
   providers: [FilterKeywordPipe],

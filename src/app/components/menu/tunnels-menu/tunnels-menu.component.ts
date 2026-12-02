@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, NgZone, OnDestroy, OnInit} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -24,13 +24,12 @@ export interface TunnelRow {
   selector: 'app-tunnels-menu',
   standalone: true,
   imports: [
-    CommonModule,
     MatButtonModule,
     MatIcon,
     MatTooltipModule,
     TranslateModule,
-    EmptyStateComponent,
-  ],
+    EmptyStateComponent
+],
   templateUrl: './tunnels-menu.component.html',
   styleUrl: './tunnels-menu.component.scss'
 })

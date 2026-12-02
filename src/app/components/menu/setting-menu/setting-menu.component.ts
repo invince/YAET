@@ -1,4 +1,4 @@
-import {CommonModule, KeyValuePipe} from '@angular/common';
+import { CommonModule, KeyValuePipe } from '@angular/common';
 import {ChangeDetectorRef, Component, Inject, OnDestroy, OnInit} from '@angular/core';
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {MatButton, MatIconButton} from '@angular/material/button';

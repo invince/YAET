@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, Inject} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
@@ -40,7 +40,6 @@ export interface TunnelFormData {
   selector: 'app-tunnel-form',
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     MatDialogModule,
     MatButtonModule,
@@ -50,8 +49,8 @@ export interface TunnelFormData {
     MatSelectModule,
     MatRadioModule,
     MatTooltipModule,
-    TranslateModule,
-  ],
+    TranslateModule
+],
   templateUrl: './tunnel-form.component.html',
   styleUrl: './tunnel-form.component.scss'
 })

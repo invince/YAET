@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+
 import { Component, Inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -9,13 +9,12 @@ import { MatInputModule } from '@angular/material/input';
 @Component({
     selector: 'app-folder-name-dialog',
     imports: [
-        CommonModule,
-        FormsModule,
-        MatDialogModule,
-        MatButtonModule,
-        MatFormFieldModule,
-        MatInputModule
-    ],
+    FormsModule,
+    MatDialogModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule
+],
     template: `
     <h2 mat-dialog-title>{{ data?.title || 'Create New Folder' }}</h2>
     <mat-dialog-content>

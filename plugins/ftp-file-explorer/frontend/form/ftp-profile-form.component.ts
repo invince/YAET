@@ -1,5 +1,5 @@
 import {Component} from '@angular/core';
-import {CommonModule} from '@angular/common';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -17,7 +17,6 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 @Component({
   selector: 'app-ftp-profile-form',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
@@ -25,8 +24,8 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
     MatIcon,
     MatIconButton,
     MatSlideToggle,
-    AuthFormComponent,
-  ],
+    AuthFormComponent
+],
   providers: profileFormProviders(() => FtpProfileFormComponent),
   templateUrl: './ftp-profile-form.component.html',
   styleUrl: './ftp-profile-form.component.scss'

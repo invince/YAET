@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, OnInit} from '@angular/core';
 import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
@@ -15,7 +15,6 @@ import {ProfileFormComponent} from "../profile-form/profile-form.component";
 @Component({
   selector: 'app-quickconnect-menu',
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     MatFormFieldModule,
@@ -24,7 +23,7 @@ import {ProfileFormComponent} from "../profile-form/profile-form.component";
     MatIcon,
     ProfileFormComponent,
     TranslateModule
-  ],
+],
   templateUrl: './quickconnect-menu.component.html',
   styleUrl: './quickconnect-menu.component.scss'
 })

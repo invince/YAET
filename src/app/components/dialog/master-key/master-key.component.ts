@@ -3,7 +3,7 @@ import {MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef} from '@angula
 import {MatError, MatFormFieldModule} from '@angular/material/form-field';
 import {MatInput} from '@angular/material/input';
 import {MatButton} from '@angular/material/button';
-import {CommonModule} from '@angular/common';
+
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {ConfirmationComponent} from '../../confirmation/confirmation.component';
 import {MasterKeyService} from '../../../services/master-key.service';
@@ -14,15 +14,14 @@ import {NotificationService} from '../../../services/notification.service';
 @Component({
     selector: 'app-master-key',
     imports: [
-        MatDialogModule,
-        MatFormFieldModule,
-        MatInput,
-        MatButton,
-        CommonModule,
-        FormsModule,
-        ReactiveFormsModule,
-        MatError,
-    ],
+    MatDialogModule,
+    MatFormFieldModule,
+    MatInput,
+    MatButton,
+    FormsModule,
+    ReactiveFormsModule,
+    MatError
+],
     templateUrl: './master-key.component.html',
     styleUrl: './master-key.component.scss'
 })

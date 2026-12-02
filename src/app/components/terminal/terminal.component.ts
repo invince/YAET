@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {
   AfterViewInit,
   Component,
@@ -29,7 +29,7 @@ import {TerminalInstanceService} from '../../services/terminal-instance.service'
   templateUrl: './terminal.component.html',
   styleUrls: ['./terminal.component.scss'],
   standalone: true,
-  imports: [CommonModule, MatButtonModule, MatIconModule],
+  imports: [MatButtonModule, MatIconModule],
   encapsulation: ViewEncapsulation.ShadowDom
 })
 export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {

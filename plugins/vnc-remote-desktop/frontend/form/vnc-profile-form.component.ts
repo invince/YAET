@@ -1,5 +1,5 @@
 import {Component} from '@angular/core';
-import {CommonModule} from '@angular/common';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -16,15 +16,14 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 @Component({
   selector: 'app-vnc-profile-form',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
     MatInput,
     MatIcon,
     MatIconButton,
-    AuthFormComponent,
-  ],
+    AuthFormComponent
+],
   providers: profileFormProviders(() => VncProfileFormComponent),
   templateUrl: './vnc-profile-form.component.html',
   styleUrl: './vnc-profile-form.component.scss'

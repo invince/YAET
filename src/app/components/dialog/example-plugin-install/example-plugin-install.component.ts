@@ -5,7 +5,7 @@ import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {FormsModule} from '@angular/forms';
-import {CommonModule} from '@angular/common';
+
 import {TranslateModule} from '@ngx-translate/core';
 
 interface ExamplePlugin {
@@ -23,15 +23,14 @@ interface ExamplePlugin {
 @Component({
     selector: 'app-example-plugin-install',
     imports: [
-        CommonModule,
-        FormsModule,
-        MatDialogModule,
-        MatButton,
-        MatCheckbox,
-        MatIcon,
-        MatProgressSpinner,
-        TranslateModule,
-    ],
+    FormsModule,
+    MatDialogModule,
+    MatButton,
+    MatCheckbox,
+    MatIcon,
+    MatProgressSpinner,
+    TranslateModule
+],
     templateUrl: './example-plugin-install.component.html',
     styleUrl: './example-plugin-install.component.scss'
 })

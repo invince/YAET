@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, Inject} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButtonModule} from '@angular/material/button';
@@ -16,7 +16,7 @@ export interface TunnelApprovalData {
 @Component({
   selector: 'app-tunnel-approval',
   standalone: true,
-  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
+  imports: [MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './tunnel-approval.component.html',
   styleUrl: './tunnel-approval.component.scss'
 })

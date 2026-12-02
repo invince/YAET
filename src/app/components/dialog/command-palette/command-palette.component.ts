@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, ElementRef, NgZone, ViewChild} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
@@ -31,7 +31,7 @@ export interface CommandPaletteItem {
 @Component({
   selector: 'app-command-palette',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
+  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './command-palette.component.html',
   styleUrl: './command-palette.component.scss'
 })

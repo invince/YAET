@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { EmptyStateComponent } from '../../empty-state/empty-state.component';
 import { listAnimation } from '../../../animations/menuAnimation';
@@ -29,20 +29,19 @@ import { ProxyFormComponent } from './proxy-form/proxy-form.component';
     selector: 'app-proxy-menu',
     standalone: true,
     imports: [
-        CommonModule,
-        FormsModule,
-        ReactiveFormsModule,
-        MatFormFieldModule,
-        MatButtonModule,
-        MatSidenavModule,
-        MatSelectModule,
-        MatInput,
-        MatIcon,
-        FilterKeywordPipe,
-        ProxyFormComponent,
-        TranslateModule,
-        EmptyStateComponent
-    ],
+    FormsModule,
+    ReactiveFormsModule,
+    MatFormFieldModule,
+    MatButtonModule,
+    MatSidenavModule,
+    MatSelectModule,
+    MatInput,
+    MatIcon,
+    FilterKeywordPipe,
+    ProxyFormComponent,
+    TranslateModule,
+    EmptyStateComponent
+],
     templateUrl: './proxy-menu.component.html',
     styleUrl: './proxy-menu.component.scss',
     providers: [FilterKeywordPipe],

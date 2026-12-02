@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {Component, OnDestroy} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -22,11 +22,10 @@ import {TabService} from '../../services/tab.service';
 @Component({
     selector: 'app-sidebar',
     imports: [
-        CommonModule,
-        MatButtonModule,
-        MatIcon,
-        MatTooltipModule,
-    ],
+    MatButtonModule,
+    MatIcon,
+    MatTooltipModule
+],
     templateUrl: './sidebar.component.html',
     styleUrl: './sidebar.component.scss'
 })

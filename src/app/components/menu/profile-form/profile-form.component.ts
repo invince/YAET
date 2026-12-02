@@ -1,7 +1,7 @@
 import {COMMA, ENTER} from '@angular/cdk/keycodes';
 import cloneDeep from 'lodash/cloneDeep';
 import {CdkTextareaAutosize} from '@angular/cdk/text-field';
-import {CommonModule, KeyValuePipe} from '@angular/common';
+import { CommonModule, KeyValuePipe } from '@angular/common';
 import {Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild} from '@angular/core';
 import {FormBuilder, FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule, TranslateService} from '@ngx-translate/core';
