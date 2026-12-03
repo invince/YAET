@@ -84,6 +84,9 @@
   "private": true,
   "overrides": {
     "tar": "^8.1.0",
+    "node-gyp": {
+      "tar": "^7.5.4"
+    },
     "ws": "^8.21.3",
     "sockjs": {
       "uuid": "^11.1.1"
