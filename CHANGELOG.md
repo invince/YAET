@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
+
+## [8.0.1] - 2026-12-03
 ### Added
 - **Packaged ACP entry point (`--acp`)**: the installed binary now serves the ACP server the same way it already served `--mcp` — intercepted in `src-electron/electronMain.js` before any Electron/GUI require, reading `src-protocol/` from the asar, with the same Windows `ELECTRON_RUN_AS_NODE` re-exec. Previously ACP existed only as the source entry (`npm run acp`), so a packaged install silently fell through to the GUI and died with `Missing X server or $DISPLAY`
 - **Bounded output capture in the execution layer**: `outputCapture.createStreamCapture()` keeps at most `maxOutputBytes` per stream in memory while still counting every byte, so a 20 MB `yes`/`cat big.log` is data (capped + `totalBytes`) instead of a `maxBuffer` error; `toolResult.buildExecResult()` now accepts the capture metadata instead of re-measuring a fully buffered string
