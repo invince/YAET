@@ -95,7 +95,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Angular 22 refuses to build on Node 20 ("The Angular CLI requires a
+          # minimum Node.js version of v22.22.3"); the e2e job already runs 22.
+          node-version: 22
           cache: 'npm'
 
       - name: Prime node-gyp headers

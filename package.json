@@ -1,6 +1,9 @@
 {
   "name": "yet-another-electron-term",
   "version": "8.0.1",
+  "engines": {
+    "node": ">=22.22.3"
+  },
   "author": {
     "name": "invince",
     "email": "invincezero@gmail.com"
@@ -77,9 +80,6 @@
       "icon": "src-electron/assets/icons/app-icon.icns",
       "category": "public.app-category.utilities"
     }
-  },
-  "engines": {
-    "node": ">=20.19.0"
   },
   "private": true,
   "overrides": {
