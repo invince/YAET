@@ -1,5 +1,5 @@
 import { CommonModule, KeyValuePipe } from '@angular/common';
-import {ChangeDetectorRef, Component, Inject, OnDestroy, OnInit} from '@angular/core';
+import {ChangeDetectorRef, Component, Inject, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
@@ -71,6 +71,7 @@ import {PluginLoaderService} from '../../../plugin/services/plugin-loader.servic
     TranslateModule,
   ],
   templateUrl: './setting-menu.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './setting-menu.component.scss'
 })
 export class SettingMenuComponent extends MenuComponent implements OnInit, OnDestroy {

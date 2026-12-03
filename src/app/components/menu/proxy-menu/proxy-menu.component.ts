@@ -1,5 +1,5 @@
 
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { EmptyStateComponent } from '../../empty-state/empty-state.component';
 import { listAnimation } from '../../../animations/menuAnimation';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -45,6 +45,7 @@ import { ProxyFormComponent } from './proxy-form/proxy-form.component';
     templateUrl: './proxy-menu.component.html',
     styleUrl: './proxy-menu.component.scss',
     providers: [FilterKeywordPipe],
+    changeDetection: ChangeDetectionStrategy.Eager,
     animations: [listAnimation]
 })
 export class ProxyMenuComponent extends HasChildForm(MenuComponent) implements OnInit, OnDestroy {

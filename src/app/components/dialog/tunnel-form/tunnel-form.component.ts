@@ -1,5 +1,5 @@
 
-import {Component, Inject} from '@angular/core';
+import {Component, Inject, ChangeDetectionStrategy} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
@@ -52,6 +52,7 @@ export interface TunnelFormData {
     TranslateModule
 ],
   templateUrl: './tunnel-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './tunnel-form.component.scss'
 })
 export class TunnelFormComponent {

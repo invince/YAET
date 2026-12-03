@@ -1,5 +1,5 @@
 
-import {Component, NgZone, OnDestroy, OnInit} from '@angular/core';
+import {Component, NgZone, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
@@ -31,6 +31,7 @@ export interface TunnelRow {
     EmptyStateComponent
 ],
   templateUrl: './tunnels-menu.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './tunnels-menu.component.scss'
 })
 export class TunnelsMenuComponent extends MenuComponent implements OnInit, OnDestroy {

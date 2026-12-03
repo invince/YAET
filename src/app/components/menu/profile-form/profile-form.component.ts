@@ -2,7 +2,7 @@ import {COMMA, ENTER} from '@angular/cdk/keycodes';
 import cloneDeep from 'lodash/cloneDeep';
 import {CdkTextareaAutosize} from '@angular/cdk/text-field';
 import { CommonModule, KeyValuePipe } from '@angular/common';
-import {Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild} from '@angular/core';
+import {Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormBuilder, FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule, TranslateService} from '@ngx-translate/core';
 import {MatAutocompleteModule, MatAutocompleteSelectedEvent} from '@angular/material/autocomplete';
@@ -56,6 +56,7 @@ import {AuthFormComponent} from './auth-form.component';
     AuthFormComponent,
   ],
   templateUrl: './profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './profile-form.component.scss'
 })
 export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements OnInit {

@@ -1,5 +1,5 @@
 
-import {Component, OnDestroy, OnInit} from '@angular/core';
+import {Component, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
@@ -29,6 +29,7 @@ export interface KnownHostEntry {
   standalone: true,
   imports: [MatIcon, MatIconButton, MatButton, TranslateModule],
   templateUrl: './known-hosts.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './known-hosts.component.scss'
 })
 export class KnownHostsComponent implements OnInit, OnDestroy {

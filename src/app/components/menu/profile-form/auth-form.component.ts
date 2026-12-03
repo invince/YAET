@@ -1,4 +1,4 @@
-import {Component, forwardRef, Input, OnChanges, SimpleChanges} from '@angular/core';
+import {Component, forwardRef, Input, OnChanges, SimpleChanges, ChangeDetectionStrategy} from '@angular/core';
 import {
   AbstractControl,
   ControlValueAccessor,
@@ -122,6 +122,7 @@ const authErrorMatcher = (code: string): ErrorStateMatcher => ({
       }
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .auth-form { display:flex;flex-direction:column;gap:12px;width:100%;box-sizing:border-box }
     .field { width:100% }

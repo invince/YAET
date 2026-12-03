@@ -1,4 +1,4 @@
-import {Component, Inject, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatError, MatFormFieldModule} from '@angular/material/form-field';
 import {MatInput} from '@angular/material/input';
@@ -23,6 +23,7 @@ import {NotificationService} from '../../../services/notification.service';
     MatError
 ],
     templateUrl: './master-key.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './master-key.component.scss'
 })
 export class MasterKeyComponent implements OnInit, OnDestroy{

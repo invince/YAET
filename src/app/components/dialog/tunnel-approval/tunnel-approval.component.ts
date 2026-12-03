@@ -1,5 +1,5 @@
 
-import {Component, Inject} from '@angular/core';
+import {Component, Inject, ChangeDetectionStrategy} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -18,6 +18,7 @@ export interface TunnelApprovalData {
   standalone: true,
   imports: [MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './tunnel-approval.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './tunnel-approval.component.scss'
 })
 export class TunnelApprovalComponent {

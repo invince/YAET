@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogModule } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
@@ -12,6 +12,7 @@ const mod = isMac ? '⌘' : 'Ctrl';
   standalone: true,
   imports: [MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './shortcut-help.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './shortcut-help.component.scss'
 })
 export class ShortcutHelpComponent {

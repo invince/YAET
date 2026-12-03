@@ -1,9 +1,10 @@
-import {Component, EventEmitter, Output} from '@angular/core';
+import {Component, EventEmitter, Output, ChangeDetectionStrategy} from '@angular/core';
 import {FormGroup} from '@angular/forms';
 
 @Component({
     selector: 'app-menu',
     imports: [],
+    changeDetection: ChangeDetectionStrategy.Eager,
     template: `<p>Abstract Menu</p>`
 })
 export class MenuComponent {

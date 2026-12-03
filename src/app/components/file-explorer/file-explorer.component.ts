@@ -1,5 +1,5 @@
 import {HttpClient} from '@angular/common/http';
-import {Component, Input, OnDestroy, OnInit} from '@angular/core';
+import {Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../domain/session/Session';
 import {TabService} from '../../services/tab.service';
 import {AbstractFileManager} from './abstract-file-manager';
@@ -17,6 +17,7 @@ import {NODE_EXPRESS_API_ROOT} from '../../services/electron/ElectronConstant';
       <app-file-list [ajaxSettings]="ajaxSettings" [path]="path" (pathChange)="path = $event" [session]="session"></app-file-list>
     }
     `,
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './file-explorer.component.scss'
 })
 export class FileExplorerComponent extends AbstractFileManager implements OnInit, OnDestroy {

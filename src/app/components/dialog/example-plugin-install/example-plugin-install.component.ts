@@ -1,4 +1,4 @@
-import {Component, OnInit} from '@angular/core';
+import {Component, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
@@ -32,6 +32,7 @@ interface ExamplePlugin {
     TranslateModule
 ],
     templateUrl: './example-plugin-install.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './example-plugin-install.component.scss'
 })
 export class ExamplePluginInstallComponent implements OnInit {

@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
@@ -26,6 +26,7 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 ],
   providers: profileFormProviders(() => VncProfileFormComponent),
   templateUrl: './vnc-profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './vnc-profile-form.component.scss'
 })
 export class VncProfileFormComponent extends ProfileFormBase<VncProfile> {

@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, ReactiveFormsModule, Validators} from '@angular/forms';
 import {TestBed} from '@angular/core/testing';
 import {ProfileFormBase, profileFormProviders} from './profile-form.base';
@@ -16,6 +16,7 @@ interface TestModel {
   standalone: true,
   imports: [ReactiveFormsModule],
   providers: profileFormProviders(() => TestProfileFormComponent),
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: '',
 })
 class TestProfileFormComponent extends ProfileFormBase<TestModel> {
@@ -40,6 +41,7 @@ class TestProfileFormComponent extends ProfileFormBase<TestModel> {
   selector: 'app-test-profile-form-host',
   standalone: true,
   imports: [ReactiveFormsModule, TestProfileFormComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<app-test-profile-form [formControl]="control"></app-test-profile-form>`,
 })
 class TestProfileFormHostComponent {

@@ -1,4 +1,4 @@
-import {Component, Inject} from '@angular/core';
+import {Component, Inject, ChangeDetectionStrategy} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButton} from '@angular/material/button';
 
@@ -9,6 +9,7 @@ import {MatButton} from '@angular/material/button';
         MatButton
     ],
     templateUrl: './confirmation.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './confirmation.component.scss'
 })
 export class ConfirmationComponent {

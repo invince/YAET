@@ -1,5 +1,5 @@
 import { CommonModule, KeyValuePipe } from '@angular/common';
-import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
+import { Component, EventEmitter, Input, OnInit, Output, ChangeDetectionStrategy } from '@angular/core';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -29,6 +29,7 @@ import { SecretFormMixin } from './secretFormMixin';
     TranslateModule
   ],
   templateUrl: './secret-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './secret-form.component.scss'
 })
 export class SecretFormComponent extends IsAChildForm(MenuComponent) implements OnInit {

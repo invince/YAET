@@ -1,4 +1,4 @@
-import {Component, Input, SimpleChanges} from '@angular/core';
+import {Component, Input, SimpleChanges, ChangeDetectionStrategy} from '@angular/core';
 
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
@@ -32,6 +32,7 @@ import {AuthFormComponent} from '../auth-form.component';
 ],
   providers: profileFormProviders(() => RemoteTerminalProfileFormComponent),
   templateUrl: './remote-terminal-profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './remote-terminal-profile-form.component.scss'
 })
 export class RemoteTerminalProfileFormComponent extends ProfileFormBase<RemoteTerminalProfile> {

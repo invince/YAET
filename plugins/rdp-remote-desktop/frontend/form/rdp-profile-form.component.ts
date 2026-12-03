@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
@@ -28,6 +28,7 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 ],
   providers: profileFormProviders(() => RdpProfileFormComponent),
   templateUrl: './rdp-profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './rdp-profile-form.component.scss'
 })
 export class RdpProfileFormComponent extends ProfileFormBase<RdpProfile> {

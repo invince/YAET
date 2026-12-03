@@ -1,5 +1,5 @@
 import {CommonModule} from '@angular/common';
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 import {Observable} from 'rxjs';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
@@ -13,6 +13,7 @@ import {TabService} from '../../services/tab.service';
     selector: 'app-bottom-toolbar',
     imports: [CommonModule, MatToolbarModule, MatButtonModule, MatIconModule],
     templateUrl: './bottom-toolbar.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrls: ['./bottom-toolbar.component.scss']
 })
 export class BottomToolbarComponent {

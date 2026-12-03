@@ -1,4 +1,4 @@
-import {AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild} from '@angular/core';
+import {AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../../../src/app/domain/session/Session';
 import {TabService} from '../../../../src/app/services/tab.service';
 
@@ -6,6 +6,7 @@ import {TabService} from '../../../../src/app/services/tab.service';
   selector: 'app-rdp',
   imports: [],
   templateUrl: './rdp.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './rdp.component.scss',
 })
 export class RdpComponent implements AfterViewInit, OnDestroy {

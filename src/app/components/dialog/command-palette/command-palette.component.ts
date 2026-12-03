@@ -1,5 +1,5 @@
 
-import {Component, ElementRef, NgZone, ViewChild} from '@angular/core';
+import {Component, ElementRef, NgZone, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialogModule, MatDialogRef} from '@angular/material/dialog';
@@ -33,6 +33,7 @@ export interface CommandPaletteItem {
   standalone: true,
   imports: [FormsModule, MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './command-palette.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './command-palette.component.scss'
 })
 export class CommandPaletteComponent {

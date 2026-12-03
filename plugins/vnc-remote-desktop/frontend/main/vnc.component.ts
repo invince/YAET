@@ -6,7 +6,8 @@ import {
   OnChanges,
   OnDestroy,
   SimpleChanges,
-  ViewChild
+  ViewChild,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import {Session} from '../../../../src/app/domain/session/Session';
 import {VncService} from '../services/vnc.service';
@@ -17,6 +18,7 @@ import {TabService} from '../../../../src/app/services/tab.service';
     selector: 'app-vnc',
     imports: [],
     templateUrl: './vnc.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './vnc.component.scss'
 })
 export class VncComponent implements AfterViewInit, OnChanges, OnDestroy {

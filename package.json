@@ -83,19 +83,22 @@
   },
   "private": true,
   "overrides": {
-    "tar": "^7.5.22",
+    "tar": "^8.1.0",
     "ws": "^8.21.3",
     "sockjs": {
       "uuid": "^11.1.1"
     },
     "glob": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "app-builder-lib": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10",
+      "@electron/asar": {
+        "glob": "^7.2.3"
+      }
     },
     "@electron/universal": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "body-parser@^1.20.3": "^1.20.9",
     "@npmcli/package-json": {
@@ -105,23 +108,32 @@
       "glob": "^14.0.4"
     },
     "ignore-walk": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "@tufjs/models": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
+    },
+    "cpu-features": "file:patches/cpu-features-stub",
+    "http-proxy-middleware": "^4.2.2",
+    "terser": "^5.51.4",
+    "dir-compare": {
+      "minimatch": "^11.0.10"
+    },
+    "filelist": {
+      "minimatch": "^11.0.10"
     }
   },
   "dependencies": {
-    "@angular/animations": "~21.2.27",
-    "@angular/cdk": "~21.2.14",
-    "@angular/common": "~21.2.27",
-    "@angular/compiler": "~21.2.27",
-    "@angular/core": "~21.2.27",
-    "@angular/forms": "~21.2.27",
-    "@angular/material": "~21.2.14",
-    "@angular/platform-browser": "~21.2.27",
-    "@angular/platform-browser-dynamic": "~21.2.27",
-    "@angular/router": "~21.2.27",
+    "@angular/animations": "~22.3.2",
+    "@angular/cdk": "~22.3.2",
+    "@angular/common": "~22.3.2",
+    "@angular/compiler": "~22.3.2",
+    "@angular/core": "~22.3.2",
+    "@angular/forms": "~22.3.2",
+    "@angular/material": "~22.3.2",
+    "@angular/platform-browser": "~22.3.2",
+    "@angular/platform-browser-dynamic": "~22.3.2",
+    "@angular/router": "~22.3.2",
     "@ngx-translate/core": "^17.0.0",
     "@ngx-translate/http-loader": "^17.0.0",
     "@novnc/novnc": "1.6.0",
@@ -169,9 +181,8 @@
     "zone.js": "~0.15.1"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "~21.2.31",
-    "@angular/cli": "~21.2.31",
-    "@angular/compiler-cli": "~21.2.27",
+    "@angular/cli": "~22.3.0",
+    "@angular/compiler-cli": "~22.3.2",
     "@playwright/test": "^1.65.0",
     "@types/crypto-js": "^4.2.2",
     "@types/jasmine": "~5.1.0",
@@ -180,6 +191,7 @@
     "cross-env": "^7.0.3",
     "electron": "^42.11.18",
     "electron-builder": "^26.16.1",
+    "istanbul-lib-instrument": "^6.0.3",
     "jasmine-core": "~5.2.0",
     "karma": "~6.4.0",
     "karma-chrome-launcher": "~3.2.0",
@@ -187,7 +199,8 @@
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
     "rimraf": "^6.0.1",
-    "typescript": "~5.9.3",
-    "wait-on": "^8.0.1"
+    "typescript": "~6.0.3",
+    "wait-on": "^8.0.1",
+    "@angular/build": "~22.3.0"
   }
 }

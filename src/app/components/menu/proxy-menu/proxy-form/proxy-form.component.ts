@@ -1,5 +1,5 @@
 
-import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
+import { Component, EventEmitter, Input, OnInit, Output, ChangeDetectionStrategy } from '@angular/core';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -30,6 +30,7 @@ import { ProxyFormMixin } from './proxyFormMixin';
     TranslateModule
 ],
   templateUrl: './proxy-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './proxy-form.component.scss'
 })
 export class ProxyFormComponent extends IsAChildForm(MenuComponent) implements OnInit {

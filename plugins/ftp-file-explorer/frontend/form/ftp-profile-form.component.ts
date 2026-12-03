@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
@@ -28,6 +28,7 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 ],
   providers: profileFormProviders(() => FtpProfileFormComponent),
   templateUrl: './ftp-profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './ftp-profile-form.component.scss'
 })
 export class FtpProfileFormComponent extends ProfileFormBase<FTPProfile> {
