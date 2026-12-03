@@ -274,6 +274,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP server packaging improvements
 - E2E test fixes
 
+## [7.1.4] - 2026-08-05
+### Fixed
+- Opening the same profile twice could spawn a second session ("double session opened")
+- macOS build/runtime fixes
+
+## [7.1.3] - 2026-08-02
+### Fixed
+- macOS fix
+
+## [7.1.2] - 2026-08-02
+### Fixed
+- macOS fix
+
+## [7.1.1] - 2026-07-11
+### Added
+- ARM64 Ubuntu builds: the release pipeline now produces `arm64` Linux artifacts
+
 ## [7.1.0] - 2026-07-10
 ### Added
 - **External Plugin Self-Managed Dependencies**: External plugins can now declare their own `package.json` with npm dependencies, automatically installed on startup
@@ -300,10 +317,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Plugin System Architecture (Phase 1)**: Modularized session profiles and UI forms into stand-alone plugin components.
 - Introduced separation between bundled plugins (shipped in the app bundle) and external plugins (loaded from `~/.yaet/plugins/<id>`).
 
+## [5.1.0] - 2026-05-28
+### Added
+- Session context injection into the AI chat
+- ConPTY on Windows (`useConpty`), so modern shells work in the local terminal
+### Changed
+- Hardened the AI provider connection path and added limits on filesystem manipulation from the agent
+### Fixed
+- E2E mocks now stub `securityService` and the runtime connectors, so tests stop loading native modules (keytar)
+### Security
+- CodeQL "Insecure randomness" findings fixed
+
 ## [5.0.0] - 2026-05-20
 ### Added
 - **AI Security & Permissions**: Added file system manipulation limits and validation for AI operations.
 - Enhanced stability and mock configuration in Playwright E2E tests.
+
+## [4.0.3] - 2026-05-15
+### Changed
+- E2E automation brought up on GitHub Actions: xvfb install, Ubuntu runner, Playwright worker tuning, `workflow_dispatch`, and the matching README section
+
+## [4.0.2] - 2026-05-15
+### Fixed
+- Profile `initCmd` / `initPath` handling, with a more predictable loading sequence
+
+## [4.0.1] - 2026-05-15
+### Fixed
+- CSS font rendering
+- SCP view restored after the 4.0.0 refactor
 
 ## [4.0.0] - 2026-05-01
 ### Added
@@ -311,6 +352,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI Thinking Visualization**: Visual display of the AI agent's internal thinking process and steps.
 - **Session Context Injection**: Real-time terminal output and session metadata context injected into the AI queries for context-aware assistance.
 - **UI/UX Modernization**: Transitioned stylesheets to SCSS, redesigned form fields, animated tab transitions, and improved sidebar responsiveness.
+
+## [3.1.4] - 2026-05-12
+### Changed
+- Release housekeeping (version bump only)
+
+## [3.1.3] - 2026-05-12
+### Changed
+- Release housekeeping (version bump only)
+
+## [3.1.2] - 2026-05-12
+### Fixed
+- Cloning a profile
+- File explorer favourite path handling
+### Security
+- `npm_and_yarn` group bump (10 packages)
+
+## [3.1.1] - 2026-03-14
+### Added
+- Favourite paths in the file explorer
+### Fixed
+- Profile menu open/save behaviour
+### Security
+- `qs` bump
+
+## [3.1.0] - 2026-02-21
+### Added
+- AI tooling: continuation of the AI chat work started in 3.0.1
+
+## [3.0.1] - 2026-02-21
+### Added
+- AI chat with its own settings pane and bottom-toolbar components
+- README screenshots for Remote Desktop and Commands
+### Changed
+- Linux packaging (`#144`)
 
 ## [3.0.0] - 2026-03-10
 ### Added
@@ -320,11 +395,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI Agent Tools**: Enabled the AI to execute terminal commands, modify files, and perform actions autonomously.
 - **Protocol AI Tools**: Built-in toolsets for SSH, Telnet, WinRM, FTP, SFTP/SCP, and SMB connections.
 
+## [2.1.8] - 2026-02-14
+### Changed
+- Linux packaging (`#144`)
+
+## [2.1.7] - 2026-02-14
+### Added
+- SSH view: quick "open SCP view" button
+
+## [2.1.6] - 2026-02-01
+### Added
+- Quick SSH button in the SCP view
+
+## [2.1.5] - 2026-01-22
+### Added
+- File explorer multi-select actions (`#197`)
+### Fixed
+- Text editing improvements (`#196`) and minor CSS fixes
+
+## [2.1.3] - 2026-01-22
+### Changed
+- Release housekeeping (version bump only)
+
+## [2.1.2] - 2025-12-04
+### Fixed
+- SCP regression fixes
+### Security
+- Vulnerability fixes, including two CodeQL "Regular expression injection" alerts
+
+## [2.0.2] - 2025-12-04
+### Added
+- Proxy support for SSH, SCP and Telnet, including through cloud sync (`#184`)
+### Fixed
+- Removing proxies and secrets
+- Front/back synchronisation when proxies or secrets change
+- Proxy + auto-update interaction; decryption added on the back end
+- Electron builder packaging
+- CSS fixes
+
+## [2.0.1] - 2025-11-28
+### Added
+- Theme setup (`#32`) and i18n groundwork
+### Fixed
+- VNC copy/paste
+- Several minor fixes
+
 ## [2.0.0] - 2025-11-15
 ### Added
 - **Secrets Management**: Secure storage for passwords, private keys, and passphrases using the system keychain (Keytar), encrypted with a master key.
 - **Cloud Sync**: End-to-end encrypted synchronization of connections, settings, and secrets using personal Git repositories.
 - **Proxy Management**: Support for HTTP, SOCKS4, and SOCKS5 authenticated proxies.
+
+## [1.1.3] - 2025-05-09
+### Fixed
+- xterm: copying a large block then deleting could remove more text than typed (`#167`)
+- xterm pty: typing past the defined columns and deleting could delete whole chunks
+- Terminal links open in the system browser instead of inside Electron (`#166`)
+
+## [1.1.2] - 2025-03-21
+### Fixed
+- Auto-updater
+
+## [1.1.1] - 2025-01-21
+> Also published as tag `1.1.0` — same commit.
+
+### Added
+- SCP: copy the current remote path to the clipboard (`#156`)
+- `SECURITY.md`
+### Fixed
+- Samba: deleting or moving a folder that still contains files (`#158`)
+- File manager: uploading files whose names contain invalid characters (`#153`)
+
+## [1.0.1] - 2025-01-19
+### Added
+- SMB support (`#142`)
+- WinRM support (`#146`)
+- Telnet support (`#134`)
+### Fixed
+- File Explorer details pane (`#152`)
+- SMB download of files with invalid characters in the name (`#151`)
 
 ## [1.0.0] - 2025-07-01
 ### Added
@@ -332,3 +481,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Remote File Explorer**: Integrated SFTP, SCP, and FTP transfer capabilities.
 - **Remote Desktop**: Embedded VNC and RDP remote viewer panels.
 - Features including tabs, horizontal/vertical split screens, tag/group navigation, and customizable themes.
+
+## [0.9.0] - 2025-01-12
+First public tag, cut just before the repository moved to GitHub (`#64`).
+
+### Added
+- Unified connection manager for SSH, Telnet, WinRM and the local terminal
+- Tabs with per-tab status, reconnect, and direct connect on double-click (`#129`, `#130`, `#131`)
+- Profiles and secrets, including quick-create from the profile dropdown (`#133`, `#55`)
