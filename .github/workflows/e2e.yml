@@ -28,12 +28,21 @@ jobs:
         # and tar 8 breaks node-gyp's header extraction with
         # "TypeError: extract needs input or file" — which kills `npm ci` while it
         # compiles node-pty. Pre-populating node-gyp's header cache makes it skip
-        # that code path entirely. Run it outside the workspace so npx resolves
-        # node-gyp's OWN nested tar 7 instead of the hoisted tar 8.
+        # that code path entirely.
+        #
+        # shell: bash — the release matrix includes windows-latest, where the
+        # default shell is PowerShell and none of this syntax parses.
+        # mktemp -d gives an out-of-tree cwd (portable, no $RUNNER_TEMP path
+        # translation) so npx resolves node-gyp's OWN nested tar 7 instead of
+        # the hoisted tar 8 from the repo's node_modules.
+        shell: bash
         run: |
+          set -euo pipefail
           NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
           echo "priming node headers with node-gyp@$NG_VERSION"
-          ( cd "$RUNNER_TEMP" && npx --yes "node-gyp@$NG_VERSION" install )
+          work="$(mktemp -d)"
+          cd "$work"
+          npx --yes "node-gyp@$NG_VERSION" install
 
       - name: Install Dependencies
         # No rebuild-native: all required natives are N-API (keytar, node-pty,
