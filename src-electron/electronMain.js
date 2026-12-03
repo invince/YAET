@@ -8,9 +8,49 @@ const fs = require("fs");
 //   YetAnotherElectronTerm.AppImage --cli doctor
 //   YetAnotherElectronTerm.AppImage --cli cloud download
 //   YetAnotherElectronTerm.AppImage --cli masterkey set
+// CLI subcommands never need Electron at all, and running them inside the
+// Chromium process is a trap on servers: with no display Chromium aborts with
+// "Missing X server or $DISPLAY", and even with the headless platform it quits
+// as soon as the entry module returns, killing any in-flight network call
+// (`upgrade --check` printed the first two lines and died). As root it cannot
+// even start without --no-sandbox. So re-exec the same binary as pure Node
+// with stdio inherited — no Chromium, no sandbox, no display, real Node event
+// loop. Same trick the Windows --mcp path uses.
+// Chromium switches users add to make Electron start on a server (root needs
+// --no-sandbox, headless boxes pass --ozone-platform=headless) mean nothing to
+// a pure-Node subcommand, and its own parser would reject them.
+const ELECTRON_SWITCH =
+  /^--(no-sandbox|no-zygote|disable-gpu|disable-software-rasterizer|disable-dev-shm-usage|disable-logging|in-process-gpu|headless|ozone-platform(-\w+)?)(=\S*)?$/;
+
+function stripElectronSwitches(argv) {
+  return argv.filter((a) => !ELECTRON_SWITCH.test(a));
+}
+
+function runCliAsNode(argv) {
+  const args = stripElectronSwitches(argv);
+  if (process.env.YAET_CLI_NODE === '1') {
+    const { runCommand } = require('../src-protocol/cli');
+    runCommand(args);
+    return;
+  }
+  const { spawnSync } = require('child_process');
+  const cli = path.join(__dirname, '..', 'src-protocol', 'cli.js');
+  const res = spawnSync(process.execPath, [cli, ...args], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', YAET_CLI_NODE: '1' },
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  if (res.error) {
+    // fall back to in-process execution if the re-exec is not possible
+    const { runCommand } = require('../src-protocol/cli');
+    runCommand(args);
+    return;
+  }
+  process.exit(res.status === null ? 1 : res.status);
+}
+
 if (process.argv.includes('--cli')) {
-  const { runCommand } = require('../src-protocol/cli');
-  runCommand(process.argv.slice(process.argv.indexOf('--cli') + 1));
+  runCliAsNode(process.argv.slice(process.argv.indexOf('--cli') + 1));
   return; // skip all Electron GUI initialization
 }
 // Bare subcommand form: `AppImage doctor`, `AppImage cloud download`, …
@@ -20,8 +60,7 @@ if (process.argv.includes('--cli')) {
   const isPathToken = (a) => a === '.' || a.startsWith('/') || a.startsWith('./') || a.startsWith('../');
   const firstPositional = process.argv.slice(1).find((a) => !isPathToken(a) && !a.startsWith('-'));
   if (['masterkey', 'cloud', 'doctor', 'upgrade'].includes(firstPositional)) {
-    const { runCommand } = require('../src-protocol/cli');
-    runCommand(process.argv.slice(process.argv.indexOf(firstPositional)));
+    runCliAsNode(process.argv.slice(process.argv.indexOf(firstPositional)));
     return; // skip all Electron GUI initialization
   }
 }

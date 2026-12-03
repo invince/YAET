@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.3] - 2026-12-04
+### Fixed
+- **CLI subcommands run on servers again**: `upgrade`, `doctor`, `cloud`, and `masterkey` were executed *inside* the Chromium process. With no `$DISPLAY` Chromium aborts with `Missing X server or $DISPLAY` — and even with the headless platform it quits the moment the entry module returns, killing every in-flight network call: `upgrade --check` printed `current version` / `install layout` and then died before reaching the release lookup. As root it could not even start without `--no-sandbox`. The CLI branches now re-exec the same binary as **pure Node** (`ELECTRON_RUN_AS_NODE=1`, stdio inherited, exit code propagated) — no Chromium, no sandbox, no display, a real Node event loop. This is the same re-exec the Windows `--mcp` path already used
+- **Chromium switches are filtered out of subcommand argv**: `--no-sandbox` / `--ozone-platform=headless` (which a root or display-less host must pass to Electron at all) reached the subcommand parser and produced `Unknown option: --no-sandbox`; they are stripped before the re-exec, while real flags (`--check`, `--file`, `--fingerprint`, …) pass through untouched
+### Testing
+- Verified on a display-less host with no flags reaching the subcommands: `electron . upgrade --check --no-sandbox` → full output + `already up to date.`; `doctor` → `all checks passed`; `masterkey check` → `OK: key from keyring decrypts profiles.json`; `upgrade bogus` → `Error: Unknown option: bogus` with exit code **1** (propagation through the re-exec confirmed)
+- `ELECTRON_RUN_AS_NODE=1 <binary> <asar>/src-protocol/cli.js upgrade --check` works with no switches at all — the fallback path for machines that cannot start Chromium
+
 ## [8.0.2] - 2026-12-03
 ### Added
 - **`upgrade` is usable on `/opt` (deb/rpm) installs**: it used to refuse outright, since only an AppImage can replace itself. It now resolves the release `.deb` for this machine's architecture (`_amd64` / `_arm64`) and prints the exact `curl` + `sudo apt-get install` commands, exiting **2** to mean "update available, manual step required". Nothing is downloaded or executed on the user's behalf, so no elevated rights are involved
