@@ -84,9 +84,6 @@
   "private": true,
   "overrides": {
     "tar": "^8.1.0",
-    "node-gyp": {
-      "tar": "^7.5.4"
-    },
     "ws": "^8.21.3",
     "sockjs": {
       "uuid": "^11.1.1"
@@ -150,7 +147,7 @@
     "cors": "^2.8.6",
     "cpu-features": "file:patches/cpu-features-stub",
     "crypto-js": "^4.2.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "electron-log": "^5.2.4",
     "electron-updater": "^6.8.9",
     "express": "^4.22.3",

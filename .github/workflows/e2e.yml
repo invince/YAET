@@ -23,6 +23,18 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
+      - name: Prime node-gyp headers
+        # node-gyp declares tar ^7, but our overrides force tar 8 across the tree,
+        # and tar 8 breaks node-gyp's header extraction with
+        # "TypeError: extract needs input or file" — which kills `npm ci` while it
+        # compiles node-pty. Pre-populating node-gyp's header cache makes it skip
+        # that code path entirely. Run it outside the workspace so npx resolves
+        # node-gyp's OWN nested tar 7 instead of the hoisted tar 8.
+        run: |
+          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
+          echo "priming node headers with node-gyp@$NG_VERSION"
+          ( cd "$RUNNER_TEMP" && npx --yes "node-gyp@$NG_VERSION" install )
+
       - name: Install Dependencies
         # No rebuild-native: all required natives are N-API (keytar, node-pty,
         # serialport) and ship working prebuilds; the only nan module
