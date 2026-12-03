@@ -13,6 +13,20 @@ const {
 const { resolveMasterKey } = require('../../common/masterKey');
 
 const log = new Logger('mcp-scp');
+const BINARY_PROBE_BYTES = 8192;
+
+async function looksBinary(explorer, path, buffer, start, totalBytes) {
+  if (buffer.includes(0)) return true;
+  const probeLength = Math.min(BINARY_PROBE_BYTES, totalBytes);
+  if (probeLength <= 0) return false;
+  if (start === 0 && buffer.length >= probeLength) return false;
+  try {
+    const head = await explorer.readFileRange(path, { offset: 0, limit: probeLength });
+    return head.buffer.includes(0);
+  } catch {
+    return false;
+  }
+}
 
 async function defaultGetMasterKey() {
   return resolveMasterKey();
@@ -320,7 +334,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = Scp
           truncated,
         };
 
-        if (buffer.includes(0)) {
+        if (await looksBinary(explorer, target.path, buffer, start, totalBytes)) {
           return {
             ...base,
             binary: true,

@@ -15,7 +15,8 @@ const { createPrompts } = require('./prompts');
 const { registerAll } = require('./setup');
 const { createSCPTools } = require('./tools/scp');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createExecTools } = require('../common/execDetached');
+const execDetached = require('../common/execDetached');
+const { createExecTools } = execDetached;
 const { KnownHostsService, fingerprintSHA256 } = require('../../src-electron/services/knownHostsService');
 const { remoteParentDir, remoteBaseName, joinRemote, normalizeRemotePath } = require('../common/pathUtil');
 const { buildExecResult, maxOutputBytes } = require('../common/toolResult');
@@ -1079,6 +1080,15 @@ describe('MCP SCP tool contract', () => {
     assert.match(result.hint, /offset=3/);
   });
 
+  it('scp_read_file detects a NUL byte before the requested offset', async () => {
+    const explorer = fakeExplorer({ dirs: ['/'], files: { '/b.bin': '\0abcdef' } });
+    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
+    const result = await entry.handler({ ...manual, path: '/b.bin', offset: 1, limit: 3 });
+    assert.equal(result.ok, true);
+    assert.equal(result.binary, true);
+    assert.equal(result.content, undefined);
+  });
+
   it('scp_read_file rejects missing files and directories with structured failures', async () => {
     const explorer = fakeExplorer({ dirs: ['/tmp'] });
     const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
@@ -1412,6 +1422,46 @@ describe('MCP detached exec tools', () => {
       const after = await read({ pid: started.pid });
       assert.equal(after.status, 'exited');
       assert.equal(after.stdout, 'hi');
+    } finally {
+      await kill({ pid: started.pid, timeoutSeconds: 1 });
+    }
+  });
+
+  it('refuses to start more than maxRunningJobs concurrent background jobs', async () => {
+    const tools = createExecTools({ maxRunningJobs: 1 });
+    const detach = execTool(tools, 'exec_detach').handler;
+    const kill = execTool(tools, 'exec_kill').handler;
+
+    const first = await detach({
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+    });
+    assert.equal(first.ok, true);
+    try {
+      const second = await detach({
+        command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+      });
+      assert.equal(second.ok, false);
+      assert.equal(second.code, 'TOO_MANY_RUNNING');
+      assert.equal(second.running, 1);
+      assert.equal(second.maxRunningJobs, 1);
+    } finally {
+      await kill({ pid: first.pid, timeoutSeconds: 1 });
+    }
+  });
+
+  it('removes captured output directories when cleaning up tracked jobs', async () => {
+    const tools = createExecTools();
+    const detach = execTool(tools, 'exec_detach').handler;
+    const kill = execTool(tools, 'exec_kill').handler;
+
+    const started = await detach({
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+    });
+    const outputDir = path.dirname(started.stdoutPath);
+    assert.ok(fs.existsSync(outputDir));
+    try {
+      execDetached._private.cleanupAllOutputDirs();
+      assert.equal(fs.existsSync(outputDir), false);
     } finally {
       await kill({ pid: started.pid, timeoutSeconds: 1 });
     }

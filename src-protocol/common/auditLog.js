@@ -43,6 +43,8 @@ function scrubCommand(command) {
   let cmd = String(command);
   // Redact common inline credential patterns in commands.
   cmd = cmd.replace(/(password|passphrase|token|secret|api[_-]?key)\s*[=:]\s*('[^']*'|"[^"]*"|\S+)/ig, '$1=[REDACTED]');
+  cmd = cmd.replace(/(--(?:password|passphrase|token|secret|api[_-]?key)(?:=|\s+))('[^']*'|"[^"]*"|\S+)/ig, '$1[REDACTED]');
+  cmd = cmd.replace(/(\bsshpass\b[^|;&\n]*?\s-p\s*)('[^']*'|"[^"]*"|\S+)/ig, '$1[REDACTED]');
   cmd = cmd.replace(/(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/ig, '$1[REDACTED]:[REDACTED]@');
   return cmd;
 }

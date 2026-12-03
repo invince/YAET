@@ -5,7 +5,37 @@ const path = require('node:path');
 const { buildExecResult, maxOutputBytes } = require('./toolResult');
 
 const MAX_TRACKED_JOBS = 200;
+const MAX_RUNNING_JOBS = 50;
 const DEFAULT_RETENTION_MS = 60 * 60 * 1000;
+
+const activeOutputDirs = new Set();
+let exitCleanupInstalled = false;
+
+function cleanupOutputDir(outputDir) {
+  if (!outputDir) return;
+  activeOutputDirs.delete(outputDir);
+  try {
+    fs.rmSync(outputDir, { recursive: true, force: true });
+  } catch {
+    /* best effort */
+  }
+}
+
+function cleanupAllOutputDirs() {
+  for (const outputDir of [...activeOutputDirs]) cleanupOutputDir(outputDir);
+}
+
+function installExitCleanup() {
+  if (exitCleanupInstalled) return;
+  exitCleanupInstalled = true;
+  process.once('exit', cleanupAllOutputDirs);
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(signal, () => {
+      cleanupAllOutputDirs();
+      process.exit(code);
+    });
+  }
+}
 
 function normalizePid(pid) {
   if (pid == null || pid === '') return null;
@@ -17,15 +47,6 @@ function failResult(code, error, hint = null, extra = {}) {
   const base = buildExecResult({ ok: false, exitCode: null, error, code });
   if (hint) base.hint = hint;
   return { ...base, ...extra };
-}
-
-function cleanupOutputDir(outputDir) {
-  if (!outputDir) return;
-  try {
-    fs.rmSync(outputDir, { recursive: true, force: true });
-  } catch {
-    /* best effort */
-  }
 }
 
 function pruneRegistry(registry, now = Date.now(), opts = {}) {
@@ -53,6 +74,21 @@ function pruneRegistry(registry, now = Date.now(), opts = {}) {
   }
 
   return removed;
+}
+
+function countRunning(registry) {
+  let running = 0;
+  for (const entry of registry.values()) {
+    if (!entry.finished) running++;
+  }
+  return running;
+}
+
+function resolveMaxRunningJobs(opts = {}) {
+  if (Number.isInteger(opts.maxRunningJobs) && opts.maxRunningJobs >= 0) return opts.maxRunningJobs;
+  const fromEnv = Number(process.env.YAET_MCP_EXEC_MAX_RUNNING);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+  return MAX_RUNNING_JOBS;
 }
 
 function statusFor(entry) {
@@ -207,11 +243,24 @@ async function detach(args, registry, opts = {}) {
 
   pruneRegistry(registry, Date.now(), opts);
 
+  const running = countRunning(registry);
+  const maxRunningJobs = resolveMaxRunningJobs(opts);
+  if (running >= maxRunningJobs) {
+    return failResult(
+      'TOO_MANY_RUNNING',
+      `Too many background jobs are still running (limit ${maxRunningJobs})`,
+      'Wait for a job to exit or stop one with exec_kill, then retry.',
+      { maxRunningJobs, running },
+    );
+  }
+
   let outputDir = null;
   let stdoutFd = null;
   let stderrFd = null;
   try {
     outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-mcp-exec-'));
+    activeOutputDirs.add(outputDir);
+    installExitCleanup();
     const stdoutPath = path.join(outputDir, 'stdout.log');
     const stderrPath = path.join(outputDir, 'stderr.log');
     stdoutFd = fs.openSync(stdoutPath, 'a');
@@ -444,6 +493,7 @@ function createExecTools(opts = {}) {
   const registry = opts.registry || new Map();
   const pruneOpts = {
     maxTrackedJobs: opts.maxTrackedJobs,
+    maxRunningJobs: opts.maxRunningJobs,
     retentionMs: opts.retentionMs,
   };
 
@@ -496,4 +546,7 @@ function createExecTools(opts = {}) {
   ];
 }
 
-module.exports = { createExecTools };
+module.exports = {
+  createExecTools,
+  _private: { cleanupAllOutputDirs, activeOutputDirs, MAX_RUNNING_JOBS },
+};
