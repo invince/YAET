@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { buildExecResult, maxOutputBytes } = require('./toolResult');
+const { getSpillStore } = require('./outputSpill');
 
 const MAX_TRACKED_JOBS = 200;
 const MAX_RUNNING_JOBS = 50;
@@ -515,19 +516,34 @@ function createExecTools(opts = {}) {
     },
     {
       name: 'exec_read',
-      description: 'Read stdout or stderr captured for a pid returned by exec_detach. Supports offset and limitBytes paging. Only pids returned by this MCP server can be read.',
+      description: 'Page through captured output. Two modes: pass `pid` from exec_detach to read a background job, or pass `outputId` from an ssh_execute/ssh_sudo_execute/local_execute result with capture:"disk" to read a spilled foreground command output. Both support stream/offset/limitBytes paging.',
       inputSchema: {
         type: 'object',
         properties: {
-          pid: { type: 'integer', description: 'pid returned by exec_detach' },
+          pid: { type: 'integer', description: 'pid returned by exec_detach (omit when using outputId)' },
+          outputId: { type: 'string', description: 'outputId returned by a capture:"disk" exec result (omit when using pid)' },
           stream: { type: 'string', enum: ['stdout', 'stderr'], description: 'Stream to read (default: stdout)', default: 'stdout' },
           offset: { type: 'integer', description: 'Byte offset to start reading from (default: 0)', default: 0 },
-          limitBytes: { type: 'integer', description: 'Maximum bytes to return (capped by YAET_MCP_MAX_OUTPUT_BYTES)' },
+          limitBytes: { type: 'integer', description: 'Maximum bytes to return (default 64 KiB)' },
         },
-        required: ['pid'],
+        required: [],
         additionalProperties: false,
       },
-      handler: async (args) => read(args, registry),
+      handler: async (args) => {
+        if (args && args.outputId) {
+          const store = getSpillStore();
+          return store.read({
+            outputId: args.outputId,
+            stream: args.stream,
+            offset: args.offset,
+            limitBytes: args.limitBytes,
+          });
+        }
+        if (!args || args.pid == null) {
+          return failResult('READ_TARGET_REQUIRED', 'Provide either pid or outputId', 'Use pid from exec_detach, or outputId from a capture:"disk" exec result.');
+        }
+        return read(args, registry);
+      },
     },
     {
       name: 'exec_kill',

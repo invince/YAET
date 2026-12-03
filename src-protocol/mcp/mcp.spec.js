@@ -1277,6 +1277,64 @@ describe('MCP SCP tool contract', () => {
   });
 });
 
+describe('MCP disk spill (capture:"disk")', () => {
+  const { createLocalTools } = require('./tools/local');
+
+  function entry(tools, name) {
+    const found = tools.find((item) => item.name === name);
+    assert.ok(found, `${name} tool should exist`);
+    return found;
+  }
+
+  it('local_execute capture:"disk" returns an outputId that exec_read pages', async () => {
+    const local = entry(createLocalTools(), 'local_execute').handler;
+    const read = entry(createExecTools(), 'exec_read').handler;
+
+    const result = await local({
+      command: 'yes abcdefgh | head -c 300000',
+      capture: 'disk',
+      timeoutSeconds: 20,
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.truncated, true, 'in-memory copy is capped');
+    assert.equal(result.totalBytes, 300000);
+    assert.ok(result.outputId, 'result must carry an outputId');
+    assert.match(result.hint, /exec_read/);
+
+    const head = await read({ outputId: result.outputId, offset: 0, limitBytes: 8 });
+    assert.equal(head.ok, true);
+    assert.equal(head.content, 'abcdefgh');
+    assert.equal(head.totalBytes, 300000);
+
+    const tail = await read({ outputId: result.outputId, offset: 299991, limitBytes: 9 });
+    assert.equal(tail.bytesRead, 9);
+    assert.equal(tail.truncated, false);
+  });
+
+  it('default capture mode does not spill', async () => {
+    const local = entry(createLocalTools(), 'local_execute').handler;
+    const result = await local({ command: 'yes q | head -c 200000' });
+    assert.equal(result.truncated, true);
+    assert.equal(result.outputId, undefined, 'truncate mode must not create a spill file');
+  });
+
+  it('exec_read refuses a request with neither pid nor outputId', async () => {
+    const read = entry(createExecTools(), 'exec_read').handler;
+    const result = await read({});
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'READ_TARGET_REQUIRED');
+  });
+
+  it('exec_read reports an unknown outputId', async () => {
+    const read = entry(createExecTools(), 'exec_read').handler;
+    const result = await read({ outputId: 'out_nope' });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'OUTPUT_NOT_FOUND');
+  });
+});
+
+
 describe('MCP detached exec tools', () => {
   function execTool(tools, name) {
     const entry = tools.find((tool) => tool.name === name);
@@ -1321,9 +1379,11 @@ describe('MCP detached exec tools', () => {
 
     const read = execTool(tools, 'exec_read');
     assert.equal(read.inputSchema.additionalProperties, false);
-    assert.deepEqual(read.inputSchema.required, ['pid']);
-    assert.deepEqual(Object.keys(read.inputSchema.properties), ['pid', 'stream', 'offset', 'limitBytes']);
+    // pid and outputId are alternatives: required is empty, the handler validates.
+    assert.deepEqual(read.inputSchema.required, []);
+    assert.deepEqual(Object.keys(read.inputSchema.properties), ['pid', 'outputId', 'stream', 'offset', 'limitBytes']);
     assert.deepEqual(read.inputSchema.properties.stream.enum, ['stdout', 'stderr']);
+    assert.match(read.description, /outputId/);
 
     const kill = execTool(tools, 'exec_kill');
     assert.equal(kill.inputSchema.additionalProperties, false);
