@@ -201,14 +201,26 @@ yaet upgrade            # AppImage: replaces itself; deb: prints commands, exit 
 ```
 
 Exit codes: 0 up to date or upgraded, 1 error, 2 update available but a manual
-step is required. Electron/Chromium switches (`--no-sandbox`,
-`--ozone-platform=headless`, …) are ignored, so the same command works on
-hosts where the app has to run as root (Electron refuses to start as root
-without `--no-sandbox`):
+step is required.
+
+Subcommands do not run inside Chromium: the binary re-executes itself as plain
+Node (`ELECTRON_RUN_AS_NODE=1`) and strips Electron/Chromium switches
+(`--no-sandbox`, `--ozone-platform=headless`, `--disable-gpu`, …) before
+handing argv to the command. So a display-less server needs no `$DISPLAY`, and
+a command that talks to the network is never cut short by Chromium shutting
+down.
+
+One caveat is outside our reach: **as root, Electron itself refuses to start
+without `--no-sandbox`** (a C++ check that runs before any JavaScript). Pass
+it — it is stripped again before the subcommand runs, so it does not confuse
+the subcommand parser:
 
 ```bash
-# as root on a /opt install — flag is tolerated, nothing is executed as root here
+# root on a /opt install: the flag is required by Electron, then discarded
 /opt/YetAnotherElectronTerm/yet-another-electron-term upgrade --check --no-sandbox
+
+# non-root: no flags needed at all
+~/.local/bin/YetAnotherElectronTerm.AppImage upgrade --check
 ```
 
 ### `doctor [--fix-shim]`
