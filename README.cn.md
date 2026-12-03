@@ -126,6 +126,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
 - **工具（21 个）**：`ssh_execute`、`ssh_sudo_execute`、`yaet_profiles`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod`、`local_execute`、`exec_detach`、`exec_read`、`exec_kill`、`yaet_known_hosts`、`session_attach`、`session_send`、`session_read`、`session_close`、`session_list`
 - **远端文件元数据**：`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod` 走同一套 profile 解析器，只接受绝对远端路径；`scp_rename` 默认拒绝覆盖已存在目标，`scp_chmod` 只允许安全八进制模式 `400`、`444`、`500`、`550`、`555`、`600`、`640`、`644`、`660`、`664`、`700`、`750`、`755`、`770`、`775`。
+- **有界输出**：所有 exec 工具在**执行层**就把每条流限制在 64 KiB（`YAET_MCP_MAX_OUTPUT_BYTES`），而不是先全量缓冲再截断；输出很大但命令成功的场景属于数据（`ok:true`、`truncated:true`、真实 `totalBytes`），不会变成错误。`ssh_execute`/`ssh_sudo_execute`/`local_execute` 传 `capture:"disk"` 时，完整输出落盘到 `/tmp/yaet-mcp-output-*` 并返回 `outputId`，用 `exec_read({ outputId, offset, limitBytes })` 分页读回；配额：单条 256 MiB、共享 1 GiB、最多 20 条、保留 60 分钟。
 - **后台执行**：`exec_detach` 启动后台命令并返回受追踪的 pid；`exec_read` 按字节偏移读取 stdout/stderr；`exec_kill` 只能终止由同一个 MCP 服务器派生的 pid。
 - **PTY 会话**：`session_attach` 打开 SSH 或本地 PTY，并返回受追踪的 `sessionId`；`session_send` 和 `session_read` 只返回自上次调用以来捕获的输出，`session_list` 列出受追踪会话，`session_close` 释放会话。会话仅保存在内存中，最多追踪 50 个；单个会话的输出缓冲默认上限为 1 MiB，可用 `YAET_MCP_SESSION_MAX_BUFFER_BYTES` 调整。
 - **连接复用**：MCP/ACP 按 profile 复用一条已认证 SSH 连接（默认空闲 60s、最多 100 次；`YAET_MCP_SSH_POOL_TTL_MS` / `YAET_MCP_SSH_POOL_MAX_REUSES`，`YAET_MCP_SSH_POOL=0` 关闭）；复用连接失败会自动换新连接重试一次
@@ -207,7 +208,8 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
 
 **ACP 服务器 (Agent Communication Protocol)**：
-- **独立模式**：运行 `npm run acp` 启动 ACP 服务器（stdin/stdout）
+- **打包后运行**：安装好的二进制和 `--mcp` 一样直接支持 ACP：`~/.local/bin/YetAnotherElectronTerm.AppImage --acp`（被 agent 拉起/无显示器时加 `--no-sandbox --ozone-platform=headless`）。此前 ACP 只有源码入口 `npm run acp`。
+- **源码运行**：`npm run acp`（即 `node src-protocol/cli.js acp`），同一个服务器
 - **会话管理**：创建、提示、关闭会话
 - **工具（21 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`session_*`
 - **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`src-protocol/mcp/tools/*`、`common/execDetached.js`、`common/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路

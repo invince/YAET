@@ -80,7 +80,14 @@ yaet doctor
 
 # 6. serve (runs as pure Node on .deb installs — no flags needed)
 yaet --mcp
+#    …or serve ACP instead, same binary, same flags
+yaet --acp
 ```
+
+`--mcp` and `--acp` are symmetric: both are handled inside the packaged app
+before Electron/GUI initializes. In a headless shell an older build that lacks
+`--acp` ignores the flag, boots the GUI and dies with `Missing X server or
+$DISPLAY`.
 
 Config dir is `~/.yaet` (`$YAET_HOME` overrides the base,
 `NODE_ENV=development` uses the isolated `~/.yaet-debug`).

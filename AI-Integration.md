@@ -370,9 +370,17 @@ npm run mcp
 # ACP Server (for ACP-compatible agents)
 npm run acp
 
-# Via Electron binary (all source stays inside asar)
+# Via the Electron binary (all source stays inside asar) — both protocols
 /opt/YetAnotherElectronTerm/yet-another-electron-term --mcp --no-sandbox --ozone-platform=headless
+/opt/YetAnotherElectronTerm/yet-another-electron-term --acp --no-sandbox --ozone-platform=headless
 ```
+
+`--mcp` and `--acp` are symmetric packaged entry points: both are intercepted in
+`src-electron/electronMain.js` before any Electron/GUI require, both ship
+`src-protocol/` inside the asar, and both re-exec as pure Node on Windows (a
+GUI-subsystem `.exe` never receives stdin). Without `--acp` the packaged binary
+falls through to the GUI, which dies with `Missing X server or $DISPLAY` in a
+headless shell — that is the tell that you are running a build that predates it.
 
 ## Claude Desktop Configuration
 
