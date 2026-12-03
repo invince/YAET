@@ -10,12 +10,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ## [8.0.1] - 2026-12-03
+### Changed
+- **Dependabot advisories closed without breaking the native build**: `tar` is back to a single 8.1.2 instance for the whole tree (was pinned to a vulnerable 7.5.24 for node-gyp), `dompurify` moved to `^3.5.1`, and `npm audit` reports 0 vulnerabilities
+### Fixed
+- **CI header priming runs under bash on every runner**: the new priming step used bash syntax, so the `windows-latest` leg died with `NG_VERSION=$(...) is not recognized as a name of a cmdlet`; it now pins `shell: bash` and uses `mktemp -d` instead of `$RUNNER_TEMP`
+- **node-gyp no longer needs its own tar**: node-gyp 12 pipes the header tarball through `tar.extract(Ellipsis)` as a transform, which tar 8 rejects (`TypeError: extract needs input or file`); CI now pre-populates node-gyp's header cache (running `node-gyp install` from outside the workspace so npx resolves node-gyp's own nested tar), so the code path is never reached and the tree keeps a single patched tar
+### Testing
+- `npm run test:main` passes 216/216; `npm run build:angular` and `electron-builder --linux dir` verified locally with the restored tar 8
+
+## [8.0.0] - 2026-12-03
 ### Added
 - **Packaged ACP entry point (`--acp`)**: the installed binary now serves the ACP server the same way it already served `--mcp` — intercepted in `src-electron/electronMain.js` before any Electron/GUI require, reading `src-protocol/` from the asar, with the same Windows `ELECTRON_RUN_AS_NODE` re-exec. Previously ACP existed only as the source entry (`npm run acp`), so a packaged install silently fell through to the GUI and died with `Missing X server or $DISPLAY`
 - **Bounded output capture in the execution layer**: `outputCapture.createStreamCapture()` keeps at most `maxOutputBytes` per stream in memory while still counting every byte, so a 20 MB `yes`/`cat big.log` is data (capped + `totalBytes`) instead of a `maxBuffer` error; `toolResult.buildExecResult()` now accepts the capture metadata instead of re-measuring a fully buffered string
 - **SSH exec paths are capped, not unbounded**: `exec()`, `execWithSudo()`, `execOnLiveSession()` (and `execWithSudoOnLiveSession()`) take an optional `opts` third argument (`maxOutputBytes`, `spill`) — omitted means the legacy unbounded behaviour for GUI/terminal callers, while MCP/ACP pass the 64 KiB cap; the pool's `liveExecutor` forwards `opts`
 - **`local_execute` runs on `spawn` instead of `child_process.exec`**: no `maxBuffer: 10MB` cliff, both streams captured through the bounded collector, a timeout kills the whole process group (a `sleep` grandchild can no longer stall the call) and returns `ok:false, code:"TIMEOUT"` with the partial output
 - **Disk spill for genuinely huge output**: `capture:"disk"` on `ssh_execute`/`ssh_sudo_execute`/`local_execute` streams the FULL output to `/tmp/yaet-mcp-output-*` while memory keeps only the first cap, and the result carries `outputId` + `spillBytes`; page it back with `exec_read({ outputId, offset, limitBytes })` (binary payloads come back base64-flagged). Guards: 256 MiB per output, 1 GiB shared budget (`YAET_MCP_SPILL_MAX_BYTES` / `YAET_MCP_SPILL_MAX_TOTAL_BYTES`), 20 retained entries (`YAET_MCP_SPILL_MAX_ENTRIES`), 60 min retention (`YAET_MCP_SPILL_RETENTION_MS`) and best-effort cleanup on exit
+- **Documentation**: `README.md`, `README.cn.md`, and `AI-Integration.md` now document `profileId` as the preferred profile selector, `yaet_profiles` returning `{id,name,type}`, and MCP SCP file-contract behavior
+### Changed
+- **Angular 22**: the app moved from Angular 20 to 22 (two upgrade passes), including the CLI/build toolchain and the form/token scaffolding
+- **MCP/ACP no longer expose tunnel tools**: `tunnel_list`, `tunnel_open`, and `tunnel_close` were removed from both protocol surfaces, along with the shared headless tunnel runtime. Tunnel lifecycle stays in the Electron GUI/CLI so an agent cannot start a public tunnel or bypass the per-connection approval flow
+### Fixed
+- **ACP malformed input no longer kills the server**: `runStdio` scoped `request` inside `try`, so the `catch` threw `request is not defined` and exited on the first non-JSON line; the request is now reset per line and the server keeps serving
+- **ACP `session/prompt` no longer leaks PTY sessions**: the prompt handler invoked every registered tool with prompt arguments, so `session_attach` spawned a local shell per prompt that the ACP `sessionId` could never close; stateful `session_*` tools are now excluded from `session/prompt`
+- **`scp_delete_file` blocks legacy `name` traversal**: the legacy `path` + `name` form used to accept `..`, `/`, and `\\`, allowing a delete outside the intended directory; `name` must now be a single path segment and the form is covered by regression tests
+- **Audit log scrubbing and SCP probe/job hardening**: command secrets are scrubbed before they reach `audit.log`, SCP probes no longer assume a single stat shape, and detached jobs validate their tracked pid on every read/kill
+- **CI could not build node-pty**: `overrides: { tar: ^8.1.0 }` also forced node-gyp onto tar 8, so `npm ci` failed on the release runner with `TypeError: extract needs input or file`; the build now primes node-gyp's header cache (see 8.0.1)
+- **`cpu-features` broke the Angular build on CI**: the `cpu-features` stub was declared as a `file:` *override*, which npm resolved against ssh2 and then never materialized, leaving a dangling symlink that made every sass import fail with `ENOENT: ... stat 'node_modules/cpu-features'`; it is a normal `file:` dependency now
+### Testing
+- `npm run test:main` passes 216/216. Bounded-output work adds: cap boundary/exact-fit/multi-byte-split/zero-cap capture tests, the three SSH exec paths driven through a faked `ssh2` client (1 MB in, 64 KiB kept, exact `totalBytes`), pool `opts` passthrough, `local_execute` at 5 MB and 20 MB without a `maxBuffer` error, timeout-with-partial-output, spill paging/quota/retention, and `exec_read({ outputId })` end to end
+- Source stdio smoke/regression also covers MCP/ACP result-contract, ACP↔MCP tool parity, SSH-pool reuse/retry, `yaet_known_hosts` probe/pin, shared `session_attach`, and that a failed SSH handshake leaves the server alive; measured on this box: 200 MB of output through `local_execute` peaks the server at +39 MiB RSS (truncate mode) and 500 MB stays inside the 256 MiB per-output spill quota
+
+## [7.9.0] - 2026-12-02
+### Added
 - **MCP remote file metadata tools**: `scp_stat`, `scp_rename`, `scp_mkdir`, and `scp_chmod` operate on absolute remote paths through the same profile resolver; `scp_rename` accepts an absolute `target` or a same-directory `newName`, refuses existing targets with `TARGET_EXISTS`, and `scp_chmod` uses a safe octal mode whitelist instead of arbitrary world-writable modes
 - **ACP full tool parity**: ACP's tool list is now built from the same factories as MCP (`src-protocol/acp/tools.js`), so ACP exposes all 21 tools — `yaet_profiles`, the whole `scp_*` family, `exec_detach`/`exec_read`/`exec_kill`, and `yaet_known_hosts` included — instead of a hand-written 11-tool subset that had already drifted from the MCP schemas; `createAcpTools()` also rejects duplicate registrations
 - **MCP/ACP PTY session tools**: `session_attach` opens an SSH or local PTY and returns a process-local `sessionId`; `session_send` and `session_read` return captured PTY deltas by byte offset, `session_list` lists sessions tracked by the current server process, and `session_close` releases a session (default caps: 50 tracked sessions, 60-minute closed-session retention, 1 MiB per-session output buffer; `YAET_MCP_SESSION_MAX_BUFFER_BYTES` overrides)
@@ -32,24 +58,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Protocol-level output caps**: stdout/stderr are capped before entering JSON-RPC results, default 64 KiB per stream, override with `YAET_MCP_MAX_OUTPUT_BYTES`; capped results include `truncated:true`, `totalBytes`, and a pagination/narrowing hint
 - **Structured SCP paging**: `scp_read_file` accepts `offset`/`limit`/`maxBytes` and returns `{content,truncated,totalBytes,binary,hint}`; `scp_list_files` accepts `limit`/`offset`/`sort` and returns page metadata (`total`, `offset`, `limit`, `truncated`)
 - **ACP timeout tuning**: ACP `ssh_execute`, `ssh_sudo_execute`, and `local_execute` accept `timeoutSeconds`, matching the MCP tools and removing the old hard-coded SSH/local 30s assumptions
-- **Documentation**: `README.md`, `README.cn.md`, and `AI-Integration.md` now document `profileId` as the preferred profile selector, `yaet_profiles` returning `{id,name,type}`, and MCP SCP file-contract behavior
 ### Changed
-- **MCP/ACP no longer expose tunnel tools**: `tunnel_list`, `tunnel_open`, and `tunnel_close` were removed from both protocol surfaces, along with the shared headless tunnel runtime. Tunnel lifecycle stays in the Electron GUI/CLI so an agent cannot start a public tunnel or bypass the per-connection approval flow
 - MCP and ACP server success paths now mark structured results with `isError:true` only when the tool result itself reports `ok:false`; SSH auth/host-key/tool failures return readable `ok:false` envelopes instead of crashing
 - `ssh_sudo_execute` connector output now preserves raw stdout/stderr so structured result builders can keep stream separation intact
 ### Fixed
-- **ACP malformed input no longer kills the server**: `runStdio` scoped `request` inside `try`, so the `catch` threw `request is not defined` and exited on the first non-JSON line; the request is now reset per line and the server keeps serving
-- **ACP `session/prompt` no longer leaks PTY sessions**: the prompt handler invoked every registered tool with prompt arguments, so `session_attach` spawned a local shell per prompt that the ACP `sessionId` could never close; stateful `session_*` tools are now excluded from `session/prompt`
 - **Headless SSH failures no longer kill the server**: `SshTerminalSession` emitted `'error'` on a bare `EventEmitter` when a handshake failed (wrong password, closed port, unknown host key). With no listener — the MCP/ACP case — Node throws `ERR_UNHANDLED_ERROR` and terminates the whole protocol server mid-session; the emit is now guarded and the failure still reaches the caller through the connect promise
-- **`scp_delete_file` blocks legacy `name` traversal**: the legacy `path` + `name` form used to accept `..`, `/`, and `\\`, allowing a delete outside the intended directory; `name` must now be a single path segment and the form is covered by regression tests
 - **SCP tools construct the explorer correctly**: `createSCPTools()` called the production `ScpFileExplorer` class without `new`, so every `scp_*` call failed with `Class constructor ScpFileExplorer cannot be invoked without 'new'` while injected-factory unit tests stayed green
 - Local and SSH execution no longer flatten command failures into protocol errors or lose stderr/exit-code information
 - `ssh_sudo_execute` now tries passwordless `sudo -n` when no profile password is stored, so NOPASSWD sudo keeps working; `SUDO_PASSWORD_MISSING` is returned only when sudo actually requires a password
 ### Security
 - **MCP plaintext password gate**: manual-mode `password` in SSH/SCP MCP and ACP tools is rejected by default with `PLAINTEXT_PASSWORD_FORBIDDEN` and an error message pointing to `profileName`; set `YAET_MCP_ALLOW_PLAINTEXT=1` (also accepts `true`/`yes`) as an explicit escape hatch
 ### Testing
-- `npm run test:main` passes 216/216. Bounded-output work adds: cap boundary/exact-fit/multi-byte-split/zero-cap capture tests, the three SSH exec paths driven through a faked `ssh2` client (1 MB in, 64 KiB kept, exact `totalBytes`), pool `opts` passthrough, `local_execute` at 5 MB and 20 MB without a `maxBuffer` error, timeout-with-partial-output, spill paging/quota/retention, and `exec_read({ outputId })` end to end
-- Source stdio smoke/regression also covers MCP/ACP result-contract, ACP↔MCP tool parity, SSH-pool reuse/retry, `yaet_known_hosts` probe/pin, shared `session_attach`, and that a failed SSH handshake leaves the server alive; measured on this box: 200 MB of output through `local_execute` peaks the server at +39 MiB RSS (truncate mode) and 500 MB stays inside the 256 MiB per-output spill quota
+- `npm run test:main` plus a stdio probe covering the MCP/ACP result contract, SSH-pool reuse/retry, `yaet_known_hosts` probe/pin, PTY `session_*` contracts, SCP path/error codes, and ACP↔MCP tool parity
+
+## [7.8.1] - 2026-12-01
+### Added
+- **One-line installers**: `install-macos.sh` and `install.ps1` archive the packaged app into `~/.local/bin`/`%LOCALAPPDATA%` and can be re-run to upgrade in place
+### Fixed
+- **SSH output no longer corrupts multi-byte characters**: the SSH, Telnet and Serial connectors wrote `data.toString()` per chunk, so a UTF-8 character split across two TCP chunks turned into U+FFFD during heavy output; a `StringDecoder` now carries the partial bytes across writes
+- **Clipboard paste goes through xterm**: pasting used to inject raw text into the pty, so multi-line pastes executed line by line and desynced the line editor; the paste now uses xterm's bracketed-paste path
+- README (EN/中文) updated for the new installer flow and the current feature set
 
 ## [7.8.0] - 2026-11-27
 ### Added
