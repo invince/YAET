@@ -1,5 +1,5 @@
 import {HttpClient} from '@angular/common/http';
-import {Component, Input, OnDestroy, OnInit} from '@angular/core';
+import {Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../../../src/app/domain/session/Session';
 import {SambaService} from '../services/samba.service';
 import {TabService} from '../../../../src/app/services/tab.service';
@@ -12,6 +12,7 @@ import {FileListComponent} from '../../../../src/app/components/file-explorer/cu
         FileListComponent
     ],
     templateUrl: './samba.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './samba.component.scss'
 })
 export class SambaComponent extends AbstractFileManager implements OnInit, OnDestroy {

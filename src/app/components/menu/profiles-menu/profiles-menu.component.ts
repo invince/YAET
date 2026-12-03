@@ -1,8 +1,8 @@
 import {NestedTreeControl} from '@angular/cdk/tree';
-import {CommonModule} from '@angular/common';
+
 import {EmptyStateComponent} from '../../empty-state/empty-state.component';
 import {listAnimation} from '../../../animations/menuAnimation';
-import {ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild} from '@angular/core';
+import {ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -32,7 +32,6 @@ import {PluginRegistryService} from '../../../plugin/services/plugin-registry.se
 @Component({
   selector: 'app-profiles-menu',
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     MatFormFieldModule,
@@ -45,10 +44,11 @@ import {PluginRegistryService} from '../../../plugin/services/plugin-registry.se
     FilterKeywordPipe,
     TranslateModule,
     EmptyStateComponent
-  ],
+],
   templateUrl: './profiles-menu.component.html',
   styleUrl: './profiles-menu.component.scss',
   providers: [FilterKeywordPipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   animations: [listAnimation]
 })
 export class ProfilesMenuComponent extends HasChildForm(MenuComponent) implements OnInit, OnDestroy {

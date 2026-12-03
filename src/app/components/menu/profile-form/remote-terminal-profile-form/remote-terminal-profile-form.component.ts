@@ -1,5 +1,5 @@
-import {Component, Input, SimpleChanges} from '@angular/core';
-import {CommonModule} from '@angular/common';
+import {Component, Input, SimpleChanges, ChangeDetectionStrategy} from '@angular/core';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -20,7 +20,6 @@ import {AuthFormComponent} from '../auth-form.component';
 @Component({
   selector: 'app-remote-terminal-profile-form',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
@@ -29,10 +28,11 @@ import {AuthFormComponent} from '../auth-form.component';
     MatIconButton,
     MatSelectModule,
     CdkTextareaAutosize,
-    AuthFormComponent,
-  ],
+    AuthFormComponent
+],
   providers: profileFormProviders(() => RemoteTerminalProfileFormComponent),
   templateUrl: './remote-terminal-profile-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './remote-terminal-profile-form.component.scss'
 })
 export class RemoteTerminalProfileFormComponent extends ProfileFormBase<RemoteTerminalProfile> {

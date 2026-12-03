@@ -1,5 +1,5 @@
-import {Component} from '@angular/core';
-import {CommonModule} from '@angular/common';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -16,17 +16,17 @@ import {AuthFormComponent} from '../../../../src/app/components/menu/profile-for
 @Component({
   selector: 'app-samba-form',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
     MatInput,
     MatIcon,
     MatIconButton,
-    AuthFormComponent,
-  ],
+    AuthFormComponent
+],
   providers: profileFormProviders(() => SambaFormComponent),
   templateUrl: './samba-form.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './samba-form.component.scss'
 })
 export class SambaFormComponent extends ProfileFormBase<SambaProfile> {

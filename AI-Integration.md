@@ -37,7 +37,7 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-> Note: `AI Chat (36 tools)` refers to Electron built-in AI Chat only. MCP exposes 24 protocol tools and ACP exposes 11 protocol tools.
+> Note: `AI Chat (36 tools)` refers to Electron built-in AI Chat only. MCP and ACP each expose the same 21 protocol tools.
 
 ### Design Principles
 
@@ -199,29 +199,27 @@ src-protocol/
 ├── common/
 │   ├── credentialResolver.js  ← Decrypt YAET profiles/secrets from ~/.yaet/
 │   ├── execDetached.js        ← MCP detached exec tools (exec_detach/exec_read/exec_kill)
-│   ├── headlessTunnelRuntime.js ← Shared lazy TunnelService for headless MCP/ACP
 │   ├── logger.js              ← Standalone logger (no Electron)
 │   └── masterKey.js           ← Master key derivation/shared logic
 ├── mcp/
 │   ├── server.js              ← MCP Server (JSON-RPC 2.0, stdio)
-│   ├── setup.js               ← Shared MCP tool registration (exec, SCP, known hosts, tunnels)
+│   ├── setup.js               ← Shared MCP tool registration (exec, SCP, known hosts, PTY sessions)
 │   ├── index.js               ← MCP bootstrap + runtime wiring
 │   └── tools/
 │       ├── ssh.js             ← SSH tools (execute, sudo_execute, profiles)
 │       ├── scp.js             ← Shared MCP/ACP SCP tools (file ops + stat/rename/mkdir/chmod)
 │       ├── knownHosts.js      ← host-key list/probe/pin
-│       ├── local.js           ← Local tool (execute)
-│       └── tunnel.js          ← Shared MCP/ACP tunnel tools (list/open/close)
+│       └── local.js           ← Local tool (execute)
 └── acp/
     ├── server.js              ← ACP Server
-    └── index.js               ← ACP entry + shared tunnel tools
+    └── index.js               ← ACP entry
 ```
 
 ---
 
 ## AI Tool Surfaces
 
-The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 24 tools, built from the same factories (`src-protocol/acp/tools.js`), so they cannot drift apart.
+The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 21 tools, built from the same factories (`src-protocol/acp/tools.js`), so they cannot drift apart.
 
 ### Built-in AI Chat Tools (36)
 
@@ -236,7 +234,7 @@ The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers 
 
 Tools for the same operation across protocols (scp/ftp/samba) share a single implementation via switch fall-through.
 
-### MCP Server Tools (24)
+### MCP Server Tools (21)
 
 | Tool | Parameters | Description |
 |------|------------|-------------|
@@ -261,9 +259,6 @@ Tools for the same operation across protocols (scp/ftp/samba) share a single imp
 | `session_close` | `sessionId` | Close the PTY, return any final captured delta, and remove the session from the in-memory registry |
 | `session_list` | None | List PTY sessions currently tracked by the current MCP/ACP process, including closed sessions not yet pruned |
 | `yaet_known_hosts` | `action: "list" | "probe" | "pin"`; probe requires `host`; pin also requires exact `fingerprint` | List, probe, or pin OpenSSH host keys; `pin` refuses writes when the presented SHA256 fingerprint does not match exactly |
-| `tunnel_list` | Optional `status` filter: `all`, `active`, `starting`, `reconnecting`, `stopped`, `error` | List tunnels tracked by `TunnelService`, returning status, forward rules, and error information |
-| `tunnel_open` | Existing `tunnelId` | Start an existing tracked tunnel by stable ID; does not accept arbitrary forwarding parameters |
-| `tunnel_close` | Existing `tunnelId` | Stop an existing tracked tunnel by stable ID; does not modify tunnel configuration |
 
 MCP SSH and SCP tools accept `profileId` from `yaet_profiles`; `profileName` is a convenience alias. `profileId` is resolved first, `profileName` matches exact names then unique prefixes, and ambiguous prefixes fail with candidate list. When either profile selector is supplied, manual `host`, `username`, and `password` are ignored.
 
@@ -277,13 +272,12 @@ MCP and ACP reuse one authenticated SSH connection per profile for a short idle 
 
 Detached exec tools are available on both MCP and ACP. `exec_detach` starts a local shell process and returns only a tracked pid. `exec_read` supports `stdout`/`stderr`, byte `offset`, and `limitBytes`, while `exec_kill` accepts only pids spawned by the same MCP server; it does not terminate arbitrary OS pids. The registry is in-memory with a default retention window of 60 minutes and a maximum of 200 tracked jobs.
 
-Tunnel tools are available to both MCP and ACP, but require a YAET runtime that exposes `TunnelService`. YAET's Electron MCP entry and standalone Node entry create it lazily through `createHeadlessTunnelService`; when no service is available, the tools return `{ok:false, error:{code:"RUNTIME_UNAVAILABLE", message:"TunnelService is not available in this YAET runtime", hint:"Run tunnel tools through a YAET runtime that exposes TunnelService."}}`. `tunnel_open` and `tunnel_close` only address existing tracked `tunnelId` values and never accept arbitrary forwarding parameters.
 
 PTY session tools are available to both MCP and ACP. `session_attach` opens a YAET SSH or local terminal session and returns a process-local `sessionId`; `session_send` and `session_read` advance a byte-offset cursor and return only newly captured PTY output, while `session_close` releases the session and `session_list` shows the sessions still tracked by the current server process. SSH attach uses the same credential/profile rules as `ssh_execute`; manual plaintext passwords obey `YAET_MCP_ALLOW_PLAINTEXT`. The session registry is in-memory, caps the current process at 50 tracked sessions, prunes closed sessions after 60 minutes, and stores each session's retained output buffer under `YAET_MCP_SESSION_MAX_BUFFER_BYTES` (default 1 MiB).
 
 ### ACP Server Tools (11)
 
-ACP exposes `ssh_execute`, `ssh_sudo_execute`, and `local_execute`, plus `tunnel_list`, `tunnel_open`, and `tunnel_close` through the shared tunnel tools and `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` through the shared PTY session tools. These exec-style tools use the same structured result envelope, `timeoutSeconds`, and output caps as MCP, and they accept `profileId` (preferred) or `profileName` (alias). PTY sessions use process-local `sessionId` values; ACP protocol session management remains separate from that tool family and includes `session/new`, `session/prompt`, and `session/close`.
+ACP exposes `ssh_execute`, `ssh_sudo_execute`, and `local_execute`, plus `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` through the shared PTY session tools. These exec-style tools use the same structured result envelope, `timeoutSeconds`, and output caps as MCP, and they accept `profileId` (preferred) or `profileName` (alias). PTY sessions use process-local `sessionId` values; ACP protocol session management remains separate from that tool family and includes `session/new`, `session/prompt`, and `session/close`.
 
 ACP does not expose MCP SCP tools, `yaet_profiles`, `yaet_known_hosts`, or detached exec tools; use MCP for those capabilities.
 
@@ -376,9 +370,17 @@ npm run mcp
 # ACP Server (for ACP-compatible agents)
 npm run acp
 
-# Via Electron binary (all source stays inside asar)
+# Via the Electron binary (all source stays inside asar) — both protocols
 /opt/YetAnotherElectronTerm/yet-another-electron-term --mcp --no-sandbox --ozone-platform=headless
+/opt/YetAnotherElectronTerm/yet-another-electron-term --acp --no-sandbox --ozone-platform=headless
 ```
+
+`--mcp` and `--acp` are symmetric packaged entry points: both are intercepted in
+`src-electron/electronMain.js` before any Electron/GUI require, both ship
+`src-protocol/` inside the asar, and both re-exec as pure Node on Windows (a
+GUI-subsystem `.exe` never receives stdin). Without `--acp` the packaged binary
+falls through to the GUI, which dies with `Missing X server or $DISPLAY` in a
+headless shell — that is the tell that you are running a build that predates it.
 
 ## Claude Desktop Configuration
 

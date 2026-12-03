@@ -1,21 +1,23 @@
 import {HttpClient} from '@angular/common/http';
-import {Component, Input, OnDestroy, OnInit} from '@angular/core';
+import {Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../domain/session/Session';
 import {TabService} from '../../services/tab.service';
 import {AbstractFileManager} from './abstract-file-manager';
 import {FileListComponent} from './custom/file-list.component';
 import {NODE_EXPRESS_API_ROOT} from '../../services/electron/ElectronConstant';
-import {NgIf} from '@angular/common';
+
 
 @Component({
     selector: 'app-file-explorer',
     imports: [
-        NgIf,
-        FileListComponent,
-    ],
+    FileListComponent
+],
     template: `
-    <app-file-list *ngIf="sessionReady" [ajaxSettings]="ajaxSettings" [path]="path" (pathChange)="path = $event" [session]="session"></app-file-list>
-  `,
+    @if (sessionReady) {
+      <app-file-list [ajaxSettings]="ajaxSettings" [path]="path" (pathChange)="path = $event" [session]="session"></app-file-list>
+    }
+    `,
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './file-explorer.component.scss'
 })
 export class FileExplorerComponent extends AbstractFileManager implements OnInit, OnDestroy {

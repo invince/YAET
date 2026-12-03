@@ -5,9 +5,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const { Readable, Writable } = require('node:stream');
 const { ACPServer } = require('./server');
 const { runSudoCommand } = require('../common/execShared');
-const { createTunnelTools } = require('../mcp/tools/tunnel');
 const { createSessionAttachTools } = require('../common/sessionAttach');
 
 process.env.YAET_AUDIT_LOG_DISABLE = '1';
@@ -54,82 +54,6 @@ describe('ACP tool result contract', () => {
     assert.equal(res.result.isError, true);
     assert.equal(res.result.structuredContent.code, 'AMBIGUOUS_PROFILE');
     assert.deepEqual(res.result.data.candidates, [{ id: 'a', name: 'a' }]);
-  });
-});
-
-describe('ACP tunnel tool parity', () => {
-  function registerTunnelTools(server, service) {
-    for (const tool of createTunnelTools(service)) {
-      server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
-    }
-  }
-
-  function tunnelSnapshot(tunnelId, overrides = {}) {
-    return {
-      tunnelId,
-      profileId: 'profile-1',
-      profileName: '0 PVE Nuc',
-      tunnelName: `tunnel-${tunnelId}`,
-      rule: { type: 'local', name: `tunnel-${tunnelId}`, host: '127.0.0.1', localPort: 2222, remotePort: 22 },
-      status: 'active',
-      error: '',
-      bytesUp: 0,
-      bytesDown: 0,
-      startedAt: 10,
-      actualLocalPort: 2222,
-      reconnectAttempt: 0,
-      ...overrides,
-    };
-  }
-
-  it('exposes and calls shared tunnel tools through ACP', async () => {
-    const service = {
-      async list() {
-        return [tunnelSnapshot('acp-1')];
-      },
-      async start(tunnelId) {
-        return tunnelSnapshot(tunnelId, { status: 'active' });
-      },
-      async stop() {
-        return true;
-      },
-    };
-    const server = new ACPServer();
-    registerTunnelTools(server, service);
-
-    const listTools = await server.handleRequest({ id: 1, method: 'tools/list', params: {} });
-    const names = listTools.result.tools.map((tool) => tool.name);
-    assert.ok(names.includes('tunnel_list'));
-    assert.ok(names.includes('tunnel_open'));
-    assert.ok(names.includes('tunnel_close'));
-
-    const list = await server.handleRequest({
-      id: 2, method: 'tools/call', params: { name: 'tunnel_list', arguments: { status: 'active' } },
-    });
-    assert.equal(list.result.isError, undefined);
-    const listed = JSON.parse(list.result.content.text);
-    assert.equal(listed.ok, true);
-    assert.equal(listed.count, 1);
-    assert.equal(listed.tunnels[0].tunnelId, 'acp-1');
-  });
-
-  it('reports unavailable tunnel runtimes without protocol-specific wording', async () => {
-    const server = new ACPServer();
-    registerTunnelTools(server, null);
-
-    const listTools = await server.handleRequest({ id: 1, method: 'tools/list', params: {} });
-    const names = listTools.result.tools.map((tool) => tool.name);
-    assert.ok(names.includes('tunnel_list'));
-
-    const res = await server.handleRequest({
-      id: 2, method: 'tools/call', params: { name: 'tunnel_list', arguments: {} },
-    });
-    assert.equal(res.result.isError, true);
-    const parsed = JSON.parse(res.result.content.text);
-    assert.equal(parsed.ok, false);
-    assert.equal(parsed.code, 'RUNTIME_UNAVAILABLE');
-    assert.doesNotMatch(parsed.error, /MCP/);
-    assert.doesNotMatch(parsed.hint, /MCP/);
   });
 });
 
@@ -194,6 +118,60 @@ describe('ACP session tool parity', () => {
     });
     assert.equal(closed.result.isError, undefined);
     assert.equal(JSON.parse(closed.result.content.text).closed, true);
+  });
+
+  it('never invokes stateful PTY tools from session/prompt', async () => {
+    // Regression: _handleSessionPrompt used to call every registered tool with
+    // {prompt, sessionId, model}. session_attach then inferred a local target
+    // and spawned a shell per prompt that the ACP sessionId could never close.
+    let localSessionsCreated = 0;
+    const server = new ACPServer();
+    registerSessionTools(server, {
+      log: { info() {}, warn() {}, error() {} },
+      getMasterKey: async () => 'master-key',
+      createLocalSession: () => {
+        localSessionsCreated += 1;
+        return fakeTerminal();
+      },
+    });
+
+    const created = await server.handleRequest({
+      id: 1, method: 'session/new', params: { cwd: '/tmp' },
+    });
+    const prompt = await server.handleRequest({
+      id: 2,
+      method: 'session/prompt',
+      params: { sessionId: created.result.sessionId, prompt: 'hi' },
+    });
+
+    assert.equal(localSessionsCreated, 0, 'session/prompt must not spawn a PTY');
+    assert.doesNotMatch(prompt.result.content.text, /session_attach/);
+  });
+});
+
+describe('ACP stdio robustness', () => {
+  it('survives a malformed line and handles the next request', async () => {
+    // Regression: `request` used to be scoped inside try, so the catch threw
+    // "request is not defined" and the whole ACP server exited on bad input.
+    const server = new ACPServer();
+    const input = Readable.from([
+      'not json\n',
+      '{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}\n',
+    ]);
+    let out = '';
+    const output = new Writable({
+      write(chunk, _enc, cb) {
+        out += chunk.toString();
+        cb();
+      },
+    });
+
+    await server.runStdio(input, output);
+
+    const responses = out.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(responses.length, 1);
+    assert.equal(responses[0].id, 7);
+    assert.equal(responses[0].result.serverInfo.name, 'yaet');
   });
 });
 

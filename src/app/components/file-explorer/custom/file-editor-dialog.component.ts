@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { Component, Inject } from '@angular/core';
+
+import { Component, Inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -14,13 +14,12 @@ export interface FileEditorData {
 @Component({
     selector: 'app-file-editor-dialog',
     imports: [
-        CommonModule,
-        FormsModule,
-        MatDialogModule,
-        MatButtonModule,
-        MatFormFieldModule,
-        MatInputModule
-    ],
+    FormsModule,
+    MatDialogModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule
+],
     template: `
     <h2 mat-dialog-title>Edit {{data.fileName}}</h2>
     <mat-dialog-content class="editor-content">
@@ -31,6 +30,7 @@ export interface FileEditorData {
       <button mat-raised-button color="primary" (click)="save()">Save</button>
     </mat-dialog-actions>
   `,
+    changeDetection: ChangeDetectionStrategy.Eager,
     styles: [`
     .editor-content {
       min-width: 600px;

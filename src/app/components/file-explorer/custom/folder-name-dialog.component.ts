@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { Component, Inject } from '@angular/core';
+
+import { Component, Inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -9,13 +9,12 @@ import { MatInputModule } from '@angular/material/input';
 @Component({
     selector: 'app-folder-name-dialog',
     imports: [
-        CommonModule,
-        FormsModule,
-        MatDialogModule,
-        MatButtonModule,
-        MatFormFieldModule,
-        MatInputModule
-    ],
+    FormsModule,
+    MatDialogModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule
+],
     template: `
     <h2 mat-dialog-title>{{ data?.title || 'Create New Folder' }}</h2>
     <mat-dialog-content>
@@ -29,6 +28,7 @@ import { MatInputModule } from '@angular/material/input';
       <button mat-raised-button color="primary" (click)="create()" [disabled]="!name || !name.trim()">Create</button>
     </mat-dialog-actions>
   `,
+    changeDetection: ChangeDetectionStrategy.Eager,
     styles: [`
     .full-width {
       width: 100%;

@@ -2,7 +2,7 @@ const path = require("path");
 const fs = require("fs");
 
 // ── CLI mode: headless commands without Electron GUI ───────────────────
-// Must run before any Electron/GUI requires: Windows --mcp/--cli never
+// Must run before any Electron/GUI requires: Windows --mcp/--acp/--cli never
 // needs them, and a missing optional dep must not block headless entry.
 // Packaged app entry point (src-protocol/ ships inside the asar):
 //   YetAnotherElectronTerm.AppImage --cli doctor
@@ -60,16 +60,13 @@ if (process.argv.includes('--mcp') || process.argv.slice(1).includes('mcp')) {
   const { MCPServer } = require('../src-protocol/mcp/server');
   const { registerAll } = require('../src-protocol/mcp/setup');
   const { resolveMasterKey } = require('../src-protocol/common/masterKey');
-  const { createHeadlessTunnelService } = require('../src-protocol/common/headlessTunnelRuntime');
   const { Logger } = require('../src-protocol/common/logger');
 
   const log = new Logger('mcp-server');
   const server = new MCPServer({ name: 'YAET MCP Server', version: '5.0.0' });
   const getMasterKey = () => resolveMasterKey();
 
-  registerAll(server, getMasterKey, log, undefined, {
-    tunnelService: () => createHeadlessTunnelService({ log, getMasterKey }),
-  });
+  registerAll(server, getMasterKey, log, undefined);
 
   log.info('Starting MCP server (stdio transport)...');
   server.runStdio().then(() => process.exit(0)).catch((err) => {
@@ -79,6 +76,42 @@ if (process.argv.includes('--mcp') || process.argv.slice(1).includes('mcp')) {
   return; // skip all Electron GUI initialization
 }
 // ── End MCP mode ───────────────────────────────────────────────────────
+
+// ── ACP mode: run standalone ACP server without Electron GUI ────────────
+// Packaged app entry point (src-protocol/ ships inside the asar, so the
+// installed binary handles this directly — no wrapper script needed):
+//   YetAnotherElectronTerm.AppImage --acp   (or: electron . --acp in dev)
+//
+// Mirrors the MCP entry point above (same Windows re-exec story, same CLI
+// subcommand) so packaged installs can serve ACP clients too — before this,
+// only the source entry (`npm run acp`) existed for ACP.
+if (process.argv.includes('--acp') || process.argv.slice(1).includes('acp')) {
+  if (process.platform === 'win32' && process.env.ELECTRON_RUN_AS_NODE !== '1') {
+    const { spawn } = require('child_process');
+    const cli = path.join(__dirname, '..', 'src-protocol', 'cli.js');
+    const child = spawn(process.execPath, [cli, 'acp'], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      process.on(sig, () => { if (!child.killed) child.kill(sig); });
+    }
+    child.on('error', (err) => {
+      console.error('ACP re-exec failed: ' + err.message);
+      process.exit(1);
+    });
+    child.on('exit', (code, signal) => {
+      process.exit(code != null ? code : (signal ? 1 : 0));
+    });
+    return; // parent only proxies until the child exits
+  }
+
+  const { runCommand } = require('../src-protocol/cli');
+  runCommand(['acp']);
+  return; // skip all Electron GUI initialization
+}
+// ── End ACP mode ───────────────────────────────────────────────────────
 
 const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage } = require('electron');
 

@@ -30,8 +30,10 @@ function fakeSessions(options = {}) {
       isConnected() {
         return this.connected && !this.closed;
       },
-      async execOnLiveSession(command) {
+      async execOnLiveSession(command, timeoutMs, opts) {
         this.execCalls += 1;
+        this.lastExecOpts = opts;
+        this.lastExecTimeoutMs = timeoutMs;
         totalExecCalls += 1;
         if (options.execDelayMs) {
           await new Promise((resolve) => setTimeout(resolve, options.execDelayMs));
@@ -44,8 +46,10 @@ function fakeSessions(options = {}) {
         }
         return { stdout: `${command}:${this.execCalls}`, stderr: '', exitCode: 0 };
       },
-      async execWithSudoOnLiveSession(command) {
+      async execWithSudoOnLiveSession(command, sudoPassword, timeoutMs, opts) {
         this.sudoCalls += 1;
+        this.lastSudoOpts = opts;
+        this.lastSudoTimeoutMs = timeoutMs;
         return { stdout: `${command}:${this.sudoCalls}`, stderr: '', exitCode: 0 };
       },
       async close() {
@@ -137,6 +141,31 @@ describe('SSH connection pool', () => {
     assert.equal(fake.sessions.length, 2);
     assert.equal(fake.sessions[0].closed, true);
     assert.equal(fake.sessions[1].closed, true);
+  });
+});
+
+
+describe('SSH pool option passthrough', () => {
+  it('forwards exec options (output cap / spill sinks) to execOnLiveSession', async () => {
+    const fake = fakeSessions();
+    const pool = createSshPool({ createSession: fake.createSession });
+    const lease = await pool.acquire(CONFIG);
+
+    const sinkA = { write() {}, end(cb) { if (cb) cb(); }, once() {} };
+    const sinkB = { write() {}, end(cb) { if (cb) cb(); }, once() {} };
+    const opts = { maxOutputBytes: 1234, spill: { stdout: sinkA, stderr: sinkB } };
+
+    await lease.executor.exec('uptime', 5, opts);
+
+    const session = fake.sessions[0];
+    assert.deepEqual(session.lastExecOpts, opts, 'opts must reach execOnLiveSession');
+    assert.equal(session.lastExecTimeoutMs, 5000, 'timeoutSeconds becomes ms');
+
+    await lease.executor.execWithSudo('id', 'pw', 3, { maxOutputBytes: 99 });
+    assert.deepEqual(session.lastSudoOpts, { maxOutputBytes: 99 });
+    assert.equal(session.lastSudoTimeoutMs, 3000);
+
+    await pool.closeAll();
   });
 });
 

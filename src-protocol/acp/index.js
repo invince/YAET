@@ -5,7 +5,6 @@ const { Logger } = require('../common/logger');
 const { SshTerminalSession } = require('../../plugins/ssh-terminal/backend/ssh.connector');
 const { resolveMasterKey } = require('../common/masterKey');
 const { createSshPool } = require('../common/sshPool');
-const { createHeadlessTunnelService } = require('../common/headlessTunnelRuntime');
 
 const log = new Logger('acp-server');
 
@@ -24,12 +23,10 @@ function main() {
   // Same factories as the MCP server (see ./tools.js) so the two protocol
   // surfaces cannot drift apart again — ACP used to hand-write three tools and
   // silently lacked yaet_profiles, the scp family and detached exec.
-  const tunnelService = createHeadlessTunnelService({ log, getMasterKey });
   const tools = createAcpTools({
     getMasterKey,
     sshPool,
     log,
-    tunnelService,
     createSshSession: (config) => new SshTerminalSession(log, config),
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "yet-another-electron-term",
-  "version": "7.9.0",
+  "version": "8.0.0",
   "author": {
     "name": "invince",
     "email": "invincezero@gmail.com"
@@ -18,7 +18,7 @@
     "build:angular": "npm run prebuild:angular && npm run clean && patch-package && ng build --base-href ./",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "test:main": "node --test src-electron/services/tunnelRules.spec.js src-electron/services/socksServer.spec.js src-electron/services/tunnelService.spec.js src-electron/services/knownHostsService.spec.js src-electron/runtime/runtimeAPI.spec.js src-electron/adapter/ipc/tunnels.spec.js src-protocol/acp/acp.spec.js src-protocol/common/auditLog.spec.js src-protocol/common/sshPool.spec.js src-protocol/mcp/mcp.spec.js src-protocol/upgrade/command.spec.js",
+    "test:main": "node --test src-electron/services/tunnelRules.spec.js src-electron/services/socksServer.spec.js src-electron/services/tunnelService.spec.js src-electron/services/knownHostsService.spec.js src-electron/runtime/runtimeAPI.spec.js src-electron/adapter/ipc/tunnels.spec.js src-protocol/acp/acp.spec.js src-protocol/common/auditLog.spec.js src-protocol/common/outputCapture.spec.js src-protocol/common/outputSpill.spec.js src-protocol/common/execShared.spec.js src-protocol/common/sshPool.spec.js src-protocol/mcp/mcp.spec.js plugins/ssh-terminal/backend/ssh.connector.capture.spec.js src-protocol/upgrade/command.spec.js",
     "start": "npm run generate-plugin-barrel && concurrently \"npm run ng:serve\" \"npm run electron:dev\"",
     "test:e2e": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && playwright test",
     "test:e2e:headed": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && cross-env YAET_SHOW_WINDOW=1 playwright test",
@@ -83,19 +83,25 @@
   },
   "private": true,
   "overrides": {
-    "tar": "^7.5.22",
+    "tar": "^8.1.0",
+    "node-gyp": {
+      "tar": "^7.5.4"
+    },
     "ws": "^8.21.3",
     "sockjs": {
       "uuid": "^11.1.1"
     },
     "glob": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "app-builder-lib": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10",
+      "@electron/asar": {
+        "glob": "^7.2.3"
+      }
     },
     "@electron/universal": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "body-parser@^1.20.3": "^1.20.9",
     "@npmcli/package-json": {
@@ -105,23 +111,31 @@
       "glob": "^14.0.4"
     },
     "ignore-walk": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
     },
     "@tufjs/models": {
-      "minimatch": "^11.0.6"
+      "minimatch": "^11.0.10"
+    },
+    "http-proxy-middleware": "^4.2.2",
+    "terser": "^5.51.4",
+    "dir-compare": {
+      "minimatch": "^11.0.10"
+    },
+    "filelist": {
+      "minimatch": "^11.0.10"
     }
   },
   "dependencies": {
-    "@angular/animations": "~20.3.35",
-    "@angular/cdk": "~20.2.14",
-    "@angular/common": "~20.3.35",
-    "@angular/compiler": "~20.3.35",
-    "@angular/core": "~20.3.35",
-    "@angular/forms": "~20.3.35",
-    "@angular/material": "~20.2.14",
-    "@angular/platform-browser": "~20.3.35",
-    "@angular/platform-browser-dynamic": "~20.3.35",
-    "@angular/router": "~20.3.35",
+    "@angular/animations": "~22.3.2",
+    "@angular/cdk": "~22.3.2",
+    "@angular/common": "~22.3.2",
+    "@angular/compiler": "~22.3.2",
+    "@angular/core": "~22.3.2",
+    "@angular/forms": "~22.3.2",
+    "@angular/material": "~22.3.2",
+    "@angular/platform-browser": "~22.3.2",
+    "@angular/platform-browser-dynamic": "~22.3.2",
+    "@angular/router": "~22.3.2",
     "@ngx-translate/core": "^17.0.0",
     "@ngx-translate/http-loader": "^17.0.0",
     "@novnc/novnc": "1.6.0",
@@ -134,6 +148,7 @@
     "@xterm/xterm": "^5.5.0",
     "basic-ftp": "^6.2.6",
     "cors": "^2.8.6",
+    "cpu-features": "file:patches/cpu-features-stub",
     "crypto-js": "^4.2.0",
     "dompurify": "^3.4.17",
     "electron-log": "^5.2.4",
@@ -169,9 +184,8 @@
     "zone.js": "~0.15.1"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "~20.3.31",
-    "@angular/cli": "~20.3.31",
-    "@angular/compiler-cli": "~20.3.35",
+    "@angular/cli": "~22.3.0",
+    "@angular/compiler-cli": "~22.3.2",
     "@playwright/test": "^1.65.0",
     "@types/crypto-js": "^4.2.2",
     "@types/jasmine": "~5.1.0",
@@ -180,6 +194,7 @@
     "cross-env": "^7.0.3",
     "electron": "^42.11.18",
     "electron-builder": "^26.16.1",
+    "istanbul-lib-instrument": "^6.0.3",
     "jasmine-core": "~5.2.0",
     "karma": "~6.4.0",
     "karma-chrome-launcher": "~3.2.0",
@@ -187,7 +202,8 @@
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
     "rimraf": "^6.0.1",
-    "typescript": "~5.9.3",
-    "wait-on": "^8.0.1"
+    "typescript": "~6.0.3",
+    "wait-on": "^8.0.1",
+    "@angular/build": "~22.3.0"
   }
 }

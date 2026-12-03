@@ -101,14 +101,16 @@ function supportsReuse(session) {
 
 function liveExecutor(session) {
   return {
-    exec: (command, timeoutSeconds) => session.execOnLiveSession(
+    exec: (command, timeoutSeconds, opts = {}) => session.execOnLiveSession(
       command,
       Math.max(1, Number(timeoutSeconds) || 30) * 1000,
+      opts,
     ),
-    execWithSudo: (command, sudoPassword, timeoutSeconds) => session.execWithSudoOnLiveSession(
+    execWithSudo: (command, sudoPassword, timeoutSeconds, opts = {}) => session.execWithSudoOnLiveSession(
       command,
       sudoPassword,
       Math.max(1, Number(timeoutSeconds) || 30) * 1000,
+      opts,
     ),
   };
 }

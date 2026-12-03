@@ -1,4 +1,4 @@
-import {Component, forwardRef, Input, OnChanges, SimpleChanges} from '@angular/core';
+import {Component, forwardRef, Input, OnChanges, SimpleChanges, ChangeDetectionStrategy} from '@angular/core';
 import {
   AbstractControl,
   ControlValueAccessor,
@@ -17,7 +17,7 @@ import {MatInput} from '@angular/material/input';
 import {MatIcon} from '@angular/material/icon';
 import {MatIconButton} from '@angular/material/button';
 import {MatSelectModule} from '@angular/material/select';
-import {CommonModule} from '@angular/common';
+
 import {TranslateModule} from '@ngx-translate/core';
 import {SecretStorageService} from '../../../services/secret-storage.service';
 import {SecretService} from '../../../services/secret.service';
@@ -38,7 +38,6 @@ const authErrorMatcher = (code: string): ErrorStateMatcher => ({
   selector: 'app-auth-form',
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatRadioModule,
@@ -46,8 +45,8 @@ const authErrorMatcher = (code: string): ErrorStateMatcher => ({
     MatInput,
     MatIcon,
     MatIconButton,
-    MatSelectModule,
-  ],
+    MatSelectModule
+],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -123,6 +122,7 @@ const authErrorMatcher = (code: string): ErrorStateMatcher => ({
       }
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .auth-form { display:flex;flex-direction:column;gap:12px;width:100%;box-sizing:border-box }
     .field { width:100% }

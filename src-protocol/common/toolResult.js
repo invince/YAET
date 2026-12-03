@@ -42,13 +42,23 @@ function buildExecResult(opts = {}) {
     exitCode = 0,
     stdout = '',
     stderr = '',
+    stdoutMeta = null,
+    stderrMeta = null,
     error = null,
     code = null,
+    hint = null,
   } = opts;
 
-  const out = capStream(stdout);
-  const err = capStream(stderr);
-  const truncated = out.truncated || err.truncated;
+  // Execution-layer captures already applied the byte cap. Trust their
+  // metadata instead of scanning/copying a potentially huge string again.
+  const out = stdoutMeta || capStream(stdout);
+  const err = stderrMeta || capStream(stderr);
+  const truncated = opts.truncated == null
+    ? Boolean(out.truncated || err.truncated)
+    : Boolean(opts.truncated);
+  const totalBytes = Number.isFinite(opts.totalBytes)
+    ? opts.totalBytes
+    : out.totalBytes + err.totalBytes;
 
   const result = {
     ok: Boolean(ok),
@@ -56,13 +66,16 @@ function buildExecResult(opts = {}) {
     stdout: out.text,
     stderr: err.text,
     truncated,
-    totalBytes: out.totalBytes + err.totalBytes,
+    totalBytes,
   };
   if (error) result.error = String(error);
   if (code) result.code = String(code);
   if (truncated) {
     result.hint = `Output capped at ${maxOutputBytes()} bytes per stream. Narrow the command (grep/tail) or redirect output to a file.`;
   }
+  // An explicit hint from the caller (timeout, spill pointer) wins: it carries
+  // information the cap message cannot express.
+  if (hint) result.hint = String(hint);
   return result;
 }
 

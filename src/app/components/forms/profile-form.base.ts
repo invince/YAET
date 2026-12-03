@@ -1,4 +1,4 @@
-import {Component, forwardRef, inject, Injector, OnDestroy, OnInit, Provider, Type} from '@angular/core';
+import {Component, forwardRef, inject, Injector, OnDestroy, OnInit, Provider, Type, ChangeDetectionStrategy} from '@angular/core';
 import {
   AbstractControl,
   AbstractControlOptions,
@@ -37,7 +37,8 @@ const ERROR_KEYS: Record<string, string> = {
   invalidChildForm: 'VALIDATION.INVALID_CHILD_FORM',
 };
 
-@Component({selector: 'app-profile-form-base', standalone: true, template: ''})
+@Component({selector: 'app-profile-form-base', standalone: true, changeDetection: ChangeDetectionStrategy.Eager,
+ template: ''})
 export abstract class ProfileFormBase<T extends object> extends MenuComponent
   implements OnInit, OnDestroy, ControlValueAccessor, Validator {
 

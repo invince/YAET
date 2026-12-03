@@ -1,5 +1,5 @@
-import {CommonModule} from '@angular/common';
-import {Component, OnInit} from '@angular/core';
+
+import {Component, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -15,7 +15,6 @@ import {ProfileFormComponent} from "../profile-form/profile-form.component";
 @Component({
   selector: 'app-quickconnect-menu',
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     MatFormFieldModule,
@@ -24,8 +23,9 @@ import {ProfileFormComponent} from "../profile-form/profile-form.component";
     MatIcon,
     ProfileFormComponent,
     TranslateModule
-  ],
+],
   templateUrl: './quickconnect-menu.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './quickconnect-menu.component.scss'
 })
 export class QuickconnectMenuComponent extends MenuComponent implements OnInit {

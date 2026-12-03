@@ -71,7 +71,7 @@
         </mat-autocomplete>
       </mat-form-field>
 
-      @if (registry.getPluginSupportsProxy(form.get('profileType')?.value)) {
+      @if (registry.getPluginSupportsProxy($safeNavigationMigration(form.get('profileType')?.value))) {
         <mat-form-field class="field">
           <mat-label>{{ 'PROFILES.PROXY' | translate }}</mat-label>
           <mat-select formControlName="proxyId">
@@ -133,7 +133,7 @@
         </app-remote-terminal-profile-form>
       } @else if (getExternalPluginFormElement()) {
         <div class="external-plugin-badge">External Plugin</div>
-        <app-external-plugin-form formControlName="externalPluginForm" [pluginFormElement]="getExternalPluginFormElement()" [profileType]="form.get('profileType')?.value">
+        <app-external-plugin-form formControlName="externalPluginForm" [pluginFormElement]="getExternalPluginFormElement()" [profileType]="$safeNavigationMigration(form.get('profileType')?.value)">
         </app-external-plugin-form>
         @if (hasExternalPluginAuth()) {
           <div style="margin-top:12px">

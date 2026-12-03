@@ -9,20 +9,19 @@ import {SettingService} from '../../../../services/setting.service';
 import {MySettings} from '../../../../domain/setting/MySettings';
 import {Tag} from '../../../../domain/Tag';
 import {FormsModule} from '@angular/forms';
-import {CommonModule} from '@angular/common';
+
 import {NotificationService} from '../../../../services/notification.service';
 
 @Component({
     selector: 'app-tags-form',
     imports: [
-        FormsModule,
-        CommonModule,
-        MatFormFieldModule,
-        MatIconModule,
-        MatButtonModule,
-        MatTooltipModule,
-        MatInput
-    ],
+    FormsModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatButtonModule,
+    MatTooltipModule,
+    MatInput
+],
     changeDetection: ChangeDetectionStrategy.OnPush,
     templateUrl: './tags-form.component.html',
     styleUrl: './tags-form.component.scss'

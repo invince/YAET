@@ -4,7 +4,7 @@ import {SettingStorageService} from '../../../../services/setting-storage.servic
 import {ProfileService} from '../../../../services/profile.service';
 import {MySettings} from '../../../../domain/setting/MySettings';
 import {FormsModule} from '@angular/forms';
-import {CommonModule} from '@angular/common';
+
 import {MatIconModule} from '@angular/material/icon';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -17,14 +17,13 @@ import {Group} from '../../../../domain/Group';
 @Component({
     selector: 'app-groups-form',
     imports: [
-        FormsModule,
-        CommonModule,
-        MatButtonModule,
-        MatIconModule,
-        MatFormFieldModule,
-        MatInput,
-        MatTooltipModule
-    ],
+    FormsModule,
+    MatButtonModule,
+    MatIconModule,
+    MatFormFieldModule,
+    MatInput,
+    MatTooltipModule
+],
     changeDetection: ChangeDetectionStrategy.OnPush,
     templateUrl: './groups-form.component.html',
     styleUrl: './groups-form.component.scss'

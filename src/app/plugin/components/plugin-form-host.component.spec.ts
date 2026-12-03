@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {FormControl, ReactiveFormsModule, Validators} from '@angular/forms';
@@ -15,6 +15,7 @@ interface RequiredModel {
   standalone: true,
   imports: [ReactiveFormsModule],
   providers: profileFormProviders(() => RequiredPluginFormComponent),
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: '',
 })
 class RequiredPluginFormComponent extends ProfileFormBase<RequiredModel> {
@@ -30,6 +31,7 @@ class RequiredPluginFormComponent extends ProfileFormBase<RequiredModel> {
 @Component({
   standalone: true,
   imports: [ReactiveFormsModule, PluginFormHostComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<app-plugin-form-host [componentType]="type" [formControl]="control"></app-plugin-form-host>`,
 })
 class HostComponent {

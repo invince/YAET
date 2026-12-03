@@ -1,5 +1,5 @@
-import {CommonModule} from '@angular/common';
-import {Component, Inject} from '@angular/core';
+
+import {Component, Inject, ChangeDetectionStrategy} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -25,8 +25,9 @@ export type HostKeyChoice = 'cancel' | 'once' | 'save';
 @Component({
   selector: 'app-host-key-approval',
   standalone: true,
-  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
+  imports: [MatDialogModule, MatButtonModule, MatIcon, TranslateModule],
   templateUrl: './host-key-approval.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './host-key-approval.component.scss'
 })
 export class HostKeyApprovalComponent {

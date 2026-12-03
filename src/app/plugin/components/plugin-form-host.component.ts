@@ -11,7 +11,8 @@ import {
   SimpleChanges,
   Type,
   ViewChild,
-  ViewContainerRef
+  ViewContainerRef,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import {
   AbstractControl,
@@ -36,6 +37,7 @@ import isEqual from 'lodash/isEqual';
 @Component({
   selector: 'app-plugin-form-host',
   template: `<ng-container #host></ng-container>`,
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,

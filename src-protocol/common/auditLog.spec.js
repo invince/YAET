@@ -64,6 +64,17 @@ describe('auditLog', () => {
     assert.match(scrubbed, /\[REDACTED\]/);
   });
 
+  it('scrubs space-separated credential flags', () => {
+    const scrubbed = scrubCommand(
+      "sshpass -p 's3cret' ssh u@h; tool --password hunter2 --passphrase \"x y\" --token=abc",
+    );
+    assert.doesNotMatch(scrubbed, /s3cret/);
+    assert.doesNotMatch(scrubbed, /hunter2/);
+    assert.doesNotMatch(scrubbed, /x y/);
+    assert.doesNotMatch(scrubbed, /abc/);
+    assert.match(scrubbed, /\[REDACTED\]/);
+  });
+
   it('does not log sensitive arg keys', () => {
     auditToolCall({
       tool: 'ssh_execute',

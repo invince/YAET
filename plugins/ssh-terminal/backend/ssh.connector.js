@@ -9,6 +9,7 @@ const { StringDecoder } = require('string_decoder');
 const { ProxyService } = require('../../../src-electron/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
 const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
+const { createStreamCapture } = require('../../../src-protocol/common/outputCapture');
 
 /**
  * Emit an 'error' event only when someone is listening.
@@ -23,6 +24,26 @@ const { KnownHostsService, keyInfo } = require('../../../src-electron/services/k
  */
 function emitSessionError(session, payload) {
   if (session.listenerCount('error') > 0) session.emit('error', payload);
+}
+
+function captureStreams(opts = {}) {
+  const spill = opts.spill || null;
+  return {
+    stdout: createStreamCapture({ maxBytes: opts.maxOutputBytes, sink: spill ? spill.stdout : null }),
+    stderr: createStreamCapture({ maxBytes: opts.maxOutputBytes, sink: spill ? spill.stderr : null }),
+  };
+}
+
+async function capturedResult(capture, exitCode) {
+  const out = await capture.stdout.finish();
+  const err = await capture.stderr.finish();
+  return {
+    stdout: out.text,
+    stderr: err.text,
+    exitCode,
+    stdoutMeta: out,
+    stderrMeta: err,
+  };
 }
 
 /**
@@ -404,7 +425,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     });
   }
 
-  async exec(command, timeoutSeconds = 30) {
+  async exec(command, timeoutSeconds = 30, opts = {}) {
     const config = this._initialConfig;
     if (!config) throw new Error('No SSH config available for exec');
 
@@ -472,14 +493,13 @@ class SshTerminalSession extends TerminalRuntimeApi {
             reject(err);
             return;
           }
-          let stdout = '';
-          let stderr = '';
+          const capture = captureStreams(opts);
           stream.on('close', (code) => {
             cleanup();
-            resolve({ stdout, stderr, exitCode: code });
+            resolve(capturedResult(capture, code));
           });
-          stream.on('data', (data) => { stdout += data.toString(); });
-          stream.stderr.on('data', (data) => { stderr += data.toString(); });
+          stream.on('data', (data) => capture.stdout.push(data));
+          stream.stderr.on('data', (data) => capture.stderr.push(data));
         });
       });
 
@@ -501,7 +521,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     });
   }
 
-  async execWithSudo(command, sudoPassword, timeoutSeconds = 30) {
+  async execWithSudo(command, sudoPassword, timeoutSeconds = 30, opts = {}) {
     const config = this._initialConfig;
     if (!config) throw new Error('No SSH config available for execWithSudo');
 
@@ -563,14 +583,13 @@ class SshTerminalSession extends TerminalRuntimeApi {
       conn.on('ready', () => {
         conn.exec(sudoCmd, (err, stream) => {
           if (err) { cleanup(); reject(err); return; }
-          let stdout = '';
-          let stderr = '';
+          const capture = captureStreams(opts);
           stream.on('close', (code) => {
             cleanup();
-            resolve({ stdout, stderr, exitCode: code });
+            resolve(capturedResult(capture, code));
           });
-          stream.on('data', (data) => { stdout += data.toString(); });
-          stream.stderr.on('data', (data) => { stderr += data.toString(); });
+          stream.on('data', (data) => capture.stdout.push(data));
+          stream.stderr.on('data', (data) => capture.stderr.push(data));
         });
       });
 
@@ -597,7 +616,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
    * channel. Unlike exec(), this never dials/authenticates again — the
    * metrics poll must not pay a full handshake every few seconds.
    */
-  async execOnLiveSession(command, timeoutMs = 8000) {
+  async execOnLiveSession(command, timeoutMs = 8000, opts = {}) {
     if (!this.conn || !this._connected) throw new Error('SSH session is not connected');
     const conn = this.conn;
 
@@ -616,11 +635,10 @@ class SshTerminalSession extends TerminalRuntimeApi {
 
       conn.exec(command, (err, stream) => {
         if (err) { finish(reject, err); return; }
-        let stdout = '';
-        let stderr = '';
-        stream.on('data', (data) => { stdout += data.toString(); });
-        stream.stderr.on('data', (data) => { stderr += data.toString(); });
-        stream.on('close', (code) => finish(resolve, { stdout, stderr, exitCode: code }));
+        const capture = captureStreams(opts);
+        stream.on('data', (data) => capture.stdout.push(data));
+        stream.stderr.on('data', (data) => capture.stderr.push(data));
+        stream.on('close', (code) => finish(resolve, capturedResult(capture, code)));
         stream.on('error', (e) => finish(reject, e));
       });
     });
@@ -629,8 +647,8 @@ class SshTerminalSession extends TerminalRuntimeApi {
   /**
    * Sudo variant of execOnLiveSession: same live connection, no new handshake.
    */
-  async execWithSudoOnLiveSession(command, sudoPassword, timeoutMs = 30000) {
-    return this.execOnLiveSession(buildSudoCommand(command, sudoPassword), timeoutMs);
+  async execWithSudoOnLiveSession(command, sudoPassword, timeoutMs = 30000, opts = {}) {
+    return this.execOnLiveSession(buildSudoCommand(command, sudoPassword), timeoutMs, opts);
   }
 
   /**

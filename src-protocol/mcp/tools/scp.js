@@ -13,6 +13,20 @@ const {
 const { resolveMasterKey } = require('../../common/masterKey');
 
 const log = new Logger('mcp-scp');
+const BINARY_PROBE_BYTES = 8192;
+
+async function looksBinary(explorer, path, buffer, start, totalBytes) {
+  if (buffer.includes(0)) return true;
+  const probeLength = Math.min(BINARY_PROBE_BYTES, totalBytes);
+  if (probeLength <= 0) return false;
+  if (start === 0 && buffer.length >= probeLength) return false;
+  try {
+    const head = await explorer.readFileRange(path, { offset: 0, limit: probeLength });
+    return head.buffer.includes(0);
+  } catch {
+    return false;
+  }
+}
 
 async function defaultGetMasterKey() {
   return resolveMasterKey();
@@ -77,6 +91,19 @@ function requiredAbsolutePath(value) {
   }
 
   return { path: normalized };
+}
+
+function requiredNameSegment(value) {
+  const name = String(value == null ? '' : value);
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    return {
+      error: scpFailure('NAME_INVALID', "'name' must be a single path segment", {
+        name,
+        hint: 'Pass only a file name (no /, \\, . or ..). Use path for the full target.',
+      }),
+    };
+  }
+  return { name };
 }
 
 function statIsDirectory(stat) {
@@ -307,7 +334,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = Scp
           truncated,
         };
 
-        if (buffer.includes(0)) {
+        if (await looksBinary(explorer, target.path, buffer, start, totalBytes)) {
           return {
             ...base,
             binary: true,
@@ -443,7 +470,9 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = Scp
         if (args.name != null && args.name !== '') {
           const directory = requiredAbsolutePath(args.path);
           if (directory.error) return directory.error;
-          target = { path: joinRemote(directory.path, String(args.name)) };
+          const segment = requiredNameSegment(args.name);
+          if (segment.error) return segment.error;
+          target = { path: joinRemote(directory.path, segment.name) };
         } else {
           target = requiredAbsolutePath(args.path);
           if (target.error) return target.error;

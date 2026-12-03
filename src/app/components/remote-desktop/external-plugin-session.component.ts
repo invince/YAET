@@ -1,4 +1,4 @@
-import {AfterViewInit, Component, ElementRef, Input, OnDestroy, OnInit, ViewChild} from '@angular/core';
+import {AfterViewInit, Component, ElementRef, Input, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../domain/session/Session';
 
 declare const window: any;
@@ -9,6 +9,7 @@ declare const window: any;
   template: `
     <div #sessionContainer class="external-session-container"></div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .external-session-container { width: 100%; height: 100%; }
   `],

@@ -1,5 +1,5 @@
-import {Component} from '@angular/core';
-import {CommonModule} from '@angular/common';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
+
 import {ReactiveFormsModule, Validators} from '@angular/forms';
 import {TranslateModule} from '@ngx-translate/core';
 import {MatFormFieldModule} from '@angular/material/form-field';
@@ -17,7 +17,6 @@ import {AuthFormComponent} from '../auth-form.component';
 @Component({
   selector: 'app-custom-profile-form',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     TranslateModule,
     MatFormFieldModule,
@@ -25,10 +24,11 @@ import {AuthFormComponent} from '../auth-form.component';
     MatIcon,
     MatIconButton,
     CdkTextareaAutosize,
-    AuthFormComponent,
-  ],
+    AuthFormComponent
+],
   templateUrl: './custom-profile-form.component.html',
   styleUrl: './custom-profile-form.component.scss',
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: profileFormProviders(() => CustomProfileFormComponent),
 })
 export class CustomProfileFormComponent extends ProfileFormBase<CustomProfile> {

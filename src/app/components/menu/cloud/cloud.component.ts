@@ -1,5 +1,5 @@
 import {CommonModule} from '@angular/common';
-import {Component, Inject, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
@@ -47,6 +47,7 @@ import {MenuComponent} from '../menu.component';
     MatDialogActions,
   ],
   templateUrl: './cloud.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './cloud.component.scss'
 })
 export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {

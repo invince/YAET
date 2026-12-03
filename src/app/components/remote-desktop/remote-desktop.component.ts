@@ -1,4 +1,4 @@
-import {Component, Input, OnInit} from '@angular/core';
+import {Component, Input, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {NgComponentOutlet} from '@angular/common';
 import {Session} from '../../domain/session/Session';
 import {PluginRegistryService} from '../../plugin/services/plugin-registry.service';
@@ -11,6 +11,7 @@ import {ExternalPluginSessionComponent} from './external-plugin-session.componen
         ExternalPluginSessionComponent,
     ],
     templateUrl: './remote-desktop.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './remote-desktop.component.scss'
 })
 export class RemoteDesktopComponent implements OnInit {

@@ -15,8 +15,8 @@ const { createPrompts } = require('./prompts');
 const { registerAll } = require('./setup');
 const { createSCPTools } = require('./tools/scp');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createTunnelTools } = require('./tools/tunnel');
-const { createExecTools } = require('../common/execDetached');
+const execDetached = require('../common/execDetached');
+const { createExecTools } = execDetached;
 const { KnownHostsService, fingerprintSHA256 } = require('../../src-electron/services/knownHostsService');
 const { remoteParentDir, remoteBaseName, joinRemote, normalizeRemotePath } = require('../common/pathUtil');
 const { buildExecResult, maxOutputBytes } = require('../common/toolResult');
@@ -198,13 +198,7 @@ describe('MCP capabilities', () => {
 
   it('registerAll wires tools, resources and prompts together', () => {
     const server = new MCPServer();
-    registerAll(server, async () => MASTER_KEY, null, undefined, {
-      tunnelService: {
-        list: () => [],
-        start: async (tunnelId) => ({ tunnelId, status: 'active' }),
-        stop: async () => true,
-      },
-    });
+    registerAll(server, async () => MASTER_KEY, null, undefined);
     assert.ok(server.tools.size > 0);
     assert.equal(server.resources.size, 2);
     assert.equal(server.prompts.size, 2);
@@ -215,9 +209,9 @@ describe('MCP capabilities', () => {
     assert.ok(server.tools.has('scp_rename'));
     assert.ok(server.tools.has('scp_mkdir'));
     assert.ok(server.tools.has('scp_chmod'));
-    assert.ok(server.tools.has('tunnel_list'));
-    assert.ok(server.tools.has('tunnel_open'));
-    assert.ok(server.tools.has('tunnel_close'));
+    assert.ok(!server.tools.has('tunnel_list'));
+    assert.ok(!server.tools.has('tunnel_open'));
+    assert.ok(!server.tools.has('tunnel_close'));
     assert.ok(server.tools.has('exec_detach'));
     assert.ok(server.tools.has('exec_read'));
     assert.ok(server.tools.has('exec_kill'));
@@ -1086,6 +1080,15 @@ describe('MCP SCP tool contract', () => {
     assert.match(result.hint, /offset=3/);
   });
 
+  it('scp_read_file detects a NUL byte before the requested offset', async () => {
+    const explorer = fakeExplorer({ dirs: ['/'], files: { '/b.bin': '\0abcdef' } });
+    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
+    const result = await entry.handler({ ...manual, path: '/b.bin', offset: 1, limit: 3 });
+    assert.equal(result.ok, true);
+    assert.equal(result.binary, true);
+    assert.equal(result.content, undefined);
+  });
+
   it('scp_read_file rejects missing files and directories with structured failures', async () => {
     const explorer = fakeExplorer({ dirs: ['/tmp'] });
     const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
@@ -1116,6 +1119,17 @@ describe('MCP SCP tool contract', () => {
     assert.equal(result.ok, true);
     assert.equal(result.deleted.path, '/tmp/a.txt');
     assert.equal(explorer.files.has('/tmp/a.txt'), false);
+  });
+
+  it('scp_delete_file rejects traversal in the legacy name field', async () => {
+    const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
+    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
+    for (const name of ['../etc/passwd', '..', '.', 'a/b', 'a\\b']) {
+      const result = await entry.handler({ ...manual, path: '/tmp', name });
+      assert.equal(result.ok, false, `name ${JSON.stringify(name)} must be rejected`);
+      assert.equal(result.code, 'NAME_INVALID');
+    }
+    assert.equal(explorer.files.has('/tmp/a.txt'), true, 'nothing should be deleted');
   });
 
   it('scp_delete_file rejects missing files and directories', async () => {
@@ -1263,213 +1277,63 @@ describe('MCP SCP tool contract', () => {
   });
 });
 
-describe('MCP tunnel tool contract', () => {
-  function tunnelTool(tools, name) {
-    return tools.find((entry) => entry.name === name);
+describe('MCP disk spill (capture:"disk")', () => {
+  const { createLocalTools } = require('./tools/local');
+
+  function entry(tools, name) {
+    const found = tools.find((item) => item.name === name);
+    assert.ok(found, `${name} tool should exist`);
+    return found;
   }
 
-  function tunnelSnapshot(tunnelId, overrides = {}) {
-    return {
-      tunnelId,
-      profileId: 'profile-1',
-      profileName: '0 PVE Nuc',
-      tunnelName: `tunnel-${tunnelId}`,
-      rule: { type: 'local', name: `tunnel-${tunnelId}`, host: '127.0.0.1', localPort: 2222, remotePort: 22 },
-      status: 'active',
-      error: '',
-      bytesUp: 0,
-      bytesDown: 0,
-      startedAt: 10,
-      actualLocalPort: 2222,
-      reconnectAttempt: 0,
-      ...overrides,
-    };
-  }
+  it('local_execute capture:"disk" returns an outputId that exec_read pages', async () => {
+    const local = entry(createLocalTools(), 'local_execute').handler;
+    const read = entry(createExecTools(), 'exec_read').handler;
 
-  function fakeTunnelService(initial = []) {
-    const tunnels = initial.map((tunnel) => ({ ...tunnel }));
+    const result = await local({
+      command: 'yes abcdefgh | head -c 300000',
+      capture: 'disk',
+      timeoutSeconds: 20,
+    });
 
-    return {
-      list() {
-        return tunnels.map((tunnel) => ({ ...tunnel }));
-      },
-      async start(tunnelId) {
-        const existing = tunnels.find((tunnel) => tunnel.tunnelId === tunnelId);
-        if (!existing) throw new Error(`Tunnel not found: ${tunnelId}`);
-        Object.assign(existing, { status: 'active', error: '' });
-        return { ...existing };
-      },
-      async stop(tunnelId) {
-        const existing = tunnels.find((tunnel) => tunnel.tunnelId === tunnelId);
-        if (!existing) return false;
-        Object.assign(existing, { status: 'stopped', error: '' });
-        return true;
-      },
-    };
-  }
-
-  function throwingService(message) {
-    return {
-      list: () => [],
-      async start() { throw new Error(message); },
-      async stop() { return true; },
-    };
-  }
-
-  it('registers ID-only schemas for tunnel tools', () => {
-    const tools = createTunnelTools(fakeTunnelService([tunnelSnapshot('t1')]));
-
-    assert.ok(tunnelTool(tools, 'tunnel_list'));
-    assert.ok(tunnelTool(tools, 'tunnel_open'));
-    assert.ok(tunnelTool(tools, 'tunnel_close'));
-
-    const list = tunnelTool(tools, 'tunnel_list');
-    assert.equal(list.inputSchema.additionalProperties, false);
-    assert.deepEqual(Object.keys(list.inputSchema.properties), ['status']);
-
-    const open = tunnelTool(tools, 'tunnel_open');
-    assert.equal(open.inputSchema.additionalProperties, false);
-    assert.deepEqual(open.inputSchema.required, ['tunnelId']);
-    assert.deepEqual(Object.keys(open.inputSchema.properties), ['tunnelId']);
-
-    const close = tunnelTool(tools, 'tunnel_close');
-    assert.equal(close.inputSchema.additionalProperties, false);
-    assert.deepEqual(close.inputSchema.required, ['tunnelId']);
-    assert.deepEqual(Object.keys(close.inputSchema.properties), ['tunnelId']);
-  });
-
-  it('tunnel_list normalizes async service.list results', async () => {
-    const entry = tunnelTool(createTunnelTools({
-      async list() {
-        return [tunnelSnapshot('async-1')];
-      },
-    }), 'tunnel_list');
-
-    const result = await entry.handler({ status: 'all' });
     assert.equal(result.ok, true);
-    assert.equal(result.code, 'OK');
-    assert.equal(result.count, 1);
-    assert.equal(result.tunnels[0].tunnelId, 'async-1');
+    assert.equal(result.truncated, true, 'in-memory copy is capped');
+    assert.equal(result.totalBytes, 300000);
+    assert.ok(result.outputId, 'result must carry an outputId');
+    assert.match(result.hint, /exec_read/);
+
+    const head = await read({ outputId: result.outputId, offset: 0, limitBytes: 8 });
+    assert.equal(head.ok, true);
+    assert.equal(head.content, 'abcdefgh');
+    assert.equal(head.totalBytes, 300000);
+
+    const tail = await read({ outputId: result.outputId, offset: 299991, limitBytes: 9 });
+    assert.equal(tail.bytesRead, 9);
+    assert.equal(tail.truncated, false);
   });
 
-  it('tunnel_close normalizes async service.list lookups', async () => {
-    const entry = tunnelTool(createTunnelTools({
-      list: async () => [tunnelSnapshot('async-1', { status: 'stopped' })],
-      async stop() {
-        return true;
-      },
-    }), 'tunnel_close');
-
-    const result = await entry.handler({ tunnelId: 'async-1' });
-    assert.equal(result.ok, true);
-    assert.equal(result.status, 'stopped');
-    assert.equal(result.tunnel.tunnelId, 'async-1');
+  it('default capture mode does not spill', async () => {
+    const local = entry(createLocalTools(), 'local_execute').handler;
+    const result = await local({ command: 'yes q | head -c 200000' });
+    assert.equal(result.truncated, true);
+    assert.equal(result.outputId, undefined, 'truncate mode must not create a spill file');
   });
 
-  it('tunnel_list returns snapshots and filters by status', async () => {
-    const service = fakeTunnelService([
-      tunnelSnapshot('t1', { status: 'active' }),
-      tunnelSnapshot('t2', { status: 'stopped' }),
-    ]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_list');
-
-    const all = await entry.handler({});
-    assert.equal(all.ok, true);
-    assert.equal(all.code, 'OK');
-    assert.equal(all.count, 2);
-    assert.equal(all.total, 2);
-    assert.deepEqual(all.tunnels.map((tunnel) => tunnel.tunnelId), ['t1', 't2']);
-
-    const active = await entry.handler({ status: 'ACTIVE' });
-    assert.equal(active.ok, true);
-    assert.equal(active.count, 1);
-    assert.equal(active.tunnels[0].tunnelId, 't1');
-
-    const invalid = await entry.handler({ status: 'paused' });
-    assert.equal(invalid.ok, false);
-    assert.equal(invalid.code, 'STATUS_INVALID');
-    assert.deepEqual(invalid.allowed, ['active', 'all', 'error', 'reconnecting', 'starting', 'stopped']);
+  it('exec_read refuses a request with neither pid nor outputId', async () => {
+    const read = entry(createExecTools(), 'exec_read').handler;
+    const result = await read({});
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'READ_TARGET_REQUIRED');
   });
 
-  it('tunnel_open starts by id and returns the resulting snapshot', async () => {
-    const service = fakeTunnelService([tunnelSnapshot('t1', { status: 'stopped' })]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_open');
-
-    const opened = await entry.handler({ tunnelId: 't1' });
-    assert.equal(opened.ok, true);
-    assert.equal(opened.code, 'OK');
-    assert.equal(opened.tunnelId, 't1');
-    assert.equal(opened.status, 'active');
-    assert.equal(opened.tunnel.status, 'active');
-    assert.equal(service.list()[0].status, 'active');
-
-    const missing = await entry.handler({});
-    assert.equal(missing.ok, false);
-    assert.equal(missing.code, 'TUNNEL_ID_REQUIRED');
-
-    const unknown = await entry.handler({ tunnelId: 'nope' });
-    assert.equal(unknown.ok, false);
-    assert.equal(unknown.code, 'TUNNEL_NOT_FOUND');
-    assert.match(unknown.error, /Tunnel not found/);
-  });
-
-  it('tunnel_open classifies runtime, config, master-key, and host-key failures', async () => {
-    const runtime = await tunnelTool(createTunnelTools(throwingService('TunnelService has no runtime — cannot resolve tunnels')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(runtime.code, 'RUNTIME_UNAVAILABLE');
-
-    const config = await tunnelTool(createTunnelTools(throwingService('No tunnels found')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(config.code, 'CONFIG_UNAVAILABLE');
-
-    const master = await tunnelTool(createTunnelTools(throwingService('Master key not found')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(master.code, 'MASTER_KEY_UNAVAILABLE');
-
-    const hostKey = await tunnelTool(createTunnelTools(throwingService('All configured authentication methods failed: host key unknown')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(hostKey.code, 'HOST_KEY_UNKNOWN');
-  });
-
-  it('tunnel_close stops tracked tunnels and reports unknown ids', async () => {
-    const service = fakeTunnelService([tunnelSnapshot('t1', { status: 'active' })]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_close');
-
-    const closed = await entry.handler({ tunnelId: 't1' });
-    assert.equal(closed.ok, true);
-    assert.equal(closed.code, 'OK');
-    assert.equal(closed.tunnelId, 't1');
-    assert.equal(closed.status, 'stopped');
-    assert.equal(service.list()[0].status, 'stopped');
-
-    const unknown = await entry.handler({ tunnelId: 'nope' });
-    assert.equal(unknown.ok, false);
-    assert.equal(unknown.code, 'TUNNEL_NOT_FOUND');
-    assert.match(unknown.hint, /tunnel_list/);
-
-    const bestEffort = {
-      list() { throw new Error('snapshot unavailable'); },
-      async start() { return { tunnelId: 't1', status: 'active' }; },
-      async stop() { return true; },
-    };
-    const detached = await tunnelTool(createTunnelTools(bestEffort), 'tunnel_close').handler({ tunnelId: 't1' });
-    assert.equal(detached.ok, true);
-    assert.equal(detached.status, 'stopped');
-    assert.equal(detached.tunnel, null);
-  });
-
-  it('tunnel tools report unavailable runtime without an injected service', async () => {
-    const tools = createTunnelTools(null);
-
-    const list = await tunnelTool(tools, 'tunnel_list').handler({});
-    assert.equal(list.ok, false);
-    assert.equal(list.code, 'RUNTIME_UNAVAILABLE');
-
-    const open = await tunnelTool(tools, 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(open.ok, false);
-    assert.equal(open.code, 'RUNTIME_UNAVAILABLE');
-
-    const close = await tunnelTool(tools, 'tunnel_close').handler({ tunnelId: 't1' });
-    assert.equal(close.ok, false);
-    assert.equal(close.code, 'RUNTIME_UNAVAILABLE');
+  it('exec_read reports an unknown outputId', async () => {
+    const read = entry(createExecTools(), 'exec_read').handler;
+    const result = await read({ outputId: 'out_nope' });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'OUTPUT_NOT_FOUND');
   });
 });
+
 
 describe('MCP detached exec tools', () => {
   function execTool(tools, name) {
@@ -1515,9 +1379,11 @@ describe('MCP detached exec tools', () => {
 
     const read = execTool(tools, 'exec_read');
     assert.equal(read.inputSchema.additionalProperties, false);
-    assert.deepEqual(read.inputSchema.required, ['pid']);
-    assert.deepEqual(Object.keys(read.inputSchema.properties), ['pid', 'stream', 'offset', 'limitBytes']);
+    // pid and outputId are alternatives: required is empty, the handler validates.
+    assert.deepEqual(read.inputSchema.required, []);
+    assert.deepEqual(Object.keys(read.inputSchema.properties), ['pid', 'outputId', 'stream', 'offset', 'limitBytes']);
     assert.deepEqual(read.inputSchema.properties.stream.enum, ['stdout', 'stderr']);
+    assert.match(read.description, /outputId/);
 
     const kill = execTool(tools, 'exec_kill');
     assert.equal(kill.inputSchema.additionalProperties, false);
@@ -1616,6 +1482,46 @@ describe('MCP detached exec tools', () => {
       const after = await read({ pid: started.pid });
       assert.equal(after.status, 'exited');
       assert.equal(after.stdout, 'hi');
+    } finally {
+      await kill({ pid: started.pid, timeoutSeconds: 1 });
+    }
+  });
+
+  it('refuses to start more than maxRunningJobs concurrent background jobs', async () => {
+    const tools = createExecTools({ maxRunningJobs: 1 });
+    const detach = execTool(tools, 'exec_detach').handler;
+    const kill = execTool(tools, 'exec_kill').handler;
+
+    const first = await detach({
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+    });
+    assert.equal(first.ok, true);
+    try {
+      const second = await detach({
+        command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+      });
+      assert.equal(second.ok, false);
+      assert.equal(second.code, 'TOO_MANY_RUNNING');
+      assert.equal(second.running, 1);
+      assert.equal(second.maxRunningJobs, 1);
+    } finally {
+      await kill({ pid: first.pid, timeoutSeconds: 1 });
+    }
+  });
+
+  it('removes captured output directories when cleaning up tracked jobs', async () => {
+    const tools = createExecTools();
+    const detach = execTool(tools, 'exec_detach').handler;
+    const kill = execTool(tools, 'exec_kill').handler;
+
+    const started = await detach({
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(() => {}, 30000)"`,
+    });
+    const outputDir = path.dirname(started.stdoutPath);
+    assert.ok(fs.existsSync(outputDir));
+    try {
+      execDetached._private.cleanupAllOutputDirs();
+      assert.equal(fs.existsSync(outputDir), false);
     } finally {
       await kill({ pid: started.pid, timeoutSeconds: 1 });
     }

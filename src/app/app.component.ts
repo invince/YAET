@@ -1,5 +1,5 @@
-import {CommonModule, DOCUMENT} from '@angular/common';
-import {Component, Inject, NgZone, OnDestroy, OnInit, Renderer2} from '@angular/core';
+import { CommonModule, DOCUMENT } from '@angular/common';
+import {Component, Inject, NgZone, OnDestroy, OnInit, Renderer2, ChangeDetectionStrategy} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
@@ -69,6 +69,7 @@ import {PluginRegistryService} from './plugin/services/plugin-registry.service';
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
+  changeDetection: ChangeDetectionStrategy.Eager,
   animations: [
     menuAnimation,
     listAnimation,

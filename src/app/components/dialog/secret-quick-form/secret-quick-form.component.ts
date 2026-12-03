@@ -1,7 +1,7 @@
-import {Component, Inject, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {Secret, SecretType} from '../../../domain/Secret';
-import {CommonModule, KeyValuePipe} from '@angular/common';
+import { CommonModule, KeyValuePipe } from '@angular/common';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInput} from '@angular/material/input';
 import {MatIconModule} from '@angular/material/icon';
@@ -37,6 +37,7 @@ import {SecretFormMixin} from '../../menu/secrets-menu/secret-form/secretFormMix
         MatDialogActions,
     ],
     templateUrl: './secret-quick-form.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './secret-quick-form.component.scss'
 })
 export class SecretQuickFormComponent extends  MenuComponent implements OnInit, OnDestroy {

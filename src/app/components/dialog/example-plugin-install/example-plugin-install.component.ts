@@ -1,11 +1,11 @@
-import {Component, OnInit} from '@angular/core';
+import {Component, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {FormsModule} from '@angular/forms';
-import {CommonModule} from '@angular/common';
+
 import {TranslateModule} from '@ngx-translate/core';
 
 interface ExamplePlugin {
@@ -23,16 +23,16 @@ interface ExamplePlugin {
 @Component({
     selector: 'app-example-plugin-install',
     imports: [
-        CommonModule,
-        FormsModule,
-        MatDialogModule,
-        MatButton,
-        MatCheckbox,
-        MatIcon,
-        MatProgressSpinner,
-        TranslateModule,
-    ],
+    FormsModule,
+    MatDialogModule,
+    MatButton,
+    MatCheckbox,
+    MatIcon,
+    MatProgressSpinner,
+    TranslateModule
+],
     templateUrl: './example-plugin-install.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './example-plugin-install.component.scss'
 })
 export class ExamplePluginInstallComponent implements OnInit {

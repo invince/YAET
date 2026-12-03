@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { EmptyStateComponent } from '../../empty-state/empty-state.component';
 import { listAnimation } from '../../../animations/menuAnimation';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -29,7 +29,6 @@ import { SecretFormComponent } from './secret-form/secret-form.component';
 @Component({
   selector: 'app-secrets-menu',
   imports: [
-    CommonModule,
     FormsModule,
     ReactiveFormsModule,
     MatFormFieldModule,
@@ -43,10 +42,11 @@ import { SecretFormComponent } from './secret-form/secret-form.component';
     FilterKeywordPipe,
     TranslateModule,
     EmptyStateComponent
-  ],
+],
   templateUrl: './secrets-menu.component.html',
   styleUrl: './secrets-menu.component.scss',
   providers: [FilterKeywordPipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   animations: [listAnimation]
 })
 export class SecretsMenuComponent extends HasChildForm(MenuComponent) implements OnInit, OnDestroy {

@@ -3,9 +3,40 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { buildExecResult, maxOutputBytes } = require('./toolResult');
+const { getSpillStore } = require('./outputSpill');
 
 const MAX_TRACKED_JOBS = 200;
+const MAX_RUNNING_JOBS = 50;
 const DEFAULT_RETENTION_MS = 60 * 60 * 1000;
+
+const activeOutputDirs = new Set();
+let exitCleanupInstalled = false;
+
+function cleanupOutputDir(outputDir) {
+  if (!outputDir) return;
+  activeOutputDirs.delete(outputDir);
+  try {
+    fs.rmSync(outputDir, { recursive: true, force: true });
+  } catch {
+    /* best effort */
+  }
+}
+
+function cleanupAllOutputDirs() {
+  for (const outputDir of [...activeOutputDirs]) cleanupOutputDir(outputDir);
+}
+
+function installExitCleanup() {
+  if (exitCleanupInstalled) return;
+  exitCleanupInstalled = true;
+  process.once('exit', cleanupAllOutputDirs);
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(signal, () => {
+      cleanupAllOutputDirs();
+      process.exit(code);
+    });
+  }
+}
 
 function normalizePid(pid) {
   if (pid == null || pid === '') return null;
@@ -17,15 +48,6 @@ function failResult(code, error, hint = null, extra = {}) {
   const base = buildExecResult({ ok: false, exitCode: null, error, code });
   if (hint) base.hint = hint;
   return { ...base, ...extra };
-}
-
-function cleanupOutputDir(outputDir) {
-  if (!outputDir) return;
-  try {
-    fs.rmSync(outputDir, { recursive: true, force: true });
-  } catch {
-    /* best effort */
-  }
 }
 
 function pruneRegistry(registry, now = Date.now(), opts = {}) {
@@ -53,6 +75,21 @@ function pruneRegistry(registry, now = Date.now(), opts = {}) {
   }
 
   return removed;
+}
+
+function countRunning(registry) {
+  let running = 0;
+  for (const entry of registry.values()) {
+    if (!entry.finished) running++;
+  }
+  return running;
+}
+
+function resolveMaxRunningJobs(opts = {}) {
+  if (Number.isInteger(opts.maxRunningJobs) && opts.maxRunningJobs >= 0) return opts.maxRunningJobs;
+  const fromEnv = Number(process.env.YAET_MCP_EXEC_MAX_RUNNING);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+  return MAX_RUNNING_JOBS;
 }
 
 function statusFor(entry) {
@@ -207,11 +244,24 @@ async function detach(args, registry, opts = {}) {
 
   pruneRegistry(registry, Date.now(), opts);
 
+  const running = countRunning(registry);
+  const maxRunningJobs = resolveMaxRunningJobs(opts);
+  if (running >= maxRunningJobs) {
+    return failResult(
+      'TOO_MANY_RUNNING',
+      `Too many background jobs are still running (limit ${maxRunningJobs})`,
+      'Wait for a job to exit or stop one with exec_kill, then retry.',
+      { maxRunningJobs, running },
+    );
+  }
+
   let outputDir = null;
   let stdoutFd = null;
   let stderrFd = null;
   try {
     outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-mcp-exec-'));
+    activeOutputDirs.add(outputDir);
+    installExitCleanup();
     const stdoutPath = path.join(outputDir, 'stdout.log');
     const stderrPath = path.join(outputDir, 'stderr.log');
     stdoutFd = fs.openSync(stdoutPath, 'a');
@@ -444,6 +494,7 @@ function createExecTools(opts = {}) {
   const registry = opts.registry || new Map();
   const pruneOpts = {
     maxTrackedJobs: opts.maxTrackedJobs,
+    maxRunningJobs: opts.maxRunningJobs,
     retentionMs: opts.retentionMs,
   };
 
@@ -465,19 +516,34 @@ function createExecTools(opts = {}) {
     },
     {
       name: 'exec_read',
-      description: 'Read stdout or stderr captured for a pid returned by exec_detach. Supports offset and limitBytes paging. Only pids returned by this MCP server can be read.',
+      description: 'Page through captured output. Two modes: pass `pid` from exec_detach to read a background job, or pass `outputId` from an ssh_execute/ssh_sudo_execute/local_execute result with capture:"disk" to read a spilled foreground command output. Both support stream/offset/limitBytes paging.',
       inputSchema: {
         type: 'object',
         properties: {
-          pid: { type: 'integer', description: 'pid returned by exec_detach' },
+          pid: { type: 'integer', description: 'pid returned by exec_detach (omit when using outputId)' },
+          outputId: { type: 'string', description: 'outputId returned by a capture:"disk" exec result (omit when using pid)' },
           stream: { type: 'string', enum: ['stdout', 'stderr'], description: 'Stream to read (default: stdout)', default: 'stdout' },
           offset: { type: 'integer', description: 'Byte offset to start reading from (default: 0)', default: 0 },
-          limitBytes: { type: 'integer', description: 'Maximum bytes to return (capped by YAET_MCP_MAX_OUTPUT_BYTES)' },
+          limitBytes: { type: 'integer', description: 'Maximum bytes to return (default 64 KiB)' },
         },
-        required: ['pid'],
+        required: [],
         additionalProperties: false,
       },
-      handler: async (args) => read(args, registry),
+      handler: async (args) => {
+        if (args && args.outputId) {
+          const store = getSpillStore();
+          return store.read({
+            outputId: args.outputId,
+            stream: args.stream,
+            offset: args.offset,
+            limitBytes: args.limitBytes,
+          });
+        }
+        if (!args || args.pid == null) {
+          return failResult('READ_TARGET_REQUIRED', 'Provide either pid or outputId', 'Use pid from exec_detach, or outputId from a capture:"disk" exec result.');
+        }
+        return read(args, registry);
+      },
     },
     {
       name: 'exec_kill',
@@ -496,4 +562,7 @@ function createExecTools(opts = {}) {
   ];
 }
 
-module.exports = { createExecTools };
+module.exports = {
+  createExecTools,
+  _private: { cleanupAllOutputDirs, activeOutputDirs, MAX_RUNNING_JOBS },
+};

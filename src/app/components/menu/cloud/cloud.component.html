@@ -27,7 +27,7 @@
       }
     </mat-radio-group>
 
-    @switch (form.get('authType')?.value) {
+    @switch ($safeNavigationMigration(form.get('authType')?.value)) {
     @case (AUTH_OPTIONS.LOGIN) {
         <mat-form-field class="field" appearance="outline" required>
           <mat-label>{{ 'CLOUD.LOGIN' | translate }}</mat-label>

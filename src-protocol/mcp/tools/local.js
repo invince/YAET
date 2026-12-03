@@ -1,4 +1,6 @@
 const { localExec } = require('../../common/execShared');
+const { maxOutputBytes } = require('../../common/toolResult');
+const { getSpillStore } = require('../../common/outputSpill');
 
 function createLocalTools() {
   return [
@@ -11,13 +13,19 @@ function createLocalTools() {
           command: { type: 'string', description: 'Command to execute' },
           cwd: { type: 'string', description: 'Working directory (default: the MCP server process cwd)' },
           timeoutSeconds: { type: 'number', description: 'Seconds to wait before timing out (default: 30). Raise for long-running commands.', default: 30 },
+          capture: { type: 'string', enum: ['truncate', 'disk'], description: 'truncate (default): return the first maxOutputBytes plus totalBytes. disk: spill the FULL output to a temp file and return an outputId for exec_read paging.', default: 'truncate' },
         },
         required: ['command'],
       },
       handler: async (args) => {
-        const { command, cwd, timeoutSeconds } = args;
+        const { command, cwd, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
-        return localExec(command, { cwd, timeoutSeconds });
+        return localExec(command, {
+          cwd,
+          timeoutSeconds,
+          maxOutputBytes: maxOutputBytes(),
+          spill: capture === 'disk' ? getSpillStore().open() : null,
+        });
       },
     },
   ];

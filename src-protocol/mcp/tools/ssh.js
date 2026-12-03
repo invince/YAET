@@ -2,6 +2,8 @@ const { SshTerminalSession } = require('../../../plugins/ssh-terminal/backend/ss
 const { Logger } = require('../../common/logger');
 const { resolveConfig, listSSHProfiles } = require('../../common/credentialResolver');
 const { runSshCommand, runSudoCommand } = require('../../common/execShared');
+const { maxOutputBytes } = require('../../common/toolResult');
+const { getSpillStore } = require('../../common/outputSpill');
 const { createSshPool, runWithPool } = require('../../common/sshPool');
 
 const { resolveMasterKey } = require('../../common/masterKey');
@@ -34,15 +36,20 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defa
           privateKey: { type: 'string', description: 'SSH private key path or content (manual only; optional)' },
           command: { type: 'string', description: 'Command to execute on the remote server' },
           timeoutSeconds: { type: 'number', description: 'Seconds to wait before timing out (default: 30). Raise for long-running commands.', default: 30 },
+          capture: { type: 'string', enum: ['truncate', 'disk'], description: 'truncate (default): return the first maxOutputBytes and a totalBytes count. disk: additionally spill the FULL output to a temp file and return an outputId for exec_read paging — use it when you really need megabytes of output.', default: 'truncate' },
         },
         required: ['command'],
       },
       handler: async (args) => {
-        const { command, timeoutSeconds } = args;
+        const { command, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
         const sshConfig = await resolveConfig(args, getMasterKey);
         return runWithPool(sshPool, sshConfig, (session) => (
-          runSshCommand(session, command, { timeoutSeconds })
+          runSshCommand(session, command, {
+            timeoutSeconds,
+            maxOutputBytes: maxOutputBytes(),
+            spill: capture === 'disk' ? getSpillStore().open() : null,
+          })
         ));
       },
     },
@@ -61,11 +68,12 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defa
           privateKey: { type: 'string', description: 'SSH private key path or content (manual only; optional)' },
           command: { type: 'string', description: 'Sudo command to execute (e.g. "apt update", "systemctl restart nginx")' },
           timeoutSeconds: { type: 'number', description: 'Seconds to wait before timing out (default: 30). Raise for long-running commands.', default: 30 },
+          capture: { type: 'string', enum: ['truncate', 'disk'], description: 'truncate (default) or disk — disk spills the full output to a temp file and returns an outputId for exec_read paging.', default: 'truncate' },
         },
         required: ['command'],
       },
       handler: async (args) => {
-        const { command, timeoutSeconds } = args;
+        const { command, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
         const sshConfig = await resolveConfig(args, getMasterKey);
         const requested = args.profileId || args.profileName;
@@ -77,6 +85,8 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defa
           timeoutSeconds,
           sudoPassword: sshConfig.password || null,
           profileLabel,
+          maxOutputBytes: maxOutputBytes(),
+          spill: capture === 'disk' ? getSpillStore().open() : null,
         }));
       },
     },

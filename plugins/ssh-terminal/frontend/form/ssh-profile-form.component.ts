@@ -5,10 +5,11 @@
  * src/app/components/menu/profile-form/remote-terminal-profile-form/
  * during Phase 2.
  */
-import {Component} from '@angular/core';
+import {Component, ChangeDetectionStrategy} from '@angular/core';
 
 @Component({
   selector: 'app-ssh-profile-form',
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `<p>SSH Profile Form (to be migrated)</p>`,
 })
 export class SshProfileFormComponent {}

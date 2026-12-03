@@ -1,4 +1,4 @@
-import {CommonModule} from '@angular/common';
+
 import {
   AfterViewInit,
   Component,
@@ -8,7 +8,8 @@ import {
   OnDestroy,
   SimpleChanges,
   ViewChild,
-  ViewEncapsulation
+  ViewEncapsulation,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
@@ -29,7 +30,8 @@ import {TerminalInstanceService} from '../../services/terminal-instance.service'
   templateUrl: './terminal.component.html',
   styleUrls: ['./terminal.component.scss'],
   standalone: true,
-  imports: [CommonModule, MatButtonModule, MatIconModule],
+  imports: [MatButtonModule, MatIconModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   encapsulation: ViewEncapsulation.ShadowDom
 })
 export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
