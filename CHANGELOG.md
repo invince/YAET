@@ -9,11 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.2] - 2026-12-03
+### Added
+- **`upgrade` is usable on `/opt` (deb/rpm) installs**: it used to refuse outright, since only an AppImage can replace itself. It now resolves the release `.deb` for this machine's architecture (`_amd64` / `_arm64`) and prints the exact `curl` + `sudo apt-get install` commands, exiting **2** to mean "update available, manual step required". Nothing is downloaded or executed on the user's behalf, so no elevated rights are involved
+### Fixed
+- **`upgrade` could not run on a root install at all**: Electron aborts in C++ before any JS runs when the app is root without `--no-sandbox`, and `runUpgrade()` then rejected that flag as `Unknown option`, leaving the command unusable on exactly the headless boxes it was written for. Electron/Chromium switches (`--no-sandbox`, `--ozone-platform=…`, `--disable-gpu`, …) are now ignored, while unknown *positional* tokens are still an error so typos don't silently no-op
+- **`upgrade --check` bailed out before comparing versions**: the `/opt` layout branch threw `unsupported install layout` before the release was even fetched, so a deb install could not even answer "am I current?". The version comparison now runs first for every layout
+### Testing
+- `node --test src-protocol/upgrade/command.spec.js` → 8/8: switch-tolerant argument parsing (still rejects stray positionals), `process.arch` → deb suffix, asset pick per arch, the printed `curl`/`apt-get` lines, and the atomic AppImage replace
+- Live check against the published release: on a `/opt` 8.0.1 box `upgrade --check` prints `latest release: v8.0.1` / `already up to date.` exit 0; with the manifest faked to 8.0.0 it prints `update available: 8.0.0 -> 8.0.1` plus the `_arm64.deb` download and install commands, exit 2
+
 ## [8.0.1] - 2026-12-03
 ### Changed
 - **Dependabot advisories closed without breaking the native build**: `tar` is back to a single 8.1.2 instance for the whole tree (was pinned to a vulnerable 7.5.24 for node-gyp), `dompurify` moved to `^3.5.1`, and `npm audit` reports 0 vulnerabilities
 ### Fixed
 - **CI header priming runs under bash on every runner**: the new priming step used bash syntax, so the `windows-latest` leg died with `NG_VERSION=$(...) is not recognized as a name of a cmdlet`; it now pins `shell: bash` and uses `mktemp -d` instead of `$RUNNER_TEMP`
+- **Release jobs build on the right Node**: `build.yml` still pinned `node-version: 20` while the app had moved to Angular 22, so every matrix leg died in `Build Angular` with `The Angular CLI requires a minimum Node.js version of v22.22.3` (only `ubuntu-24.04-arm` reported it; the others were cancelled by fail-fast). The release job now uses Node 22 like the e2e job, and `engines.node` is `>=22.22.3` so a local build fails with a clear message
+- **`ng test` works again**: `karma.conf.js` still required `@angular-devkit/build-angular`, removed in Angular 21 (`Cannot find module …/plugins/karma`); and the global `glob → minimatch ^11` override had broken glob 7, which karma and `@electron/asar` use (`TypeError: Cannot read properties of undefined (reading 'charAt')`, then "You need to include some adapter that implements __karma__.start"). Karma now loads from `@angular/build` and the override is version-qualified (`glob@^7 → minimatch ^3.1.2`), keeping minimatch 11 for newer globs; the ARM64 leg installs Playwright's Chromium because `chromium-browser` is a snap transitional package on Ubuntu 24.04. 301/301 tests, coverage 66% statements / 51% branches
 - **node-gyp no longer needs its own tar**: node-gyp 12 pipes the header tarball through `tar.extract(Ellipsis)` as a transform, which tar 8 rejects (`TypeError: extract needs input or file`); CI now pre-populates node-gyp's header cache (running `node-gyp install` from outside the workspace so npx resolves node-gyp's own nested tar), so the code path is never reached and the tree keeps a single patched tar
 ### Testing
 - `npm run test:main` passes 216/216; `npm run build:angular` and `electron-builder --linux dir` verified locally with the restored tar 8

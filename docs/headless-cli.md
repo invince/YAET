@@ -184,6 +184,33 @@ MCP clients without shell access can run the same two-step flow with the
 `action:"pin"` with the confirmed `fingerprint`. `pin` applies the same
 exact-match rule and never overwrites a different pinned key.
 
+### `upgrade [--check]`
+
+Compares the running build's version (read from the manifest inside the asar)
+with the latest release of `invince/YAET-RELEASE` and upgrades what it can:
+
+| Layout | Behaviour |
+|---|---|
+| AppImage in `~/.local/bin` (from `install.sh`) | downloads the new AppImage and replaces it in place (temp file, `chmod 755`, atomic rename) |
+| `/opt` deb/rpm install | cannot replace itself — prints the `curl` + `sudo apt-get install` commands for this machine's arch and exits **2** |
+| nothing installed | prints the `install.sh` one-liner |
+
+```bash
+yaet upgrade --check    # compare only, never downloads; exit 0 either way
+yaet upgrade            # AppImage: replaces itself; deb: prints commands, exit 2
+```
+
+Exit codes: 0 up to date or upgraded, 1 error, 2 update available but a manual
+step is required. Electron/Chromium switches (`--no-sandbox`,
+`--ozone-platform=headless`, …) are ignored, so the same command works on
+hosts where the app has to run as root (Electron refuses to start as root
+without `--no-sandbox`):
+
+```bash
+# as root on a /opt install — flag is tolerated, nothing is executed as root here
+/opt/YetAnotherElectronTerm/yet-another-electron-term upgrade --check --no-sandbox
+```
+
 ### `doctor [--fix-shim]`
 
 Local-only self-check, no network: config dir, key resolution,
