@@ -215,18 +215,14 @@ JSONs cannot be decrypted.
 | `Unknown SSH host key for <host> …` | host not pinned yet — `yaet known-hosts probe` then `pin --fingerprint` (or `import ~/.ssh/known_hosts`); MCP clients can use `yaet_known_hosts` with `action:"probe"` → `action:"pin"` |
 | `SSH host key for <host> has changed` | server was replaced/reinstalled or MITM — verify out of band, then `pin --fingerprint <new>` |
 
-## 5. Tunnel and detached exec runtime notes
+## 5. Detached exec runtime notes
 
-MCP and ACP `tunnel_list`, `tunnel_open`, and `tunnel_close` operate only
-on tunnels already tracked by YAET `TunnelService`. The Electron MCP entry
-and the standalone MCP/ACP entries create that service lazily through
-`createHeadlessTunnelService`; clients should call `tunnel_list` first and
-then pass an existing `tunnelId` to open or close. These tools do not
-create arbitrary forwarding rules. If no `TunnelService` is available, they
-return protocol-neutral `RUNTIME_UNAVAILABLE` instead of an MCP/ACP
-transport error.
+MCP and ACP do not expose tunnel tools; tunnel lifecycle stays in the
+Electron GUI/CLI so an agent cannot start a public tunnel or bypass the
+per-connection approval flow.
 
-`exec_detach`, `exec_read`, and `exec_kill` are MCP-only. Detached commands
+`exec_detach`, `exec_read`, and `exec_kill` are available on both MCP and
+ACP. Detached commands
 write stdout/stderr into per-pid output files under the MCP output directory
 (override with `YAET_MCP_OUTPUT_DIR`; default `/tmp/yaet-mcp-output`), and
 the server tracks spawned pids in memory (default caps: 200 jobs, 60-minute

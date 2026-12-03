@@ -14,7 +14,6 @@ const { createSCPTools } = require('../mcp/tools/scp');
 const { createLocalTools } = require('../mcp/tools/local');
 const { createExecTools } = require('../common/execDetached');
 const { createKnownHostsTools } = require('../mcp/tools/knownHosts');
-const { createTunnelTools } = require('../mcp/tools/tunnel');
 const { createSessionAttachTools } = require('../common/sessionAttach');
 
 /**
@@ -22,12 +21,11 @@ const { createSessionAttachTools } = require('../common/sessionAttach');
  * @param {function} options.getMasterKey      resolves the YAET master key
  * @param {object}   [options.sshPool]         shared pool; omit to create a private one
  * @param {object}   [options.log]             logger passed to connectors
- * @param {object}   [options.tunnelService]   tunnel runtime (null = tools report RUNTIME_UNAVAILABLE)
  * @param {function} [options.createSshSession]  session factory override (tests)
  * @param {function} [options.createLocalSession] local PTY factory for session_attach
  */
 function createAcpTools(options = {}) {
-  const { getMasterKey, sshPool = null, log = null, tunnelService = null } = options;
+  const { getMasterKey, sshPool = null, log = null } = options;
   const createSshSession = options.createSshSession
     || ((config) => new SshTerminalSession(log, config));
 
@@ -39,7 +37,6 @@ function createAcpTools(options = {}) {
     ...createLocalTools(),
     ...createExecTools(),
     ...createKnownHostsTools(getMasterKey),
-    ...createTunnelTools(tunnelService),
     ...createSessionAttachTools({
       log,
       getMasterKey,

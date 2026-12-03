@@ -85,7 +85,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-> `AI Chat（36 工具）` 方框仅指 Electron 内置 AI Chat；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 24 个工具。
+> `AI Chat（36 工具）` 方框仅指 Electron 内置 AI Chat；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 21 个工具。
 
 - **运行时层**零 Electron 依赖 — 所有适配器共享
 - **插件层**使所有连接类型可互换和可扩展
@@ -124,10 +124,9 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **打包后运行**：安装好的二进制直接支持，无需 wrapper 脚本（源码留在 asar 内）：`~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **无头启动参数**：被 agent 拉起时（无显示器）需加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
-- **工具（24 个）**：`ssh_execute`、`ssh_sudo_execute`、`yaet_profiles`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod`、`local_execute`、`exec_detach`、`exec_read`、`exec_kill`、`yaet_known_hosts`、`tunnel_list`、`tunnel_open`、`tunnel_close`、`session_attach`、`session_send`、`session_read`、`session_close`、`session_list`
+- **工具（21 个）**：`ssh_execute`、`ssh_sudo_execute`、`yaet_profiles`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod`、`local_execute`、`exec_detach`、`exec_read`、`exec_kill`、`yaet_known_hosts`、`session_attach`、`session_send`、`session_read`、`session_close`、`session_list`
 - **远端文件元数据**：`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod` 走同一套 profile 解析器，只接受绝对远端路径；`scp_rename` 默认拒绝覆盖已存在目标，`scp_chmod` 只允许安全八进制模式 `400`、`444`、`500`、`550`、`555`、`600`、`640`、`644`、`660`、`664`、`700`、`750`、`755`、`770`、`775`。
 - **后台执行**：`exec_detach` 启动后台命令并返回受追踪的 pid；`exec_read` 按字节偏移读取 stdout/stderr；`exec_kill` 只能终止由同一个 MCP 服务器派生的 pid。
-- **隧道控制**：`tunnel_list`、`tunnel_open`、`tunnel_close` 只暴露 `TunnelService` 已追踪的 YAET 隧道，可列出隧道并按现有 `tunnelId` 开启或关闭；它们不会创建任意转发规则。运行时没有 `TunnelService` 时返回 `RUNTIME_UNAVAILABLE`。
 - **PTY 会话**：`session_attach` 打开 SSH 或本地 PTY，并返回受追踪的 `sessionId`；`session_send` 和 `session_read` 只返回自上次调用以来捕获的输出，`session_list` 列出受追踪会话，`session_close` 释放会话。会话仅保存在内存中，最多追踪 50 个；单个会话的输出缓冲默认上限为 1 MiB，可用 `YAET_MCP_SESSION_MAX_BUFFER_BYTES` 调整。
 - **连接复用**：MCP/ACP 按 profile 复用一条已认证 SSH 连接（默认空闲 60s、最多 100 次；`YAET_MCP_SSH_POOL_TTL_MS` / `YAET_MCP_SSH_POOL_MAX_REUSES`，`YAET_MCP_SSH_POOL=0` 关闭）；复用连接失败会自动换新连接重试一次
 - **无头主机密钥**：`yaet_known_hosts` 提供 `list`/`probe`/`pin`；`probe` 返回服务器出示的 `SHA256`，`pin` 只有指纹完全一致才写入（fail-closed）
@@ -210,9 +209,8 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 **ACP 服务器 (Agent Communication Protocol)**：
 - **独立模式**：运行 `npm run acp` 启动 ACP 服务器（stdin/stdout）
 - **会话管理**：创建、提示、关闭会话
-- **工具（24 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`tunnel_*`、`session_*`
+- **工具（21 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`session_*`
 - **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`src-protocol/mcp/tools/*`、`common/execDetached.js`、`common/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
-- **共享隧道能力**：ACP 使用与 MCP 相同的 `tunnel_list`、`tunnel_open`、`tunnel_close` 工具定义，包括只按 `tunnelId` 开启/关闭的行为，以及没有 `TunnelService` 时返回协议中立的 `RUNTIME_UNAVAILABLE`
 - **共享 PTY 会话能力**：ACP 暴露与 MCP 相同的 `session_attach`、`session_send`、`session_read`、`session_close`、`session_list` 工具；ACP 协议自身的 `session/new`、`session/prompt`、`session/close` 与这些工具返回的 PTY `sessionId` 彼此独立
 
 主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都直接指向安装好的 YAET 二进制（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：

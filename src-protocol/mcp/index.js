@@ -2,7 +2,6 @@
 const { MCPServer } = require('./server');
 const { registerAll } = require('./setup');
 const { resolveMasterKey } = require('../common/masterKey');
-const { createHeadlessTunnelService } = require('../common/headlessTunnelRuntime');
 const { Logger } = require('../common/logger');
 
 const log = new Logger('mcp-server');
@@ -22,9 +21,7 @@ function main() {
     version: '5.0.0',
   });
 
-  registerAll(server, getMasterKey, log, undefined, {
-    tunnelService: () => createHeadlessTunnelService({ log, getMasterKey }),
-  });
+  registerAll(server, getMasterKey, log, undefined);
 
   if (transport === 'stdio') {
     log.info('Starting MCP server (stdio transport)...');

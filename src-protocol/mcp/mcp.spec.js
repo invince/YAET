@@ -15,7 +15,6 @@ const { createPrompts } = require('./prompts');
 const { registerAll } = require('./setup');
 const { createSCPTools } = require('./tools/scp');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createTunnelTools } = require('./tools/tunnel');
 const { createExecTools } = require('../common/execDetached');
 const { KnownHostsService, fingerprintSHA256 } = require('../../src-electron/services/knownHostsService');
 const { remoteParentDir, remoteBaseName, joinRemote, normalizeRemotePath } = require('../common/pathUtil');
@@ -198,13 +197,7 @@ describe('MCP capabilities', () => {
 
   it('registerAll wires tools, resources and prompts together', () => {
     const server = new MCPServer();
-    registerAll(server, async () => MASTER_KEY, null, undefined, {
-      tunnelService: {
-        list: () => [],
-        start: async (tunnelId) => ({ tunnelId, status: 'active' }),
-        stop: async () => true,
-      },
-    });
+    registerAll(server, async () => MASTER_KEY, null, undefined);
     assert.ok(server.tools.size > 0);
     assert.equal(server.resources.size, 2);
     assert.equal(server.prompts.size, 2);
@@ -215,9 +208,9 @@ describe('MCP capabilities', () => {
     assert.ok(server.tools.has('scp_rename'));
     assert.ok(server.tools.has('scp_mkdir'));
     assert.ok(server.tools.has('scp_chmod'));
-    assert.ok(server.tools.has('tunnel_list'));
-    assert.ok(server.tools.has('tunnel_open'));
-    assert.ok(server.tools.has('tunnel_close'));
+    assert.ok(!server.tools.has('tunnel_list'));
+    assert.ok(!server.tools.has('tunnel_open'));
+    assert.ok(!server.tools.has('tunnel_close'));
     assert.ok(server.tools.has('exec_detach'));
     assert.ok(server.tools.has('exec_read'));
     assert.ok(server.tools.has('exec_kill'));
@@ -1118,6 +1111,17 @@ describe('MCP SCP tool contract', () => {
     assert.equal(explorer.files.has('/tmp/a.txt'), false);
   });
 
+  it('scp_delete_file rejects traversal in the legacy name field', async () => {
+    const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
+    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
+    for (const name of ['../etc/passwd', '..', '.', 'a/b', 'a\\b']) {
+      const result = await entry.handler({ ...manual, path: '/tmp', name });
+      assert.equal(result.ok, false, `name ${JSON.stringify(name)} must be rejected`);
+      assert.equal(result.code, 'NAME_INVALID');
+    }
+    assert.equal(explorer.files.has('/tmp/a.txt'), true, 'nothing should be deleted');
+  });
+
   it('scp_delete_file rejects missing files and directories', async () => {
     const explorer = fakeExplorer({ dirs: ['/tmp'] });
     const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
@@ -1260,214 +1264,6 @@ describe('MCP SCP tool contract', () => {
     const missingPath = await entry.handler({ ...manual, path: '/missing.txt', mode: '644' });
     assert.equal(missingPath.ok, false);
     assert.equal(missingPath.code, 'PATH_NOT_FOUND');
-  });
-});
-
-describe('MCP tunnel tool contract', () => {
-  function tunnelTool(tools, name) {
-    return tools.find((entry) => entry.name === name);
-  }
-
-  function tunnelSnapshot(tunnelId, overrides = {}) {
-    return {
-      tunnelId,
-      profileId: 'profile-1',
-      profileName: '0 PVE Nuc',
-      tunnelName: `tunnel-${tunnelId}`,
-      rule: { type: 'local', name: `tunnel-${tunnelId}`, host: '127.0.0.1', localPort: 2222, remotePort: 22 },
-      status: 'active',
-      error: '',
-      bytesUp: 0,
-      bytesDown: 0,
-      startedAt: 10,
-      actualLocalPort: 2222,
-      reconnectAttempt: 0,
-      ...overrides,
-    };
-  }
-
-  function fakeTunnelService(initial = []) {
-    const tunnels = initial.map((tunnel) => ({ ...tunnel }));
-
-    return {
-      list() {
-        return tunnels.map((tunnel) => ({ ...tunnel }));
-      },
-      async start(tunnelId) {
-        const existing = tunnels.find((tunnel) => tunnel.tunnelId === tunnelId);
-        if (!existing) throw new Error(`Tunnel not found: ${tunnelId}`);
-        Object.assign(existing, { status: 'active', error: '' });
-        return { ...existing };
-      },
-      async stop(tunnelId) {
-        const existing = tunnels.find((tunnel) => tunnel.tunnelId === tunnelId);
-        if (!existing) return false;
-        Object.assign(existing, { status: 'stopped', error: '' });
-        return true;
-      },
-    };
-  }
-
-  function throwingService(message) {
-    return {
-      list: () => [],
-      async start() { throw new Error(message); },
-      async stop() { return true; },
-    };
-  }
-
-  it('registers ID-only schemas for tunnel tools', () => {
-    const tools = createTunnelTools(fakeTunnelService([tunnelSnapshot('t1')]));
-
-    assert.ok(tunnelTool(tools, 'tunnel_list'));
-    assert.ok(tunnelTool(tools, 'tunnel_open'));
-    assert.ok(tunnelTool(tools, 'tunnel_close'));
-
-    const list = tunnelTool(tools, 'tunnel_list');
-    assert.equal(list.inputSchema.additionalProperties, false);
-    assert.deepEqual(Object.keys(list.inputSchema.properties), ['status']);
-
-    const open = tunnelTool(tools, 'tunnel_open');
-    assert.equal(open.inputSchema.additionalProperties, false);
-    assert.deepEqual(open.inputSchema.required, ['tunnelId']);
-    assert.deepEqual(Object.keys(open.inputSchema.properties), ['tunnelId']);
-
-    const close = tunnelTool(tools, 'tunnel_close');
-    assert.equal(close.inputSchema.additionalProperties, false);
-    assert.deepEqual(close.inputSchema.required, ['tunnelId']);
-    assert.deepEqual(Object.keys(close.inputSchema.properties), ['tunnelId']);
-  });
-
-  it('tunnel_list normalizes async service.list results', async () => {
-    const entry = tunnelTool(createTunnelTools({
-      async list() {
-        return [tunnelSnapshot('async-1')];
-      },
-    }), 'tunnel_list');
-
-    const result = await entry.handler({ status: 'all' });
-    assert.equal(result.ok, true);
-    assert.equal(result.code, 'OK');
-    assert.equal(result.count, 1);
-    assert.equal(result.tunnels[0].tunnelId, 'async-1');
-  });
-
-  it('tunnel_close normalizes async service.list lookups', async () => {
-    const entry = tunnelTool(createTunnelTools({
-      list: async () => [tunnelSnapshot('async-1', { status: 'stopped' })],
-      async stop() {
-        return true;
-      },
-    }), 'tunnel_close');
-
-    const result = await entry.handler({ tunnelId: 'async-1' });
-    assert.equal(result.ok, true);
-    assert.equal(result.status, 'stopped');
-    assert.equal(result.tunnel.tunnelId, 'async-1');
-  });
-
-  it('tunnel_list returns snapshots and filters by status', async () => {
-    const service = fakeTunnelService([
-      tunnelSnapshot('t1', { status: 'active' }),
-      tunnelSnapshot('t2', { status: 'stopped' }),
-    ]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_list');
-
-    const all = await entry.handler({});
-    assert.equal(all.ok, true);
-    assert.equal(all.code, 'OK');
-    assert.equal(all.count, 2);
-    assert.equal(all.total, 2);
-    assert.deepEqual(all.tunnels.map((tunnel) => tunnel.tunnelId), ['t1', 't2']);
-
-    const active = await entry.handler({ status: 'ACTIVE' });
-    assert.equal(active.ok, true);
-    assert.equal(active.count, 1);
-    assert.equal(active.tunnels[0].tunnelId, 't1');
-
-    const invalid = await entry.handler({ status: 'paused' });
-    assert.equal(invalid.ok, false);
-    assert.equal(invalid.code, 'STATUS_INVALID');
-    assert.deepEqual(invalid.allowed, ['active', 'all', 'error', 'reconnecting', 'starting', 'stopped']);
-  });
-
-  it('tunnel_open starts by id and returns the resulting snapshot', async () => {
-    const service = fakeTunnelService([tunnelSnapshot('t1', { status: 'stopped' })]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_open');
-
-    const opened = await entry.handler({ tunnelId: 't1' });
-    assert.equal(opened.ok, true);
-    assert.equal(opened.code, 'OK');
-    assert.equal(opened.tunnelId, 't1');
-    assert.equal(opened.status, 'active');
-    assert.equal(opened.tunnel.status, 'active');
-    assert.equal(service.list()[0].status, 'active');
-
-    const missing = await entry.handler({});
-    assert.equal(missing.ok, false);
-    assert.equal(missing.code, 'TUNNEL_ID_REQUIRED');
-
-    const unknown = await entry.handler({ tunnelId: 'nope' });
-    assert.equal(unknown.ok, false);
-    assert.equal(unknown.code, 'TUNNEL_NOT_FOUND');
-    assert.match(unknown.error, /Tunnel not found/);
-  });
-
-  it('tunnel_open classifies runtime, config, master-key, and host-key failures', async () => {
-    const runtime = await tunnelTool(createTunnelTools(throwingService('TunnelService has no runtime — cannot resolve tunnels')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(runtime.code, 'RUNTIME_UNAVAILABLE');
-
-    const config = await tunnelTool(createTunnelTools(throwingService('No tunnels found')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(config.code, 'CONFIG_UNAVAILABLE');
-
-    const master = await tunnelTool(createTunnelTools(throwingService('Master key not found')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(master.code, 'MASTER_KEY_UNAVAILABLE');
-
-    const hostKey = await tunnelTool(createTunnelTools(throwingService('All configured authentication methods failed: host key unknown')), 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(hostKey.code, 'HOST_KEY_UNKNOWN');
-  });
-
-  it('tunnel_close stops tracked tunnels and reports unknown ids', async () => {
-    const service = fakeTunnelService([tunnelSnapshot('t1', { status: 'active' })]);
-    const entry = tunnelTool(createTunnelTools(service), 'tunnel_close');
-
-    const closed = await entry.handler({ tunnelId: 't1' });
-    assert.equal(closed.ok, true);
-    assert.equal(closed.code, 'OK');
-    assert.equal(closed.tunnelId, 't1');
-    assert.equal(closed.status, 'stopped');
-    assert.equal(service.list()[0].status, 'stopped');
-
-    const unknown = await entry.handler({ tunnelId: 'nope' });
-    assert.equal(unknown.ok, false);
-    assert.equal(unknown.code, 'TUNNEL_NOT_FOUND');
-    assert.match(unknown.hint, /tunnel_list/);
-
-    const bestEffort = {
-      list() { throw new Error('snapshot unavailable'); },
-      async start() { return { tunnelId: 't1', status: 'active' }; },
-      async stop() { return true; },
-    };
-    const detached = await tunnelTool(createTunnelTools(bestEffort), 'tunnel_close').handler({ tunnelId: 't1' });
-    assert.equal(detached.ok, true);
-    assert.equal(detached.status, 'stopped');
-    assert.equal(detached.tunnel, null);
-  });
-
-  it('tunnel tools report unavailable runtime without an injected service', async () => {
-    const tools = createTunnelTools(null);
-
-    const list = await tunnelTool(tools, 'tunnel_list').handler({});
-    assert.equal(list.ok, false);
-    assert.equal(list.code, 'RUNTIME_UNAVAILABLE');
-
-    const open = await tunnelTool(tools, 'tunnel_open').handler({ tunnelId: 't1' });
-    assert.equal(open.ok, false);
-    assert.equal(open.code, 'RUNTIME_UNAVAILABLE');
-
-    const close = await tunnelTool(tools, 'tunnel_close').handler({ tunnelId: 't1' });
-    assert.equal(close.ok, false);
-    assert.equal(close.code, 'RUNTIME_UNAVAILABLE');
   });
 });
 

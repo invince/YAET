@@ -10,20 +10,12 @@ const { createSCPTools } = require('./tools/scp');
 const { createLocalTools } = require('./tools/local');
 const { createExecTools } = require('../common/execDetached');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createTunnelTools } = require('./tools/tunnel');
 const { createSessionAttachTools } = require('../common/sessionAttach');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
 
-function resolveTunnelService(options = {}) {
-  if (!options || typeof options !== 'object') return null;
-  if (typeof options.tunnelService === 'function') return options.tunnelService();
-  return options.tunnelService || (options.services && options.services.tunnelService) || null;
-}
-
 function registerAll(server, getMasterKey, log, createSession, options = {}) {
   const say = (m) => { if (log) log.info(m); };
-  const tunnelService = resolveTunnelService(options);
 
   for (const tool of [
     ...createSSHTools(getMasterKey, createSession),
@@ -31,7 +23,6 @@ function registerAll(server, getMasterKey, log, createSession, options = {}) {
     ...createLocalTools(),
     ...createExecTools(),
     ...createKnownHostsTools(getMasterKey),
-    ...createTunnelTools(tunnelService),
     ...createSessionAttachTools({
       log,
       getMasterKey,

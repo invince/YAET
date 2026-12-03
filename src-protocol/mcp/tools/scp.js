@@ -79,6 +79,19 @@ function requiredAbsolutePath(value) {
   return { path: normalized };
 }
 
+function requiredNameSegment(value) {
+  const name = String(value == null ? '' : value);
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    return {
+      error: scpFailure('NAME_INVALID', "'name' must be a single path segment", {
+        name,
+        hint: 'Pass only a file name (no /, \\, . or ..). Use path for the full target.',
+      }),
+    };
+  }
+  return { name };
+}
+
 function statIsDirectory(stat) {
   if (!stat) return false;
   if (stat.isDirectory === true) return true;
@@ -443,7 +456,9 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = Scp
         if (args.name != null && args.name !== '') {
           const directory = requiredAbsolutePath(args.path);
           if (directory.error) return directory.error;
-          target = { path: joinRemote(directory.path, String(args.name)) };
+          const segment = requiredNameSegment(args.name);
+          if (segment.error) return segment.error;
+          target = { path: joinRemote(directory.path, segment.name) };
         } else {
           target = requiredAbsolutePath(args.path);
           if (target.error) return target.error;

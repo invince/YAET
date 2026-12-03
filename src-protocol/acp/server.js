@@ -2,6 +2,20 @@ const readline = require('readline');
 const crypto = require('crypto');
 const { auditToolCall } = require('../common/auditLog');
 
+// `session/prompt` is a text prompt, not a tool runner. This server has no
+// model, so it historically called every registered tool with
+// {prompt, sessionId, model}. Stateful PTY tools must never be called that way:
+// `session_attach` would infer a local target and spawn a shell per prompt that
+// the ACP `sessionId` can never close (the two id spaces are separate). Use
+// `tools/call` for those tools.
+const PROMPT_EXCLUDED_TOOLS = new Set([
+  'session_attach',
+  'session_send',
+  'session_read',
+  'session_close',
+  'session_list',
+]);
+
 class ACPServer {
   constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
     this.serverInfo = serverInfo;
@@ -83,6 +97,7 @@ class ACPServer {
     let accumulatedResult = '';
 
     for (const [toolName, tool] of this.tools) {
+      if (PROMPT_EXCLUDED_TOOLS.has(toolName)) continue;
       try {
         const args = { prompt: promptText, sessionId, model: model || session.model };
         const result = await tool.handler(args);
@@ -164,12 +179,15 @@ class ACPServer {
     auditToolCall({ tool, args, result, error });
   }
 
-  async runStdio() {
-    const rl = readline.createInterface({ input: process.stdin });
+  async runStdio(input = process.stdin, output = process.stdout) {
+    const rl = readline.createInterface({ input });
 
     for await (const line of rl) {
+      // Declare per iteration so a malformed line leaves `request` null
+      // instead of referring to the previous (already handled) request.
+      let request = null;
       try {
-        const request = JSON.parse(line);
+        request = JSON.parse(line);
 
         if (request.method === 'notifications/initialized') {
           continue;
@@ -177,12 +195,12 @@ class ACPServer {
 
         const response = await this.handleRequest(request);
         if (response && request.id != null) {
-          process.stdout.write(JSON.stringify(response) + '\n');
+          output.write(JSON.stringify(response) + '\n');
         }
       } catch (err) {
         if (request?.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
-          process.stdout.write(JSON.stringify(errorResp) + '\n');
+          output.write(JSON.stringify(errorResp) + '\n');
         }
       }
     }

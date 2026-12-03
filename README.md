@@ -116,10 +116,9 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Packaged app**: the installed binary handles it directly — no wrapper script needed (source stays inside asar): `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
-- **Tools (24)**: `ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `scp_stat`, `scp_rename`, `scp_mkdir`, `scp_chmod`, `local_execute`, `exec_detach`, `exec_read`, `exec_kill`, `yaet_known_hosts`, `tunnel_list`, `tunnel_open`, `tunnel_close`, `session_attach`, `session_send`, `session_read`, `session_close`, `session_list`
+- **Tools (21)**: `ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `scp_stat`, `scp_rename`, `scp_mkdir`, `scp_chmod`, `local_execute`, `exec_detach`, `exec_read`, `exec_kill`, `yaet_known_hosts`, `session_attach`, `session_send`, `session_read`, `session_close`, `session_list`
 - **Remote file metadata**: `scp_stat`, `scp_rename`, `scp_mkdir`, and `scp_chmod` operate on absolute remote paths through the same profile resolver; `scp_rename` refuses existing destinations by default, and `scp_chmod` accepts the safe octal modes `400`, `444`, `500`, `550`, `555`, `600`, `640`, `644`, `660`, `664`, `700`, `750`, `755`, `770`, `775`.
 - **Detached exec**: `exec_detach` starts a background command and returns a tracked pid; `exec_read` reads stdout or stderr by byte offset, and `exec_kill` can terminate only pids spawned by the same MCP server.
-- **Tunnel controls**: `tunnel_list`, `tunnel_open`, and `tunnel_close` expose YAET-managed tunnels already tracked by `TunnelService`. They can list tracked tunnels and open or close an existing `tunnelId`; they do not create arbitrary forwarding rules. If the runtime has no `TunnelService`, the tools return `RUNTIME_UNAVAILABLE`.
 - **PTY sessions**: `session_attach` opens an SSH or local PTY and returns a tracked `sessionId`; `session_send` and `session_read` return only output captured since the previous call, `session_list` shows tracked sessions, and `session_close` releases one. Sessions are in-memory, capped at 50 tracked sessions, with each session's retained output buffer defaulting to 1 MiB (`YAET_MCP_SESSION_MAX_BUFFER_BYTES` overrides).
 - **Connection reuse**: MCP/ACP keep one authenticated SSH connection per profile for a short idle window (60s TTL, 100 uses; `YAET_MCP_SSH_POOL_TTL_MS` / `YAET_MCP_SSH_POOL_MAX_REUSES`, disable with `YAET_MCP_SSH_POOL=0`); a failed command retries once on a fresh connection
 - **Headless host keys**: `yaet_known_hosts` exposes `list`/`probe`/`pin`; `probe` returns the presented `SHA256`, and `pin` stores it only when the supplied fingerprint matches exactly (fail-closed)
@@ -202,9 +201,8 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 **ACP Server (Agent Communication Protocol)**:
 - **Standalone mode**: run `npm run acp` to start an ACP server via stdin/stdout
 - **Sessions**: create, prompt, close sessions with tools
-- **Tools (24)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `tunnel_*`, `session_*`
+- **Tools (21)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `session_*`
 - **One tool source**: ACP and MCP build their tools from the same factories (`src-protocol/mcp/tools/*`, `common/execDetached.js`, `common/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
-- **Shared tunnel parity**: ACP uses the same `tunnel_list`, `tunnel_open`, and `tunnel_close` tool definitions as MCP, including ID-only open/close behavior and the protocol-neutral `RUNTIME_UNAVAILABLE` result when `TunnelService` is absent.
 - **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
 The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
@@ -314,7 +312,7 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-> The `AI Chat (36 tools)` box denotes Electron built-in AI Chat only. MCP and ACP are separate protocol-server adapters, and both expose the same 24 tools.
+> The `AI Chat (36 tools)` box denotes Electron built-in AI Chat only. MCP and ACP are separate protocol-server adapters, and both expose the same 21 tools.
 
 - **Runtime Layer** has zero Electron dependency — shared by all adapters
 - **Plugin Layer** makes all connection types interchangeable and extensible
