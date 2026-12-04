@@ -1,4 +1,4 @@
-import {AbstractRemoteConnectionProfile} from '../../../../src/app/domain/profile/AbstractRemoteConnectionProfile';
+import {AbstractRemoteConnectionProfile} from '../../../../front/src/app/domain/profile/AbstractRemoteConnectionProfile';
 
 export class VncProfile extends AbstractRemoteConnectionProfile {
 

@@ -4,7 +4,7 @@
  * Shared logic lives in src-electron/utils/fileExplorerBackendFactory.js.
  */
 const { SftpFileExplorer } = require('./sftp');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 // SFTP paths are POSIX-style concatenations (no path.join normalization).
 const concatPath = (dir, name) => `${dir || ''}${name || ''}`;

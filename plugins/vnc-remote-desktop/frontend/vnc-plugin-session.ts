@@ -1,10 +1,10 @@
 import {ElementRef} from '@angular/core';
-import {Profile} from '../../../src/app/domain/profile/Profile';
-import {Session} from '../../../src/app/domain/session/Session';
-import {TabService} from '../../../src/app/services/tab.service';
+import {Profile} from '../../../front/src/app/domain/profile/Profile';
+import {Session} from '../../../front/src/app/domain/session/Session';
+import {TabService} from '../../../front/src/app/services/tab.service';
 import {VncService} from './services/vnc.service';
 import {NgxSpinnerService} from 'ngx-spinner';
-import {NotificationService} from '../../../src/app/services/notification.service';
+import {NotificationService} from '../../../front/src/app/services/notification.service';
 
 export class VncPluginSession extends Session {
 

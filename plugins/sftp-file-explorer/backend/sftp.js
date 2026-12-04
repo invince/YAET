@@ -1,7 +1,7 @@
 const SftpClient = require('ssh2-sftp-client');
 const path = require('path');
 const _ = require('lodash');
-const { FileExplorerRuntimeApi } = require('../../../src-runtime/interfaces/fileExplorerRuntimeApi');
+const { FileExplorerRuntimeApi } = require('../../../back/src/runtime/interfaces/fileExplorerRuntimeApi');
 
 class SftpFileExplorer extends FileExplorerRuntimeApi {
   constructor(log, sshConfig) {

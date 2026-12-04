@@ -1,11 +1,11 @@
 import {ElementRef} from '@angular/core';
-import {Session} from '../../../../src/app/domain/session/Session';
-import {Profile} from '../../../../src/app/domain/profile/Profile';
-import {RdpProfile} from '../../../../src/app/domain/profile/RdpProfile';
-import {TabService} from '../../../../src/app/services/tab.service';
+import {Session} from '../../../../front/src/app/domain/session/Session';
+import {Profile} from '../../../../front/src/app/domain/profile/Profile';
+import {RdpProfile} from '../../../../front/src/app/domain/profile/RdpProfile';
+import {TabService} from '../../../../front/src/app/services/tab.service';
 import {RdpService} from '../services/rdp.service';
 import {NgxSpinnerService} from 'ngx-spinner';
-import {NotificationService} from '../../../../src/app/services/notification.service';
+import {NotificationService} from '../../../../front/src/app/services/notification.service';
 
 function platform(): string | undefined {
   return typeof window !== 'undefined' ? (window as any).electronAPI?.platform : undefined;

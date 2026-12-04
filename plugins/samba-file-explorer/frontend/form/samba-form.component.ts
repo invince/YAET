@@ -6,12 +6,12 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
 import {MatIconButton} from '@angular/material/button';
 import {MatInput} from '@angular/material/input';
-import {AuthType, SecretType} from '../../../../src/app/domain/Secret';
-import {SambaProfile} from '../../../../src/app/domain/profile/SambaProfile';
-import {ProfileFormBase, profileFormProviders} from '../../../../src/app/components/forms/profile-form.base';
-import {FormModelBridge} from '../../../../src/app/utils/model-form.bridge';
-import {AuthValue, mergeAuth, pickAuth} from '../../../../src/app/utils/AuthValidators';
-import {AuthFormComponent} from '../../../../src/app/components/menu/profile-form/auth-form.component';
+import {AuthType, SecretType} from '../../../../front/src/app/domain/Secret';
+import {SambaProfile} from '../../../../front/src/app/domain/profile/SambaProfile';
+import {ProfileFormBase, profileFormProviders} from '../../../../front/src/app/components/forms/profile-form.base';
+import {FormModelBridge} from '../../../../front/src/app/utils/model-form.bridge';
+import {AuthValue, mergeAuth, pickAuth} from '../../../../front/src/app/utils/AuthValidators';
+import {AuthFormComponent} from '../../../../front/src/app/components/menu/profile-form/auth-form.component';
 
 @Component({
   selector: 'app-samba-form',

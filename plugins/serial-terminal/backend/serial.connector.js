@@ -1,5 +1,5 @@
 const { StringDecoder } = require('string_decoder');
-const { TerminalRuntimeApi } = require('../../../src-runtime/interfaces/terminalRuntimeApi');
+const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 
 class SerialSession extends TerminalRuntimeApi {
   constructor(log, config) {

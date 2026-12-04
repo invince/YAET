@@ -5,7 +5,7 @@
  * Migrated from src-electron/adapter/ipc/file-explorer/ftpHandler.js
  */
 const { FtpFileExplorer } = require('./ftp');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 function ftpConfigResolver(connProfile, { secretId, secretRepo }) {
   const config = {

@@ -1,0 +1,38 @@
+const { ipcMain } = require('electron');
+const { LocalTerminalSession } = require('../../../runtime/connectors/local');
+
+function initLocalTerminalIpcHandler(settings, log, terminalMap, registry) {
+
+  ipcMain.on('session.open.terminal.local', (event, data) => {
+    const session = new LocalTerminalSession(log);
+
+    session.on('output', ({ data: output }) => {
+      event.sender.send('terminal.output', { id: data.id, data: output });
+    });
+
+    session.connect({
+      terminalExec: data.terminalExec,
+      ...(data.config || {})
+    }).then(() => {
+      terminalMap.set(data.id, {
+        type: 'local',
+        process: session.process,
+        callback: (input) => session.write(input),
+        resize: (cols, rows) => session.process?.resize(cols, rows),
+        close: () => { try { session.close(); } catch { /* ignore */ } },
+      });
+      if (registry) registry.register(data.id, 'local', 'user', session);
+    }).catch((err) => {
+      event.sender.send('error', { category: 'local', id: data.id, error: err.message });
+    });
+  });
+
+  ipcMain.on('session.close.terminal.local', (event, data) => {
+    const entry = registry ? registry.get(data.id) : null;
+    const session = entry ? entry.session : null;
+    if (session) session.close();
+    if (registry) registry.unregister(data.id);
+  });
+}
+
+module.exports = { initLocalTerminalIpcHandler };

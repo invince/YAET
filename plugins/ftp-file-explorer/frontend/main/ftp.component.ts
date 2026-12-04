@@ -1,10 +1,10 @@
 import {HttpClient} from '@angular/common/http';
 import {Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
-import {Session} from '../../../../src/app/domain/session/Session';
+import {Session} from '../../../../front/src/app/domain/session/Session';
 import {FtpService} from '../services/ftp.service';
-import {TabService} from '../../../../src/app/services/tab.service';
-import {AbstractFileManager} from '../../../../src/app/components/file-explorer/abstract-file-manager';
-import {FileListComponent} from '../../../../src/app/components/file-explorer/custom/file-list.component';
+import {TabService} from '../../../../front/src/app/services/tab.service';
+import {AbstractFileManager} from '../../../../front/src/app/components/file-explorer/abstract-file-manager';
+import {FileListComponent} from '../../../../front/src/app/components/file-explorer/custom/file-list.component';
 
 @Component({
     selector: 'app-ftp',

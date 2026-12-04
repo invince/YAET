@@ -9,7 +9,7 @@
     "email": "invincezero@gmail.com"
   },
   "description": "Yet Another Electron Terminal",
-  "main": "src-electron/electronMain.js",
+  "main": "back/src/host/electron/electronMain.js",
   "scripts": {
     "ng": "ng",
     "generate-plugin-barrel": "node scripts/generate-plugin-barrel.js",
@@ -21,7 +21,7 @@
     "build:angular": "npm run prebuild:angular && npm run clean && patch-package && ng build --base-href ./",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "test:main": "node --test src-runtime/services/tunnelRules.spec.js src-runtime/services/socksServer.spec.js src-runtime/services/tunnelService.spec.js src-runtime/services/knownHostsService.spec.js src-runtime/core/runtimeAPI.spec.js src-electron/adapter/ipc/tunnels.spec.js src-protocol/acp/acp.spec.js src-protocol/common/auditLog.spec.js src-runtime/exec/outputCapture.spec.js src-runtime/exec/outputSpill.spec.js src-runtime/exec/execShared.spec.js src-runtime/session/sshPool.spec.js src-protocol/mcp/mcp.spec.js plugins/ssh-terminal/backend/ssh.connector.capture.spec.js src-protocol/upgrade/command.spec.js",
+    "test:main": "node --test back/src/runtime/services/tunnelRules.spec.js back/src/runtime/services/socksServer.spec.js back/src/runtime/services/tunnelService.spec.js back/src/runtime/services/knownHostsService.spec.js back/src/runtime/core/runtimeAPI.spec.js back/src/runtime/platform/platform.spec.js back/src/adapter/ipc/tunnels.spec.js back/src/adapter/acp/acp.spec.js back/src/runtime/audit/auditLog.spec.js back/src/runtime/exec/outputCapture.spec.js back/src/runtime/exec/outputSpill.spec.js back/src/runtime/exec/execShared.spec.js back/src/runtime/session/sshPool.spec.js back/src/adapter/mcp/mcp.spec.js plugins/ssh-terminal/backend/ssh.connector.capture.spec.js back/src/adapter/cli/commands/upgrade.spec.js",
     "start": "npm run generate-plugin-barrel && concurrently \"npm run ng:serve\" \"npm run electron:dev\"",
     "test:e2e": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && playwright test",
     "test:e2e:headed": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && cross-env YAET_SHOW_WINDOW=1 playwright test",
@@ -30,8 +30,8 @@
     "postinstall": "patch-package",
     "rebuild-native": "electron-builder install-app-deps",
     "build:release-win-local": "npm run clean && patch-package && ng build --base-href ./ && electron-builder --windows --publish always",
-    "mcp": "node src-protocol/cli.js mcp",
-    "acp": "node src-protocol/cli.js acp",
+    "mcp": "node back/src/adapter/cli/index.js mcp",
+    "acp": "node back/src/adapter/cli/index.js acp",
     "migrate:profiles": "node scripts/migrate-profile-fields.js"
   },
   "build": {
@@ -46,15 +46,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "uninstallerIcon": "src-electron/assets/icons/uninstall-icon.ico",
+      "uninstallerIcon": "back/src/host/electron/assets/icons/uninstall-icon.ico",
       "warningsAsErrors": false,
-      "include": "src-electron/custom-uninstall.nsh"
+      "include": "back/src/host/electron/custom-uninstall.nsh"
     },
     "files": [
       "dist/",
-      "src-electron/",
-      "src-runtime/",
-      "src-protocol/",
+      "back/src/",
       "scripts/yaet",
       "plugins/",
       "ext-plugins-example/",
@@ -63,7 +61,7 @@
     "asarUnpack": [],
     "win": {
       "target": "nsis",
-      "icon": "src-electron/assets/icons/app-icon.ico"
+      "icon": "back/src/host/electron/assets/icons/app-icon.ico"
     },
     "linux": {
       "target": [
@@ -71,14 +69,14 @@
         "deb"
       ],
       "category": "Utility",
-      "icon": "src-electron/assets/icons/app-icon.png"
+      "icon": "back/src/host/electron/assets/icons/app-icon.png"
     },
     "mac": {
       "target": [
         "dmg",
         "zip"
       ],
-      "icon": "src-electron/assets/icons/app-icon.icns",
+      "icon": "back/src/host/electron/assets/icons/app-icon.icns",
       "category": "public.app-category.utilities"
     }
   },

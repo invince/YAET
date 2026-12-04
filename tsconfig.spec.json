@@ -9,8 +9,8 @@
     ]
   },
   "include": [
-    "src/**/*.spec.ts",
-    "src/**/*.d.ts"
+    "front/src/**/*.spec.ts",
+    "front/src/**/*.d.ts"
   ],
   "angularCompilerOptions": {
     "extendedDiagnostics": {

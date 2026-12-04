@@ -1,9 +1,9 @@
 import {Injector} from '@angular/core';
-import {PluginRegistryService} from '../../../src/app/plugin/services/plugin-registry.service';
-import {ProfileCategory} from '../../../src/app/domain/profile/Profile';
+import {PluginRegistryService} from '../../../front/src/app/plugin/services/plugin-registry.service';
+import {ProfileCategory} from '../../../front/src/app/domain/profile/Profile';
 import {
   RemoteTerminalProfileFormComponent
-} from '../../../src/app/components/menu/profile-form/remote-terminal-profile-form/remote-terminal-profile-form.component';
+} from '../../../front/src/app/components/menu/profile-form/remote-terminal-profile-form/remote-terminal-profile-form.component';
 
 export const TELNET_TERMINAL = 'TELNET_TERMINAL';
 

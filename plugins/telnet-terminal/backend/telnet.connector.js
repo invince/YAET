@@ -5,8 +5,8 @@
  */
 const { Telnet } = require('telnet-client');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../src-runtime/services/proxyService');
-const { TerminalRuntimeApi } = require('../../../src-runtime/interfaces/terminalRuntimeApi');
+const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
+const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 
 class TelnetSession extends TerminalRuntimeApi {
   constructor(log, config) {

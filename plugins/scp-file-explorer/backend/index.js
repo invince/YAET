@@ -5,7 +5,7 @@
  * Migrated from src-electron/adapter/ipc/file-explorer/scpHandler.js
  */
 const { ScpFileExplorer } = require('./scp');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 // SCP paths are POSIX-style concatenations (no path.join normalization).
 const concatPath = (dir, name) => `${dir || ''}${name || ''}`;

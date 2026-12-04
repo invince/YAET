@@ -7,10 +7,10 @@
     "types": ["node"]
   },
   "files": [
-    "src/main.ts"
+    "front/src/main.ts"
   ],
   "include": [
-    "src/**/*.d.ts",
+    "front/src/**/*.d.ts",
     "plugins/**/*.ts"
   ],
   "angularCompilerOptions": {

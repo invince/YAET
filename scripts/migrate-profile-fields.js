@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath, getKeytarIdentity } = require('../src-runtime/services/envConfig');
+const { getAppConfigPath, getKeytarIdentity } = require('../back/src/runtime/services/envConfig');
 
 // Must stay in sync with RuntimeAPI.OLD_FIELD_MAP
 const OLD_FIELD_MAP = {

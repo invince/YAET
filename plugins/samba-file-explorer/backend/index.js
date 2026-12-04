@@ -5,7 +5,7 @@
  * Migrated from src-electron/adapter/ipc/file-explorer/sambaHandler.js
  */
 const { SambaFileExplorer } = require('./samba');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 function fixPath(pathParam) {
   let p = pathParam || '';
