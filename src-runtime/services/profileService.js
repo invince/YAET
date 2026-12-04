@@ -4,7 +4,7 @@
  * Used by Electron main process (runtimeAPI.js).
  */
 const keytar = require('keytar');
-const { resolveConfig, listSSHProfiles } = require('../../src-protocol/common/credentialResolver');
+const { resolveConfig, listSSHProfiles } = require('../credentials/credentialResolver');
 
 const { getKeytarIdentity } = require('./envConfig');
 

@@ -1,6 +1,6 @@
 /**
  * Tunnel rule validation — pure functions, no Electron dependencies.
- * Unit tested with node:test (`node --test src-electron/services/tunnelRules.spec.js`).
+ * Unit tested with node:test (`node --test src-runtime/services/tunnelRules.spec.js`).
  *
  * A rule describes one SSH port forwarding, stored on the profile:
  *   profile.profileData.SSH_TERMINAL.tunnels[] = TunnelRule

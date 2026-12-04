@@ -1,7 +1,7 @@
 /**
  * Disk spill tests: paging, quota, lookup failure and retention.
  *
- * Run: node --test src-protocol/common/outputSpill.spec.js
+ * Run: node --test src-runtime/exec/outputSpill.spec.js
  */
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');

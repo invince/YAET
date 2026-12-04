@@ -1,6 +1,6 @@
-const { localExec } = require('../../common/execShared');
-const { maxOutputBytes } = require('../../common/toolResult');
-const { getSpillStore } = require('../../common/outputSpill');
+const { localExec } = require('../../../src-runtime/exec/execShared');
+const { maxOutputBytes } = require('../../../src-runtime/exec/toolResult');
+const { getSpillStore } = require('../../../src-runtime/exec/outputSpill');
 
 function createLocalTools() {
   return [

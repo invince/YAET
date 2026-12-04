@@ -1,6 +1,6 @@
 const { ipcMain } = require('electron');
 const CryptoJS = require("crypto-js");
-const { ConfigService, PROFILES_JSON, SECRETS_JSON, PROXIES_JSON, CLOUD_JSON } = require("../../services/configService");
+const { ConfigService, PROFILES_JSON, SECRETS_JSON, PROXIES_JSON, CLOUD_JSON } = require("../../../src-runtime/services/configService");
 
 const mockStore = new Map();
 

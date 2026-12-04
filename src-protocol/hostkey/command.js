@@ -18,10 +18,10 @@
  */
 const os = require('os');
 const path = require('path');
-const { Logger } = require('../common/logger');
-const { resolveMasterKey } = require('../common/masterKey');
-const { resolveConfig } = require('../common/credentialResolver');
-const { KnownHostsService } = require('../../src-electron/services/knownHostsService');
+const { Logger } = require('../../src-runtime/platform/logger');
+const { resolveMasterKey } = require('../../src-runtime/credentials/masterKey');
+const { resolveConfig } = require('../../src-runtime/credentials/credentialResolver');
+const { KnownHostsService } = require('../../src-runtime/services/knownHostsService');
 const {
   SshTerminalSession,
 } = require('../../plugins/ssh-terminal/backend/ssh.connector');

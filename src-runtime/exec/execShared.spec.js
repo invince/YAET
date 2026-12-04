@@ -6,7 +6,7 @@
  * tests pin the new behaviour: big output is data (capped + counted), only a
  * timeout or a spawn failure is an error.
  *
- * Run: node --test src-protocol/common/execShared.spec.js
+ * Run: node --test src-runtime/exec/execShared.spec.js
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');

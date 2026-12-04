@@ -2,7 +2,7 @@ const pty = require('node-pty');
 const { exec } = require('child_process');
 const fs = require('fs');
 const os = require('os');
-const { TerminalRuntimeApi } = require('../../interfaces/terminalRuntimeApi');
+const { TerminalRuntimeApi } = require('../interfaces/terminalRuntimeApi');
 
 function resolveMacShell(terminalExec) {
   // Normalize bare names saved by older versions ('bash'/'zsh'/'sh')

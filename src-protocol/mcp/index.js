@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 const { MCPServer } = require('./server');
 const { registerAll } = require('./setup');
-const { resolveMasterKey } = require('../common/masterKey');
-const { Logger } = require('../common/logger');
+const { resolveMasterKey } = require('../../src-runtime/credentials/masterKey');
+const { Logger } = require('../../src-runtime/platform/logger');
 
 const log = new Logger('mcp-server');
 

@@ -7,7 +7,7 @@
  * Usage:
  *   node scripts/migrate-profile-fields.js [--master-key <key>] [--dry-run]
  * Master key resolution order: --master-key, $YAET_MASTER_KEY, then keytar
- * (env-aware identity from src-electron/services/envConfig.js: production
+ * (env-aware identity from src-runtime/services/envConfig.js: production
  * keyring, or the isolated debug keyring under NODE_ENV=development).
  * Target directory likewise follows envConfig (~/.yaet vs ~/.yaet-debug,
  * $YAET_HOME base override respected).
@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath, getKeytarIdentity } = require('../src-electron/services/envConfig');
+const { getAppConfigPath, getKeytarIdentity } = require('../src-runtime/services/envConfig');
 
 // Must stay in sync with RuntimeAPI.OLD_FIELD_MAP
 const OLD_FIELD_MAP = {

@@ -1,6 +1,6 @@
 /**
  * Unit tests for knownHostsService.js (A3 host-key verification).
- * Run: node --test src-electron/services/knownHostsService.spec.js
+ * Run: node --test src-runtime/services/knownHostsService.spec.js
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');

@@ -12,7 +12,7 @@
  * from the encrypted tunnels file (RuntimeAPI.resolveTunnel).
  */
 const { app, ipcMain } = require('electron');
-const { TunnelService } = require('../../services/tunnelService');
+const { TunnelService } = require('../../../src-runtime/services/tunnelService');
 
 /** Incoming-connection approval dialog round-trip budget (fail closed). */
 const APPROVAL_TIMEOUT_MS = 60000;

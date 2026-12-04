@@ -12,10 +12,10 @@
  *
  * `probe`/`pin` reuse the CLI's `handshake()` so MCP and CLI can never drift.
  */
-const { Logger } = require('../../common/logger');
-const { resolveConfig } = require('../../common/credentialResolver');
-const { resolveMasterKey } = require('../../common/masterKey');
-const { KnownHostsService } = require('../../../src-electron/services/knownHostsService');
+const { Logger } = require('../../../src-runtime/platform/logger');
+const { resolveConfig } = require('../../../src-runtime/credentials/credentialResolver');
+const { resolveMasterKey } = require('../../../src-runtime/credentials/masterKey');
+const { KnownHostsService } = require('../../../src-runtime/services/knownHostsService');
 const { handshake, normalizeFingerprint } = require('../../hostkey/command');
 
 const log = new Logger('mcp-known-hosts');

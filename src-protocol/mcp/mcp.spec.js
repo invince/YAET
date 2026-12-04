@@ -15,14 +15,14 @@ const { createPrompts } = require('./prompts');
 const { registerAll } = require('./setup');
 const { createSCPTools } = require('./tools/scp');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const execDetached = require('../common/execDetached');
+const execDetached = require('../../src-runtime/exec/execDetached');
 const { createExecTools } = execDetached;
-const { KnownHostsService, fingerprintSHA256 } = require('../../src-electron/services/knownHostsService');
-const { remoteParentDir, remoteBaseName, joinRemote, normalizeRemotePath } = require('../common/pathUtil');
-const { buildExecResult, maxOutputBytes } = require('../common/toolResult');
-const { localExec, runSshCommand } = require('../common/execShared');
-const { resolveConfig } = require('../common/credentialResolver');
-const { createSessionAttachTools } = require('../common/sessionAttach');
+const { KnownHostsService, fingerprintSHA256 } = require('../../src-runtime/services/knownHostsService');
+const { remoteParentDir, remoteBaseName, joinRemote, normalizeRemotePath } = require('../../src-runtime/exec/pathUtil');
+const { buildExecResult, maxOutputBytes } = require('../../src-runtime/exec/toolResult');
+const { localExec, runSshCommand } = require('../../src-runtime/exec/execShared');
+const { resolveConfig } = require('../../src-runtime/credentials/credentialResolver');
+const { createSessionAttachTools } = require('../../src-runtime/session/sessionAttach');
 
 process.env.YAET_AUDIT_LOG_DISABLE = '1';
 

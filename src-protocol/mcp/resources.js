@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
+const { getAppConfigPath } = require('../../src-runtime/services/envConfig');
 
 const REDACTED = '***redacted***';
 

@@ -1,10 +1,10 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { resolveConfig } = require('./credentialResolver');
-const { resolveMasterKey } = require('./masterKey');
-const { Logger } = require('./logger');
-const { buildExecResult, maxOutputBytes } = require('./toolResult');
+const { resolveConfig } = require('../credentials/credentialResolver');
+const { resolveMasterKey } = require('../credentials/masterKey');
+const { Logger } = require('../platform/logger');
+const { buildExecResult, maxOutputBytes } = require('../exec/toolResult');
 
 const DEFAULT_ROWS = 24;
 const DEFAULT_COLS = 80;
@@ -383,7 +383,7 @@ function createSessionAttachTools(options = {}) {
   });
   const createLocalSession = options.createLocalSession || (() => {
     try {
-      const { LocalTerminalSession } = require('../../src-electron/runtime/connectors/terminal/local');
+      const { LocalTerminalSession } = require('../connectors/local');
       return new LocalTerminalSession(log);
     } catch (err) {
       throw Object.assign(new Error(`Local terminal runtime unavailable: ${(err && err.message) || err}`), {

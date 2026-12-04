@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron');
-const { ConfigService, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../services/configService");
+const { ConfigService, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../../src-runtime/services/configService");
 
 function initConfigFilesIpcHandler(log, mainWindow, reloadProxies, reloadSecrets, onSettingsSaved) {
   const configService = new ConfigService(log);

@@ -1,12 +1,12 @@
 const { SshTerminalSession } = require('../../../plugins/ssh-terminal/backend/ssh.connector');
-const { Logger } = require('../../common/logger');
-const { resolveConfig, listSSHProfiles } = require('../../common/credentialResolver');
-const { runSshCommand, runSudoCommand } = require('../../common/execShared');
-const { maxOutputBytes } = require('../../common/toolResult');
-const { getSpillStore } = require('../../common/outputSpill');
-const { createSshPool, runWithPool } = require('../../common/sshPool');
+const { Logger } = require('../../../src-runtime/platform/logger');
+const { resolveConfig, listSSHProfiles } = require('../../../src-runtime/credentials/credentialResolver');
+const { runSshCommand, runSudoCommand } = require('../../../src-runtime/exec/execShared');
+const { maxOutputBytes } = require('../../../src-runtime/exec/toolResult');
+const { getSpillStore } = require('../../../src-runtime/exec/outputSpill');
+const { createSshPool, runWithPool } = require('../../../src-runtime/session/sshPool');
 
-const { resolveMasterKey } = require('../../common/masterKey');
+const { resolveMasterKey } = require('../../../src-runtime/credentials/masterKey');
 
 const log = new Logger('mcp-ssh');
 

@@ -12,7 +12,7 @@
  * are public — so no encryption layer.
  */
 const { dialog, ipcMain } = require('electron');
-const { KnownHostsService } = require('../../services/knownHostsService');
+const { KnownHostsService } = require('../../../src-runtime/services/knownHostsService');
 
 let service = null;
 

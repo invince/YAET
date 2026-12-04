@@ -1,16 +1,16 @@
 const { ScpFileExplorer } = require('../../../plugins/scp-file-explorer/backend/scp');
-const { Logger } = require('../../common/logger');
-const { resolveConfig } = require('../../common/credentialResolver');
-const { maxOutputBytes } = require('../../common/toolResult');
+const { Logger } = require('../../../src-runtime/platform/logger');
+const { resolveConfig } = require('../../../src-runtime/credentials/credentialResolver');
+const { maxOutputBytes } = require('../../../src-runtime/exec/toolResult');
 const {
   normalizeRemotePath,
   isAbsoluteRemotePath,
   remoteParentDir,
   remoteBaseName,
   joinRemote,
-} = require('../../common/pathUtil');
+} = require('../../../src-runtime/exec/pathUtil');
 
-const { resolveMasterKey } = require('../../common/masterKey');
+const { resolveMasterKey } = require('../../../src-runtime/credentials/masterKey');
 
 const log = new Logger('mcp-scp');
 const BINARY_PROBE_BYTES = 8192;

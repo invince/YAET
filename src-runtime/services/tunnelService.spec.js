@@ -1,7 +1,7 @@
 /**
  * Unit tests for tunnelService.js lifecycle (fake ssh2 connection, no network
  * beyond loopback sockets).
- * Run: node --test src-electron/services/tunnelService.spec.js
+ * Run: node --test src-runtime/services/tunnelService.spec.js
  */
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');

@@ -11,8 +11,8 @@
 const fs = require('fs');
 const path = require('path');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
-const { resolveMasterKeyWithSource } = require('../common/masterKey');
+const { getAppConfigPath } = require('../../src-runtime/services/envConfig');
+const { resolveMasterKeyWithSource } = require('../../src-runtime/credentials/masterKey');
 
 function defaultKeyFile() {
   if (process.env.YAET_MASTER_KEY_FILE) return process.env.YAET_MASTER_KEY_FILE;

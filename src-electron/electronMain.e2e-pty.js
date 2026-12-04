@@ -5,8 +5,8 @@ const mock = require('./adapter/ipc/security.mock');
 const cachePath = path.join(__dirname, 'adapter', 'ipc', 'security.js');
 require.cache[cachePath] = { exports: mock, loaded: true };
 
-// ── Mock 2: services/securityService.js — avoid keytar (native module) ──
-const secSvcPath = path.join(__dirname, 'services', 'securityService.js');
+// ── Mock 2: src-runtime/services/secretService.js — avoid keytar (native module) ──
+const secSvcPath = path.join(__dirname, '..', 'src-runtime', 'services', 'secretService.js');
 require.cache[secSvcPath] = {
   exports: {
     SecurityService: class {
@@ -24,8 +24,8 @@ require.cache[secSvcPath] = {
   loaded: true,
 };
 
-// ── Mock 3: services/profileService.js — avoid keytar (native module) ──
-const profileSvcPath = path.join(__dirname, 'services', 'profileService.js');
+// ── Mock 3: src-runtime/services/profileService.js — avoid keytar (native module) ──
+const profileSvcPath = path.join(__dirname, '..', 'src-runtime', 'services', 'profileService.js');
 require.cache[profileSvcPath] = {
   exports: {
     ProfileService: class {

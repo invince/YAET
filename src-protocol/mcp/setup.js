@@ -8,9 +8,9 @@
 const { createSSHTools } = require('./tools/ssh');
 const { createSCPTools } = require('./tools/scp');
 const { createLocalTools } = require('./tools/local');
-const { createExecTools } = require('../common/execDetached');
+const { createExecTools } = require('../../src-runtime/exec/execDetached');
 const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createSessionAttachTools } = require('../common/sessionAttach');
+const { createSessionAttachTools } = require('../../src-runtime/session/sessionAttach');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
 

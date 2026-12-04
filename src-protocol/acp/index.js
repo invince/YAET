@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 const { ACPServer } = require('./server');
 const { createAcpTools } = require('./tools');
-const { Logger } = require('../common/logger');
+const { Logger } = require('../../src-runtime/platform/logger');
 const { SshTerminalSession } = require('../../plugins/ssh-terminal/backend/ssh.connector');
-const { resolveMasterKey } = require('../common/masterKey');
-const { createSshPool } = require('../common/sshPool');
+const { resolveMasterKey } = require('../../src-runtime/credentials/masterKey');
+const { createSshPool } = require('../../src-runtime/session/sshPool');
 
 const log = new Logger('acp-server');
 

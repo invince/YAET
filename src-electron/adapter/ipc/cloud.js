@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron');
-const { CloudService } = require('../../services/cloudService');
+const { CloudService } = require('../../../src-runtime/services/cloudService');
 
 function initCloudIpcHandler(log, proxyRepo, secretRepo) {
   const cloudService = new CloudService(log);

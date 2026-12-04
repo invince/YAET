@@ -12,7 +12,7 @@
  * headless environments without native modules keep working.
  */
 const fs = require('fs');
-const { getKeytarIdentity } = require('../../src-electron/services/envConfig');
+const { getKeytarIdentity } = require('../services/envConfig');
 
 function readKeyFile(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');

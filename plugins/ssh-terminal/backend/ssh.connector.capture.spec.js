@@ -154,7 +154,7 @@ describe('SSH exec bounded capture', () => {
   });
 
   it('writes the FULL stream to the spill sink while keeping memory bounded', async () => {
-    const { createSpillStore } = require('../../../src-protocol/common/outputSpill');
+    const { createSpillStore } = require('../../../src-runtime/exec/outputSpill');
     const store = createSpillStore({ maxEntries: 3 });
     const spill = store.open();
 

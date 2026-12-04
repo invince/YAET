@@ -12,7 +12,7 @@
  *
  * No Electron dependencies in this file (only injected `broadcast`) —
  * lifecycle is unit tested with node:test and a fake ssh2 connection
- * (`node --test src-electron/services/tunnelService.spec.js`).
+ * (`node --test src-runtime/services/tunnelService.spec.js`).
  */
 const net = require('net');
 const { PUBLIC_BINDS } = require('./tunnelRules');

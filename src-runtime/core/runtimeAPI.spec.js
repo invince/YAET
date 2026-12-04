@@ -2,7 +2,7 @@
  * Unit tests for RuntimeAPI.resolveTunnel (A1 rework: first-class tunnels).
  * Stubs services/securityService.decrypt with real AES (test password) and
  * feeds configService from in-memory encrypted fixtures — no fs, no keyring.
- * Run: node --test src-electron/runtime/runtimeAPI.spec.js
+ * Run: node --test src-runtime/core/runtimeAPI.spec.js
  */
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,7 +16,7 @@ function encrypt(obj) {
 }
 
 // Stub BEFORE requiring runtimeAPI (it destructures decrypt at load time).
-const secSvcPath = require.resolve('../services/securityService');
+const secSvcPath = require.resolve('../services/secretService');
 require.cache[secSvcPath] = {
   exports: {
     SecurityService: class {},

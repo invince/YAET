@@ -98,8 +98,8 @@ if (process.argv.includes('--mcp') || process.argv.slice(1).includes('mcp')) {
 
   const { MCPServer } = require('../src-protocol/mcp/server');
   const { registerAll } = require('../src-protocol/mcp/setup');
-  const { resolveMasterKey } = require('../src-protocol/common/masterKey');
-  const { Logger } = require('../src-protocol/common/logger');
+  const { resolveMasterKey } = require('../src-runtime/credentials/masterKey');
+  const { Logger } = require('../src-runtime/platform/logger');
 
   const log = new Logger('mcp-server');
   const server = new MCPServer({ name: 'YAET MCP Server', version: '5.0.0' });
@@ -155,7 +155,7 @@ if (process.argv.includes('--acp') || process.argv.slice(1).includes('acp')) {
 const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage } = require('electron');
 
 const { createMenu } = require('./ui/menu');
-const { ConfigService, APP_CONFIG_PATH, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("./services/configService");
+const { ConfigService, APP_CONFIG_PATH, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../src-runtime/services/configService");
 const { initConfigFilesIpcHandler } = require('./adapter/ipc/configFiles');
 const { initTerminalIpcHandler } = require('./adapter/ipc/terminal/terminalHandler');
 const { initCloudIpcHandler } = require('./adapter/ipc/cloud');
@@ -192,10 +192,10 @@ const { initAcpClientIpcHandler } = require("./adapter/ipc/ai/acpClient");
 const { initAiIpcHandler, initAiChatIpcHandler, initAiToolsIpcHandler } = require("./adapter/ipc/ai/aiChat");
 const { initLocalTerminalIpcHandler } = require("./adapter/ipc/terminal/localHandler");
 
-const { RuntimeAPI } = require("./runtime/runtimeAPI");
-const { SessionRegistry } = require("./runtime/sessionRegistry");
-const { ApprovalManager } = require("./runtime/approvalManager");
-const { getAppConfigPath, getKeytarIdentity } = require("./services/envConfig");
+const { RuntimeAPI } = require("../src-runtime/core/runtimeAPI");
+const { SessionRegistry } = require("../src-runtime/core/sessionRegistry");
+const { ApprovalManager } = require("../src-runtime/core/approvalManager");
+const { getAppConfigPath, getKeytarIdentity } = require("../src-runtime/services/envConfig");
 
 const logPath = path.join(app.getPath('userData'), 'logs/main.log');
 console.log(logPath);

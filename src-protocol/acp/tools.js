@@ -12,9 +12,9 @@ const { SshTerminalSession } = require('../../plugins/ssh-terminal/backend/ssh.c
 const { createSSHTools } = require('../mcp/tools/ssh');
 const { createSCPTools } = require('../mcp/tools/scp');
 const { createLocalTools } = require('../mcp/tools/local');
-const { createExecTools } = require('../common/execDetached');
+const { createExecTools } = require('../../src-runtime/exec/execDetached');
 const { createKnownHostsTools } = require('../mcp/tools/knownHosts');
-const { createSessionAttachTools } = require('../common/sessionAttach');
+const { createSessionAttachTools } = require('../../src-runtime/session/sessionAttach');
 
 /**
  * @param {object} options

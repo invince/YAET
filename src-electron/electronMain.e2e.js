@@ -6,8 +6,8 @@ const mock = require('./adapter/ipc/security.mock');
 const cachePath = path.join(__dirname, 'adapter', 'ipc', 'security.js');
 require.cache[cachePath] = { exports: mock, loaded: true };
 
-// ── Mock 2: services/securityService.js — avoid keytar (native module) ──
-const secSvcPath = path.join(__dirname, 'services', 'securityService.js');
+// ── Mock 2: src-runtime/services/secretService.js — avoid keytar (native module) ──
+const secSvcPath = path.join(__dirname, '..', 'src-runtime', 'services', 'secretService.js');
 require.cache[secSvcPath] = {
   exports: {
     SecurityService: class {
@@ -25,8 +25,8 @@ require.cache[secSvcPath] = {
   loaded: true,
 };
 
-// ── Mock 3: runtime/connectors/terminal/local.js — avoid node-pty (native module) ──
-class MockTerminalSession extends (require('./runtime/interfaces/terminalRuntimeApi').TerminalRuntimeApi) {
+// ── Mock 3: src-runtime/connectors/local.js — avoid node-pty (native module) ──
+class MockTerminalSession extends (require('../src-runtime/interfaces/terminalRuntimeApi').TerminalRuntimeApi) {
   constructor() { super(); this._connected = false; this.process = null; }
   async connect() { this._connected = true; this.emit('output', { data: '' }); }
   async write() {}
@@ -34,21 +34,21 @@ class MockTerminalSession extends (require('./runtime/interfaces/terminalRuntime
   async close() { this._connected = false; this.emit('disconnect'); }
   async exec() { return ''; }
 }
-const localPath = path.join(__dirname, 'runtime', 'connectors', 'terminal', 'local.js');
+const localPath = path.join(__dirname, '..', 'src-runtime', 'connectors', 'local.js');
 require.cache[localPath] = {
   exports: { LocalTerminalSession: MockTerminalSession },
   loaded: true,
 };
 
-// ── Mock 4: runtime/connectors/terminal/winRM.js — avoid node-pty (native module) ──
-const winRmPath = path.join(__dirname, 'runtime', 'connectors', 'terminal', 'winRM.js');
+// ── Mock 4: winRM connector (legacy) — avoid node-pty (native module) ──
+const winRmPath = path.join(__dirname, '..', 'src-runtime', 'connectors', 'winRM.js');
 require.cache[winRmPath] = {
   exports: { WinRMSession: MockTerminalSession },
   loaded: true,
 };
 
-// ── Mock 5: services/profileService.js — avoid keytar (native module) ──
-const profileSvcPath = path.join(__dirname, 'services', 'profileService.js');
+// ── Mock 5: src-runtime/services/profileService.js — avoid keytar (native module) ──
+const profileSvcPath = path.join(__dirname, '..', 'src-runtime', 'services', 'profileService.js');
 require.cache[profileSvcPath] = {
   exports: {
     ProfileService: class {

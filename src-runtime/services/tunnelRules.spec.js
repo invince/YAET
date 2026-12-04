@@ -1,6 +1,6 @@
 /**
  * Unit tests for tunnelRules.js (pure validation).
- * Run: node --test src-electron/services/tunnelRules.spec.js
+ * Run: node --test src-runtime/services/tunnelRules.spec.js
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');

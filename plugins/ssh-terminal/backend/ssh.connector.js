@@ -6,10 +6,10 @@
  */
 const { Client } = require('ssh2');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../src-electron/services/proxyService');
-const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
-const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
-const { createStreamCapture } = require('../../../src-protocol/common/outputCapture');
+const { ProxyService } = require('../../../src-runtime/services/proxyService');
+const { TerminalRuntimeApi } = require('../../../src-runtime/interfaces/terminalRuntimeApi');
+const { KnownHostsService, keyInfo } = require('../../../src-runtime/services/knownHostsService');
+const { createStreamCapture } = require('../../../src-runtime/exec/outputCapture');
 
 /**
  * Emit an 'error' event only when someone is listening.

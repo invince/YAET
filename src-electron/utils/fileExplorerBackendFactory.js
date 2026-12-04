@@ -130,7 +130,7 @@ function registerFileExplorerBackend(context, options) {
         return res.status(400).json({ error: 'profileId and path are required' });
       }
       try {
-        const { RuntimeAPI } = require('../runtime/runtimeAPI');
+        const { RuntimeAPI } = require('../../src-runtime/core/runtimeAPI');
         const runtime = new RuntimeAPI(logger);
         runtime.setProxyRepo(proxyRepo);
         runtime.setSecretRepo(secretRepo);

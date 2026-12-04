@@ -1,6 +1,6 @@
 /**
  * Unit tests for socksServer.js.
- * Run: node --test src-electron/services/socksServer.spec.js
+ * Run: node --test src-runtime/services/socksServer.spec.js
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');

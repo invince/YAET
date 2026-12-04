@@ -4,7 +4,7 @@
  * through the SSH connection via conn.forwardOut().
  *
  * No Electron dependencies — unit tested with node:test on real loopback
- * sockets (`node --test src-electron/services/socksServer.spec.js`).
+ * sockets (`node --test src-runtime/services/socksServer.spec.js`).
  */
 const net = require('net');
 

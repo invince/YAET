@@ -1,8 +1,8 @@
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { PluginManager } = require('../../services/pluginManager');
-const { getAppConfigPath } = require('../../services/envConfig');
+const { PluginManager } = require('../../../src-runtime/core/pluginHost');
+const { getAppConfigPath } = require('../../../src-runtime/services/envConfig');
 
 let pluginManager = null;
 let initialized = false;

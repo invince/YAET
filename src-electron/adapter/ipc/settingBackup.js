@@ -2,7 +2,7 @@ const { ipcMain, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const JSZip = require('jszip');
-const { getAppConfigPath } = require('../../services/envConfig');
+const { getAppConfigPath } = require('../../../src-runtime/services/envConfig');
 
 // Sync item name (as shown in the Setting Sync page) -> local JSON file.
 // Files are zipped as stored on disk (encrypted blobs stay encrypted).

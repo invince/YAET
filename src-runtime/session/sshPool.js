@@ -18,7 +18,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
+const { getAppConfigPath } = require('../services/envConfig');
 
 const DEFAULT_TTL_MS = 60 * 1000;
 const DEFAULT_MAX_REUSES = 100;

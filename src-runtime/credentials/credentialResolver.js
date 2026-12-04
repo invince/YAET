@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
+const { getAppConfigPath } = require('../services/envConfig');
 
 const PLAINTEXT_PASSWORD_ENV = 'YAET_MCP_ALLOW_PLAINTEXT';
 

@@ -1,7 +1,7 @@
 const SftpClient = require('ssh2-sftp-client');
 const _ = require('lodash');
-const { FileExplorerRuntimeApi } = require('../../../src-electron/runtime/interfaces/fileExplorerRuntimeApi');
-const { normalizeRemotePath, remoteDir, remoteParentDir, remoteBaseName, joinRemote } = require('../../../src-protocol/common/pathUtil');
+const { FileExplorerRuntimeApi } = require('../../../src-runtime/interfaces/fileExplorerRuntimeApi');
+const { normalizeRemotePath, remoteDir, remoteParentDir, remoteBaseName, joinRemote } = require('../../../src-runtime/exec/pathUtil');
 
 class ScpFileExplorer extends FileExplorerRuntimeApi {
   constructor(log, sshConfig) {

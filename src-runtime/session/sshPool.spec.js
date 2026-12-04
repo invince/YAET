@@ -1,11 +1,11 @@
 /**
  * Unit tests for the MCP/ACP SSH connection pool (Phase 2).
- * Run: node --test src-protocol/common/sshPool.spec.js
+ * Run: node --test src-runtime/session/sshPool.spec.js
  */
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createSshPool, runWithPool, poolKey } = require('./sshPool');
-const { runSshCommand } = require('./execShared');
+const { runSshCommand } = require('../exec/execShared');
 
 const CONFIG = {
   host: '10.0.0.10',

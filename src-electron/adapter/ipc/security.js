@@ -1,6 +1,6 @@
 const { ipcMain } = require('electron');
-const { SecurityService, decrypt } = require('../../services/securityService');
-const { ConfigService, PROFILES_JSON, SECRETS_JSON, PROXIES_JSON, CLOUD_JSON } = require('../../services/configService');
+const { SecurityService, decrypt } = require('../../../src-runtime/services/secretService');
+const { ConfigService, PROFILES_JSON, SECRETS_JSON, PROXIES_JSON, CLOUD_JSON } = require('../../../src-runtime/services/configService');
 const CryptoJS = require('crypto-js');
 
 // Convert Maps to plain objects recursively before JSON.stringify.

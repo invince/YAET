@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const {execSync} = require('child_process');
-const { getAppConfigPath } = require('./envConfig');
+const { getAppConfigPath } = require('../services/envConfig');
 
 /**
  * PluginManager — discovers and loads backend plugins.
@@ -704,7 +704,7 @@ class PluginManager {
   /**
    * Generate manifest-hashes.json for all bundled plugins.
    * Run this after modifying any bundled plugin manifest.
-   * Can be called from CLI: node -e "require('./pluginManager').generateBundledHashes(__dirname, console)"
+   * Can be called from CLI: node -e "require('./pluginHost').generateBundledHashes(__dirname, console)"
    */
   generateBundledHashes() {
     const hashes = {};

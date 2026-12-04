@@ -1,4 +1,4 @@
-const { ProxyService } = require('../services/proxyService');
+const { ProxyService } = require('../../src-runtime/services/proxyService');
 
 const _defaultService = new ProxyService({
   info: (msg) => { /* silent by default */ },

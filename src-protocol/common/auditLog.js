@@ -10,7 +10,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
+const { getAppConfigPath } = require('../../src-runtime/services/envConfig');
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const SENSITIVE_KEY = /password|passphrase|privatekey|secret|token|masterkey|credential|apikey|api_key|sudo_password|auth/i;

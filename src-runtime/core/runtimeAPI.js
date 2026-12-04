@@ -1,4 +1,4 @@
-const {LocalTerminalSession} = require('./connectors/terminal/local');
+const {LocalTerminalSession} = require('../connectors/local');
 const {ConfigService} = require('../services/configService');
 const {ProxyService} = require('../services/proxyService');
 const {ProfileService} = require('../services/profileService');
@@ -8,7 +8,7 @@ class RuntimeAPI {
     this.log = log;
     this.configService = options.configService || new ConfigService(log);
     this.decrypt = options.decrypt || (async (encrypted) => {
-      const {decrypt} = require('../services/securityService');
+      const {decrypt} = require('../services/secretService');
       return decrypt(encrypted);
     });
     this.secretRepo = null;

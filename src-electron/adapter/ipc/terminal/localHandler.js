@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron');
-const { LocalTerminalSession } = require('../../../runtime/connectors/terminal/local');
+const { LocalTerminalSession } = require('../../../../src-runtime/connectors/local');
 
 function initLocalTerminalIpcHandler(settings, log, terminalMap, registry) {
 

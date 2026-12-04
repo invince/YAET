@@ -7,8 +7,8 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { Readable, Writable } = require('node:stream');
 const { ACPServer } = require('./server');
-const { runSudoCommand } = require('../common/execShared');
-const { createSessionAttachTools } = require('../common/sessionAttach');
+const { runSudoCommand } = require('../../src-runtime/exec/execShared');
+const { createSessionAttachTools } = require('../../src-runtime/session/sessionAttach');
 
 process.env.YAET_AUDIT_LOG_DISABLE = '1';
 

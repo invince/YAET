@@ -19,10 +19,10 @@
 const fs = require('fs');
 const path = require('path');
 const CryptoJS = require('crypto-js');
-const { getAppConfigPath } = require('../../src-electron/services/envConfig');
-const { CloudService } = require('../../src-electron/services/cloudService');
-const { Logger } = require('../common/logger');
-const { resolveMasterKeyWithSource } = require('../common/masterKey');
+const { getAppConfigPath } = require('../../src-runtime/services/envConfig');
+const { CloudService } = require('../../src-runtime/services/cloudService');
+const { Logger } = require('../../src-runtime/platform/logger');
+const { resolveMasterKeyWithSource } = require('../../src-runtime/credentials/masterKey');
 
 const log = new Logger('yaet-cloud');
 
