@@ -156,6 +156,30 @@ function hostKeyError(status, leg, host, port, keyType, base64, cause) {
   return err;
 }
 
+/**
+ * Give ssh2's stage-tagged handshake failures the `code` the rest of the app
+ * switches on: sessionAttach's classifier, the MCP/ACP exec envelope in
+ * execShared and sshPool's retry gate all read `err.code`, and an agent only
+ * ever sees `result.code` — never the exception.
+ *
+ * For a refused credential ssh2 only sets `level: 'client-authentication'` and
+ * says "All configured authentication methods failed", so headless callers
+ * read a refused password as an unclassified transport fault (and sshPool
+ * would happily re-dial it). Authentication failure is never transient, so it
+ * gets the same code the UI path already uses (`sessionAttach.js`).
+ *
+ * Only fills in a *missing* code: host-key, ECONN*, ETIMEDOUT and every other
+ * existing code pass through untouched.
+ */
+function classifyHandshakeError(err) {
+  if (!err || err.code) return err;
+  const message = String(err.message || '');
+  if (err.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(message)) {
+    err.code = 'AUTHENTICATION_FAILED';
+  }
+  return err;
+}
+
 class SshTerminalSession extends TerminalRuntimeApi {
   /**
    * @param {object} log
@@ -315,7 +339,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
         const f = hostKey.failure;
         return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
       }
-      return err;
+      return classifyHandshakeError(err);
     };
 
     return new Promise((resolve, reject) => {
@@ -564,7 +588,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 
@@ -654,7 +678,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 

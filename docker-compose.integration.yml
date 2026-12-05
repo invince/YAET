@@ -1,0 +1,149 @@
+# Integration harness for issue #281 (SSH connector vs real OpenSSH).
+#
+# Manual only — never part of build/PR (see docs/ignore/2027/3.0test-strategy.md
+# §0/§3). `sshd` is a real OpenSSH server, the server half of the contract that
+# an in-process ssh2.Server cannot prove.
+#
+#   npm run test:integration:docker   # build + wait for sshd + run the specs
+#   npm run test:integration:host     # same sshd, specs run by the host's node
+#   npm run test:integration:down     # tear containers, volumes and caches down
+#
+# Structure, how to run it and the sharp edges: docker/integration/README.md.
+name: yaet-integration
+
+services:
+  sshd:
+    build:
+      context: ./docker/integration
+      dockerfile: sshd.Dockerfile
+    image: yaet-integration-sshd:alpine3.20
+    hostname: sshd
+    volumes:
+      # host keys, published for the test container (pin + key-content compare)
+      - ssh-keys:/keys
+      # where the tests install a freshly generated *client* public key
+      # (sshd_config's `AuthorizedKeysFile .ssh/authorized_keys /authkeys/%u`);
+      # generated at run time, never committed, dropped by `down -v`
+      - ssh-authkeys:/authkeys
+      # shared data volume: the test container asserts server-side effects
+      - fe-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  ftp:
+    build:
+      context: ./docker/integration
+      dockerfile: ftp.Dockerfile
+    image: yaet-integration-ftp:alpine3.20
+    hostname: ftp
+    volumes:
+      - fe-data:/data
+    environment:
+      - YAET_IT_FTP_DATA=/data/ftp
+    healthcheck:
+      # Do NOT probe with nc: a bare connect/close is hard on the FTP server.
+      # PID 1 is proftpd because the entrypoint execs it.
+      test: ["CMD-SHELL", "grep -q proftpd /proc/1/comm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  samba:
+    build:
+      context: ./docker/integration
+      dockerfile: samba.Dockerfile
+    image: yaet-integration-samba:alpine3.20
+    hostname: samba
+    volumes:
+      - fe-data:/data
+    environment:
+      - YAET_IT_SMB_DATA=/data/smb
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 445"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  telnetd:
+    build:
+      context: ./docker/integration
+      dockerfile: telnetd.Dockerfile
+    image: yaet-integration-telnetd:bookworm
+    hostname: telnetd
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 23"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  test:
+    build:
+      context: ./docker/integration
+      dockerfile: test.Dockerfile
+    image: yaet-integration-test:node22
+    working_dir: /src
+    depends_on:
+      sshd:
+        condition: service_healthy
+      ftp:
+        condition: service_healthy
+      samba:
+        condition: service_healthy
+      telnetd:
+        condition: service_healthy
+    volumes:
+      - .:/src:ro
+      - ssh-keys:/keys:ro
+      # rw on purpose: the publickey test writes the authorized key here
+      - ssh-authkeys:/authkeys
+      # shared data volume for the file-explorer suites (issue #282)
+      - fe-data:/data
+    tmpfs:
+      # writes may only go to RAM: the repo and ~/.yaet are physically read-only
+      - /tmp
+    environment:
+      - YAET_HOME=/tmp/yaet
+      - YAET_IT_SSH_HOST=sshd
+      - YAET_IT_SSH_PORT=22
+      - YAET_IT_SSH_USER=tester
+      # test-only credential (see docker/integration/sshd.Dockerfile). If this
+      # ever comes out as `***` on disk, a secret-redacting tool layer rewrote
+      # it and authentication will fail — README.md, Pitfalls §1.
+      - YAET_IT_SSH_PASSWORD=tester
+      - YAET_IT_KEYS_DIR=/keys
+      - YAET_IT_AUTHKEYS_DIR=/authkeys
+      # file-explorer suites (issue #282)
+      - YAET_IT_DATA_DIR=/data
+      - YAET_IT_FTP_HOST=ftp
+      - YAET_IT_FTP_PORT=21
+      - YAET_IT_FTP_USER=tester
+      - YAET_IT_FTP_PASSWORD=tester
+      - YAET_IT_SMB_HOST=samba
+      - YAET_IT_SMB_PORT=445
+      - YAET_IT_SMB_USER=tester
+      - YAET_IT_SMB_PASSWORD=tester
+      - YAET_IT_SMB_DOMAIN=WORKGROUP
+      # raw value is \\samba\rw (v9u-smb2 expects the \\host\share form)
+      - YAET_IT_SMB_SHARE=\\samba\rw
+      - YAET_IT_SMB_RO_SHARE=\\samba\ro
+      - YAET_IT_TELNET_HOST=telnetd
+      - YAET_IT_TELNET_PORT=23
+      - YAET_IT_TELNET_USER=tester
+      - YAET_IT_TELNET_PASSWORD=tester
+      # manual host/username/password is test-only; the production path is a
+      # YAET profile (see credentialResolver.PLAINTEXT_PASSWORD_ENV)
+      - YAET_MCP_ALLOW_PLAINTEXT=1
+      # v9u-smb2 -> ntlm2 uses MD4, which OpenSSL 3 disables by default
+      - NODE_OPTIONS=--openssl-legacy-provider
+
+volumes:
+  ssh-keys:
+  ssh-authkeys:
+  fe-data:
