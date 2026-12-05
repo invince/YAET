@@ -8,7 +8,8 @@
  * files or discover profiles at all). One factory list fixes both: a missing or
  * reworded tool now shows up as a parity-test failure instead of a client bug.
  */
-const { SshTerminalSession } = require('../../../../plugins/ssh-terminal/backend/ssh.connector');
+const { createConnector } = require('../../runtime/connectors/registry');
+// SCP is still plugin-loaded; SSH comes through the connector registry.
 const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
 const { createSharedTools } = require('../../runtime/tools/shared');
 
@@ -23,7 +24,7 @@ const { createSharedTools } = require('../../runtime/tools/shared');
 function createAcpTools(options = {}) {
   const { getMasterKey, sshPool = null, log = null } = options;
   const createSshSession = options.createSshSession
-    || ((config) => new SshTerminalSession(log, config));
+    || ((config) => createConnector('SSH_TERMINAL', log, config));
 
   // ssh_execute / ssh_sudo_execute / yaet_profiles — pass the pool so ACP and
   // MCP share connection reuse instead of opening a second one.

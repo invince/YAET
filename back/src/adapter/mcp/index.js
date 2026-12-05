@@ -3,6 +3,7 @@ const { MCPServer } = require('./server');
 const { registerAll } = require('./setup');
 const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { Logger } = require('../../runtime/platform/logger');
+const { bootstrapPlugins } = require('../../host/plugins/loader');
 
 const log = new Logger('mcp-server');
 
@@ -20,6 +21,11 @@ function main() {
     name: 'YAET MCP Server',
     version: '5.0.0',
   });
+
+  // Composition root for the headless path: register plugin connectors before
+  // the tools build any session (no plugin requires inside the adapter).
+  const boot = bootstrapPlugins({ ctx: { logger: log }, routes: false });
+  log.info(`Connector plugins registered: ${boot.registered.join(', ') || 'none'}`);
 
   registerAll(server, getMasterKey, log, undefined);
 

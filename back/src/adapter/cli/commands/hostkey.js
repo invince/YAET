@@ -24,9 +24,8 @@ const profileOps = require('../../../runtime/ops/profiles');
 const knownHostsOps = require('../../../runtime/ops/knownHosts');
 const { KnownHostsService } = require('../../../runtime/services/knownHostsService');
 const { handshake, normalizeFingerprint } = require('../../../runtime/credentials/sshHandshake');
-const {
-  SshTerminalSession,
-} = require('../../../../../plugins/ssh-terminal/backend/ssh.connector');
+const { createConnector } = require('../../../runtime/connectors/registry');
+const { bootstrapPlugins } = require('../../../host/plugins/loader');
 
 const log = new Logger('hostkey-cli');
 
@@ -74,7 +73,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-const createSession = (config) => new SshTerminalSession(log, config);
+const createSession = (config) => createConnector('SSH_TERMINAL', log, config);
 
 function credArgs(opts, target) {
   const args = {};

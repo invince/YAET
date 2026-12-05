@@ -22,6 +22,22 @@ class RuntimeAPI {
     this._connectors[profileType] = factory;
   }
 
+  hasConnector(profileType) {
+    return typeof this._connectors[profileType] === 'function';
+  }
+
+  /**
+   * Build a connector by profile type, without resolving a profile first.
+   * This is the Phase 2 plugin contract: plugins hand over a factory at
+   * bootstrap, everyone else asks the runtime for a session.
+   */
+  createConnector(profileType, log = this.log, config = {}) {
+    if (!this.hasConnector(profileType)) {
+      throw new Error(`No connector registered for ${profileType}`);
+    }
+    return this._connectors[profileType](log, config);
+  }
+
   registerConfigResolver(profileType, resolverFn) {
     this._configResolvers[profileType] = resolverFn;
   }

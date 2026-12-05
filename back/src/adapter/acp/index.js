@@ -2,7 +2,8 @@
 const { ACPServer } = require('./server');
 const { createAcpTools } = require('./tools');
 const { Logger } = require('../../runtime/platform/logger');
-const { SshTerminalSession } = require('../../../../plugins/ssh-terminal/backend/ssh.connector');
+const { createConnector } = require('../../runtime/connectors/registry');
+const { bootstrapPlugins } = require('../../host/plugins/loader');
 const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { createSshPool } = require('../../runtime/session/sshPool');
 
@@ -11,9 +12,13 @@ const log = new Logger('acp-server');
 function main() {
   const getMasterKey = async () => resolveMasterKey();
 
-  const sshPool = createSshPool({
-    createSession: (config) => new SshTerminalSession(log, config),
-  });
+  // Headless entry is the composition root: register the plugin connectors
+  // (SSH today, the rest as they migrate) before any session is built.
+  const boot = bootstrapPlugins({ ctx: { logger: log }, routes: false });
+  log.info(`Connector plugins registered: ${boot.registered.join(', ') || 'none'}`);
+
+  const createSshSession = (config) => createConnector('SSH_TERMINAL', log, config);
+  const sshPool = createSshPool({ createSession: createSshSession });
 
   const server = new ACPServer({
     name: 'YAET ACP Server',
@@ -27,7 +32,7 @@ function main() {
     getMasterKey,
     sshPool,
     log,
-    createSshSession: (config) => new SshTerminalSession(log, config),
+    createSshSession,
   });
 
   for (const tool of tools) {
