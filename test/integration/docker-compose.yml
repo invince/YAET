@@ -85,8 +85,10 @@ services:
 
   test:
     build:
-      context: ./docker
-      dockerfile: test.Dockerfile
+      # repo root: the runner image installs the production dependency tree from
+      # package.json + package-lock.json (a CI checkout has no node_modules)
+      context: ../..
+      dockerfile: test/integration/docker/test.Dockerfile
     image: yaet-integration-test:node22
     working_dir: /src
     depends_on:

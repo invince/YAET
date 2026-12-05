@@ -1,12 +1,25 @@
-# Test runner image for YAET's integration tests (issue #281).
+# Test runner image for YAET's integration tests (#281).
 #
-# The repo is mounted read-only at /src, so its node_modules may be missing or
-# unwritable — ssh2 is installed OUTSIDE the repo and reached through NODE_PATH
-# (normal resolution still prefers /src/node_modules/ssh2 when it exists).
+# The repo is mounted read-only at /src, so it may have NO node_modules at all
+# (a fresh clone, and every CI checkout). The production dependency tree is
+# therefore installed here, outside the repo, and reached through NODE_PATH.
+#
+# Why the whole tree and not just ssh2: the specs require the real runtime and
+# plugin code, which pulls crypto-js, lodash and the three explorer libraries
+# (basic-ftp, v9u-smb2, ssh2-sftp-client) transitively. Installing a
+# hand-listed subset breaks the moment a new transitive import appears, and the
+# failure only shows up where node_modules is absent (CI) — a developer machine
+# passes because its own node_modules happens to be mounted at /src.
+#
+# --ignore-scripts: lifecycle scripts (patch-package, native bindings) are only
+# needed to run the app and require build tools this image deliberately omits;
+# the integration specs never touch keytar or the patched modules.
 FROM node:22-slim
 
 WORKDIR /deps
-RUN npm install --no-save --omit=optional ssh2@1.17.0
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ || npm install --omit=dev --ignore-scripts --no-audit --no-fund
 
 ENV NODE_PATH=/deps/node_modules
 
