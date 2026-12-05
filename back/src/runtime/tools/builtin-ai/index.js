@@ -1,0 +1,20 @@
+/**
+ * Built-in AI tool handlers. Definitions/schemas stay in adapter/ai (the OpenAI
+ * mapping); this module owns the AI-only business logic.
+ */
+const { createFileHandlers } = require('./files');
+const { createSessionHandlers } = require('./session');
+const { createProfileHandlers } = require('./profile');
+const { createLocalHandlers } = require('./local');
+
+function createBuiltinAiHandlers({ runtime, sessionContext = {} } = {}) {
+  const getConnector = (profileId) => runtime.getConnector(profileId, {});
+  return {
+    ...createFileHandlers({ getConnector, sessionContext }),
+    ...createSessionHandlers({ runtime, sessionContext }),
+    ...createProfileHandlers({ runtime }),
+    ...createLocalHandlers({ runtime, sessionContext }),
+  };
+}
+
+module.exports = { createBuiltinAiHandlers };
