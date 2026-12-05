@@ -151,6 +151,11 @@ docker compose -f test/integration/docker-compose.yml run --rm --build test \
   node --test test/integration/ssh/ssh.connector.integration.spec.js
 ```
 
+> **Never run `node --test` with no arguments inside this repo.** Default discovery walks
+> `test/**`, picks up the Playwright specs (`test/e2e/*.spec.ts`) and dies with
+> `ERR_MODULE_NOT_FOUND ... '/src/test/e2e/fixtures'` — a red that has nothing to do with the
+> integration layer. Always name the spec, or use the image CMD (it carries the explicit list).
+
 CI: manual `workflow_dispatch` only (#286). Nothing here runs on a PR.
 
 ---

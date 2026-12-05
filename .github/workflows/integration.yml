@@ -66,11 +66,18 @@ jobs:
             files)  SPECS="test/integration/files/fileExplorer.integration.spec.js" ;;
             *)      SPECS="" ;;
           esac
-          echo "suite='${{ inputs.suite }}' specs='${SPECS:-<image CMD: all specs>}'"
-          # -T: no TTY in CI. --build: the runner image bakes its spec list into
-          # CMD, so a stale image silently runs the old set (test/README.md #8).
-          docker compose -f "$COMPOSE_FILE" run --rm -T --build test \
-            node --test --test-reporter=spec ${SPECS:-}
+          # Never run `node --test` with no arguments here: default discovery
+          # walks test/** and picks up the Playwright specs (test/e2e/*.spec.ts),
+          # which fail with ERR_MODULE_NOT_FOUND on './fixtures'. Either use the
+          # image CMD (the explicit three-spec list) or name one spec.
+          if [ -z "$SPECS" ]; then
+            echo "suite=all -> image CMD (explicit spec list)"
+            docker compose -f "$COMPOSE_FILE" run --rm -T --build test
+          else
+            echo "suite='${{ inputs.suite }}' -> $SPECS"
+            docker compose -f "$COMPOSE_FILE" run --rm -T --build test \
+              node --test --test-reporter=spec "$SPECS"
+          fi
 
       - name: Service logs on failure
         if: failure()
