@@ -26,7 +26,7 @@ for BIN in /opt/YetAnotherElectronTerm/yet-another-electron-term \
   [ -x "$BIN" ] || continue
   case " $* " in
     *" --mcp "*)
-      CLI=/opt/YetAnotherElectronTerm/resources/app.asar/src-protocol/cli.js
+      CLI=/opt/YetAnotherElectronTerm/resources/app.asar/back/src/adapter/cli/index.js
       BUILD_ROOT=/opt/YetAnotherElectronTerm
       [ "$BIN" = "$BUILD_ROOT/yet-another-electron-term" ] || BUILD_ROOT=""
       if [ -n "$BUILD_ROOT" ] && [ -r "$BUILD_ROOT/resources/app.asar" ]; then

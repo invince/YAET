@@ -58,7 +58,7 @@ if (-not $exe) {
 }
 
 # Headless CLI shim: forwards `yaet ...` to the installed GUI binary, which
-# re-execs itself as Node for --mcp (see src-electron/electronMain.js).
+# re-execs itself as Node for --mcp (see back/src/host/electron/electronMain.js).
 New-Item -ItemType Directory -Force -Path $ShimDir | Out-Null
 $shim = Join-Path $ShimDir 'yaet.cmd'
 $shimContent = @"

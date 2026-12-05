@@ -2,7 +2,7 @@ import {defineConfig, devices} from '@playwright/test';
 import path from 'path';
 
 export default defineConfig({
-  testDir: './e2e',
+  testDir: './test/e2e',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -21,7 +21,7 @@ export default defineConfig({
         viewport: { width: 1280, height: 800 },
         launchOptions: {
           args: [
-            path.join(__dirname, 'src-electron', 'electronMain.js'),
+            path.join(__dirname, 'back', 'src', 'host', 'electron', 'electronMain.js'),
           ],
         },
       },

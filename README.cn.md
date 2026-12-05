@@ -120,7 +120,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 ### 🔌 MCP / ACP 协议服务器
 
 **MCP 服务器 (Model Context Protocol)**：
-- **源码运行**：运行 `npm run mcp`（即 `node src-protocol/cli.js mcp`）启动 MCP 服务器（stdio 传输）
+- **源码运行**：运行 `npm run mcp`（即 `node back/src/adapter/cli/index.js mcp`）启动 MCP 服务器（stdio 传输）
 - **打包后运行**：安装好的二进制直接支持，无需 wrapper 脚本（源码留在 asar 内）：`~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **无头启动参数**：被 agent 拉起时（无显示器）需加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
@@ -209,10 +209,10 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 
 **ACP 服务器 (Agent Communication Protocol)**：
 - **打包后运行**：安装好的二进制和 `--mcp` 一样直接支持 ACP：`~/.local/bin/YetAnotherElectronTerm.AppImage --acp`（被 agent 拉起/无显示器时加 `--no-sandbox --ozone-platform=headless`）。此前 ACP 只有源码入口 `npm run acp`。
-- **源码运行**：`npm run acp`（即 `node src-protocol/cli.js acp`），同一个服务器
+- **源码运行**：`npm run acp`（即 `node back/src/adapter/cli/index.js acp`），同一个服务器
 - **会话管理**：创建、提示、关闭会话
 - **工具（21 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`session_*`
-- **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`src-protocol/mcp/tools/*`、`common/execDetached.js`、`common/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
+- **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`back/src/adapter/mcp/tools/*`、`back/src/runtime/exec/*`、`back/src/runtime/session/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
 - **共享 PTY 会话能力**：ACP 暴露与 MCP 相同的 `session_attach`、`session_send`、`session_read`、`session_close`、`session_list` 工具；ACP 协议自身的 `session/new`、`session/prompt`、`session/close` 与这些工具返回的 PTY `sessionId` 彼此独立
 
 主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都直接指向安装好的 YAET 二进制（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：
@@ -407,7 +407,7 @@ npm run test:e2e
 npm run test:e2e:headed
 
 # 运行单个测试文件
-npx playwright test e2e/_2_master_key_secrets.spec.ts
+npx playwright test test/e2e/_2_master_key_secrets.spec.ts
 
 # 按模式匹配运行测试
 npx playwright test -g "add Password Only"
@@ -416,7 +416,7 @@ npx playwright test -g "add Password Only"
 **工作原理：**
 - 先编译 Angular（`ng build`），然后 Electron 加载编译产物
 - 每个测试使用独立的临时目录启动全新 Electron 实例
-- 模拟密钥链（[`security.mock.js`](src-electron/adapter/ipc/security.mock.js)）替代操作系统密钥链 —— 不接触系统凭据。仅在 e2e 测试中通过 [`electronMain.e2e.js`](src-electron/electronMain.e2e.js) 加载（在 `require.cache` 中拦截真实 `security.js`）；生产应用始终使用真实系统密钥链（keytar）。
+- 模拟密钥链（[`security.mock.js`](back/src/adapter/ipc/security.mock.js)）替代操作系统密钥链 —— 不接触系统凭据。仅在 e2e 测试中通过 [`electronMain.e2e.js`](back/src/host/electron/electronMain.e2e.js) 加载（在 `require.cache` 中拦截真实 `security.js`）；生产应用始终使用真实系统密钥链（keytar）。
 - 测试默认**无头**运行。设置 `YAET_SHOW_WINDOW=1` 可显示窗口
 - CI 在每次版本标签（`v*`）推送时先跑全量 E2E（绿了才发布，[`.github/workflows/build.yml`](.github/workflows/build.yml)）；该套件同样跑在沙盒渲染器下，覆盖生产安全姿态
 

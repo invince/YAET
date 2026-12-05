@@ -108,7 +108,20 @@ class SpiceDesktop extends EventEmitter {
   }
 }
 
-function register(context) {
+const ID = 'spice-remote-desktop';
+const PROFILE_TYPES = ['SPICE_REMOTE_DESKTOP'];
+
+/**
+ * Capability (current contract): a remote desktop is NOT a connector — the
+ * object it returns drives a display stream, not exec/execSudo. Replace the
+ * placeholder below with your display client; the loader registers it through
+ * runtime.createDesktop(), never createConnector().
+ */
+function createDesktop(_ctx) {
+  return (log, config) => ({ kind: 'spice', log, config });
+}
+
+function createRoutes(context) {
   const { ipcMain, logger } = context;
   const pr = context.projectRequire;
 
@@ -164,4 +177,4 @@ function register(context) {
   logger.info('[spice-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes };

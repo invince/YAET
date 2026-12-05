@@ -9,9 +9,9 @@ import {
   ViewChild,
   ChangeDetectionStrategy
 } from '@angular/core';
-import {Session} from '../../../../src/app/domain/session/Session';
+import {Session} from '../../../../front/src/app/domain/session/Session';
 import {VncService} from '../services/vnc.service';
-import {TabService} from '../../../../src/app/services/tab.service';
+import {TabService} from '../../../../front/src/app/services/tab.service';
 
 
 @Component({

@@ -5,14 +5,24 @@
  */
 const { Telnet } = require('telnet-client');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../src-electron/services/proxyService');
-const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
+const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 
 class TelnetSession extends TerminalRuntimeApi {
-  constructor(log, config) {
+  /**
+   * @param {object} log
+   * @param {object} [config]
+   * @param {object} [opts]
+   * @param {object|Function} [opts.proxyTunnel] proxy tunnelling capability
+   *        injected by the composition root (plugin ctx.proxyTunnel): either a
+   *        ProxyService instance or a `(log) => instance` factory. Plugins only
+   *        depend on runtime/interfaces/**, so the service is never required
+   *        here (2027 layering rule; see issues #271 / #273).
+   */
+  constructor(log, config, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = config || null;
+    this._proxyTunnel = opts.proxyTunnel || null;
     this.client = null;
     this._connected = false;
     // TCP chunks can split a multi-byte UTF-8 char; keep the partial bytes
@@ -20,8 +30,29 @@ class TelnetSession extends TerminalRuntimeApi {
     this._decoder = new StringDecoder('utf8');
   }
 
+  /**
+   * Resolve the injected proxy tunnel capability.
+   *
+   * Fail-closed: a session that was asked to go through a proxy but was not
+   * given the capability must not silently connect in the clear — it throws
+   * instead, so a wiring regression can never bypass the proxy.
+   */
+  _proxyService() {
+    const injected = this._proxyTunnel;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw new Error(
+        'Telnet proxy: no proxy tunnel service injected (plugin contract: ctx.proxyTunnel)',
+      );
+    }
+    return svc;
+  }
+
   async connect(options = {}) {
-    const { proxy, secretRepo, ...connConfig } = options;
+    const { proxy, secretRepo, ...connOptions } = options;
+    // The constructor config (host/port/credentials from the profile resolver)
+    // is the baseline; explicit connect() options win.
+    const connConfig = { ...(this._initialConfig || {}), ...connOptions };
 
     connConfig.negotiationMandatory = false;
     connConfig.timeout = 15000;
@@ -29,10 +60,33 @@ class TelnetSession extends TerminalRuntimeApi {
     connConfig.passwordPrompt = /[Pp]ass(word|wd)?[:\s]*$/i;
 
     this.client = new Telnet();
+    this._lastError = null;
+
+    // Attach before connect(): the login banner and motd arrive right after
+    // the handshake, and a listener added afterwards never sees them.
+    this.client.on('data', (data) => {
+      this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
+    });
+
+    this.client.on('error', (error) => {
+      this._lastError = error;
+    });
+
+    this.client.on('close', () => {
+      this._connected = false;
+      const error = this._lastError;
+      // Keep the reason instead of a bare { error: null }: headless callers
+      // switch on `code`, and "server closed" vs "connection failed" must be
+      // distinguishable.
+      this.emit('disconnect', {
+        error: error ? String((error && error.message) || error) : null,
+        code: error ? 'TELNET_CONNECTION_ERROR' : 'TELNET_CLOSED',
+      });
+    });
 
     if (proxy && proxy.id) {
       this.log.info(`Telnet session: Using proxy ${proxy.name || proxy.id}`);
-      const proxyService = new ProxyService(this.log);
+      const proxyService = this._proxyService();
       const sock = await proxyService.createProxyConnection(
         proxy,
         connConfig.host,
@@ -44,17 +98,13 @@ class TelnetSession extends TerminalRuntimeApi {
     }
 
     await this.client.connect(connConfig);
+    // telnet-client's extSock path (a proxy socket) sets state='ready' and
+    // resolves immediately, but parseData() only drives the login prompts in
+    // 'getprompt'. Without this reset a proxied session stalls at "login:".
+    if (connConfig.sock && this.client.state === 'ready') {
+      this.client.state = 'getprompt';
+    }
     this.log.info('Telnet connection established');
-
-    this.client.on('data', (data) => {
-      this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
-    });
-
-    this.client.on('close', () => {
-      this._connected = false;
-      this.emit('disconnect', { error: null });
-    });
-
     this._connected = true;
   }
 

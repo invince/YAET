@@ -1,6 +1,14 @@
 const { SerialSession } = require('./serial.connector');
 
-function register(context) {
+const ID = 'serial-terminal';
+const PROFILE_TYPES = ['SERIAL_TERMINAL'];
+
+/** Capability: how to build a SERIAL_TERMINAL. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new SerialSession(log, config);
+}
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, terminalMap, runtimeAPI } = context;
 
   const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
@@ -91,4 +99,4 @@ function register(context) {
   logger.info('[serial-terminal] Plugin registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };

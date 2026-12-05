@@ -5,7 +5,7 @@
  * Migrated from src-electron/adapter/ipc/file-explorer/ftpHandler.js
  */
 const { FtpFileExplorer } = require('./ftp');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 function ftpConfigResolver(connProfile, { secretId, secretRepo }) {
   const config = {
@@ -34,7 +34,15 @@ function ftpConfigResolver(connProfile, { secretId, secretRepo }) {
   return config;
 }
 
-function register(context) {
+const ID = 'ftp-file-explorer';
+const PROFILE_TYPES = ['FTP_FILE_EXPLORER'];
+
+/** Capability: how to build a FTP_FILE_EXPLORER. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new FtpFileExplorer(log, config);
+}
+
+function createRoutes(context) {
   registerFileExplorerBackend(context, {
     proto: 'ftp',
     label: 'FTP',
@@ -50,4 +58,4 @@ function register(context) {
   });
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };

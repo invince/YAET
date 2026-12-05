@@ -49,7 +49,7 @@ cloud.json
 
 config
 
-src-electron/logs
+back/src/host/electron/logs
 build.log
 
 # Plugin generated files

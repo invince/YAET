@@ -6,10 +6,9 @@
  */
 const { Client } = require('ssh2');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../src-electron/services/proxyService');
-const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
-const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
-const { createStreamCapture } = require('../../../src-protocol/common/outputCapture');
+const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
+const { keyInfo } = require('../../../back/src/runtime/interfaces/hostKeyInfo');
+const { createStreamCapture } = require('../../../back/src/runtime/interfaces/outputCapture');
 
 /**
  * Emit an 'error' event only when someone is listening.
@@ -157,11 +156,50 @@ function hostKeyError(status, leg, host, port, keyType, base64, cause) {
   return err;
 }
 
+/**
+ * Give ssh2's stage-tagged handshake failures the `code` the rest of the app
+ * switches on: sessionAttach's classifier, the MCP/ACP exec envelope in
+ * execShared and sshPool's retry gate all read `err.code`, and an agent only
+ * ever sees `result.code` — never the exception.
+ *
+ * For a refused credential ssh2 only sets `level: 'client-authentication'` and
+ * says "All configured authentication methods failed", so headless callers
+ * read a refused password as an unclassified transport fault (and sshPool
+ * would happily re-dial it). Authentication failure is never transient, so it
+ * gets the same code the UI path already uses (`sessionAttach.js`).
+ *
+ * Only fills in a *missing* code: host-key, ECONN*, ETIMEDOUT and every other
+ * existing code pass through untouched.
+ */
+function classifyHandshakeError(err) {
+  if (!err || err.code) return err;
+  const message = String(err.message || '');
+  if (err.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(message)) {
+    err.code = 'AUTHENTICATION_FAILED';
+  }
+  return err;
+}
+
 class SshTerminalSession extends TerminalRuntimeApi {
-  constructor(log, sshConfig) {
+  /**
+   * @param {object} log
+   * @param {object} [sshConfig]
+   * @param {object} [opts]
+   * @param {object|Function} [opts.proxyTunnel] proxy tunnelling capability
+   *        injected by the composition root (plugin ctx.proxyTunnel): either a
+   *        ProxyService instance or a `(log) => instance` factory. Plugins only
+   *        depend on runtime/interfaces/**, so the service is never required
+   *        here (2027 layering rule; see issues #271 / #273).
+   * @param {object|Function} [opts.knownHostsService] known_hosts store, same
+   *        injection shape (`ctx.knownHostsService`). Stateful — the host owns
+   *        the pinned keys, the connector only verifies against them (#272).
+   */
+  constructor(log, sshConfig, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = sshConfig || null;
+    this._proxyTunnel = opts.proxyTunnel || null;
+    this._knownHostsInjected = opts.knownHostsService || null;
     this.conn = null;
     this.stream = null;
     this._connected = false;
@@ -175,9 +213,47 @@ class SshTerminalSession extends TerminalRuntimeApi {
     this._decoder = new StringDecoder('utf8');
   }
 
+  /**
+   * Resolve the known_hosts store (stateful: owns the pinned keys).
+   *
+   * Injected by the composition root as `ctx.knownHostsService`; an explicit
+   * per-connection `knownHostsSvc` option still wins (used by callers that
+   * already hold a service, e.g. the hostkey tools).
+   *
+   * Fail-closed: with no service there is nothing to verify keys against, so
+   * this throws rather than letting the handshake through unpinned. `connect()`
+   * builds the hostVerifier before dialling, so the session is refused with a
+   * clear error instead of a silent trust-on-first-use.
+   */
   _knownHostsSvc() {
-    if (!this._knownHosts) this._knownHosts = new KnownHostsService(this.log);
-    return this._knownHosts;
+    if (this._knownHosts) return this._knownHosts;
+    const injected = this._knownHostsInjected;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.verify !== 'function') {
+      throw new Error(
+        'SSH known_hosts: no KnownHostsService injected (plugin contract: ctx.knownHostsService)',
+      );
+    }
+    this._knownHosts = svc;
+    return svc;
+  }
+
+  /**
+   * Resolve the injected proxy tunnel capability.
+   *
+   * Fail-closed: a session that was asked to go through a proxy but was not
+   * given the capability must not silently connect in the clear — it throws
+   * instead, so a wiring regression can never bypass the proxy.
+   */
+  _proxyService() {
+    const injected = this._proxyTunnel;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw new Error(
+        'SSH proxy: no proxy tunnel service injected (plugin contract: ctx.proxyTunnel)',
+      );
+    }
+    return svc;
   }
 
   /**
@@ -221,7 +297,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     if (proxy && proxy.id) {
       try {
         this.log.info(`SSH session: Using proxy ${proxy.name || proxy.id}`);
-        const proxyService = new ProxyService(this.log);
+        const proxyService = this._proxyService();
         const sock = await proxyService.createProxyConnection(
           proxy,
           sshConfig.host,
@@ -263,7 +339,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
         const f = hostKey.failure;
         return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
       }
-      return err;
+      return classifyHandshakeError(err);
     };
 
     return new Promise((resolve, reject) => {
@@ -512,7 +588,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 
@@ -602,7 +678,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 

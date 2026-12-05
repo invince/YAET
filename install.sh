@@ -5,7 +5,7 @@ REPO="invince/YAET-RELEASE"
 SRC_REPO="invince/YAET"
 APP_NAME="YetAnotherElectronTerm"
 BINARY_NAME="yet-another-electron-term"
-ICON_URL="https://raw.githubusercontent.com/$SRC_REPO/master/src-electron/assets/icons/app-icon.png"
+ICON_URL="https://raw.githubusercontent.com/$SRC_REPO/master/back/src/host/electron/assets/icons/app-icon.png"
 
 # Colors for output
 RED='\033[0;31m'
@@ -122,7 +122,7 @@ for BIN in /opt/YetAnotherElectronTerm/yet-another-electron-term \
   [ -x "$BIN" ] || continue
   case " $* " in
     *" --mcp "*)
-      CLI=/opt/YetAnotherElectronTerm/resources/app.asar/src-protocol/cli.js
+      CLI=/opt/YetAnotherElectronTerm/resources/app.asar/back/src/adapter/cli/index.js
       BUILD_ROOT=/opt/YetAnotherElectronTerm
       [ "$BIN" = "$BUILD_ROOT/yet-another-electron-term" ] || BUILD_ROOT=""
       if [ -n "$BUILD_ROOT" ] && [ -r "$BUILD_ROOT/resources/app.asar" ]; then
