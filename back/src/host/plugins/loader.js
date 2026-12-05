@@ -23,6 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const { registerConnector, registerDesktop, listConnectors } = require('../../runtime/connectors/registry');
+const { ProxyService } = require('../../runtime/services/proxyService');
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, '..', '..', '..', '..', 'plugins');
 
@@ -44,6 +45,22 @@ function discover(pluginsDir) {
 }
 
 /**
+ * Composition root default: hand every plugin the proxy-tunnelling capability.
+ *
+ * Connectors must not `require` runtime/services/** (2027 layering rule; GitHub
+ * #271 / #273), so the host injects the service instead. It stays a lazy
+ * factory — no instance is built until a session actually dials through a proxy.
+ * An explicit ctx.proxyTunnel always wins (the Electron host supplies its own).
+ *
+ * @param {object} ctx
+ * @returns {object} ctx with proxyTunnel guaranteed
+ */
+function withProxyTunnel(ctx) {
+  if (ctx.proxyTunnel) return ctx;
+  return { ...ctx, proxyTunnel: (log) => new ProxyService(log || ctx.logger) };
+}
+
+/**
  * @param {object} [options]
  * @param {string} [options.pluginsDir] override for tests
  * @param {object} [options.ctx] context handed to createConnector/createRoutes
@@ -53,7 +70,7 @@ function discover(pluginsDir) {
  */
 function bootstrapPlugins(options = {}) {
   const pluginsDir = options.pluginsDir || DEFAULT_PLUGINS_DIR;
-  const ctx = options.ctx || {};
+  const ctx = withProxyTunnel(options.ctx || {});
   const withRoutes = options.routes !== undefined ? options.routes : Boolean(ctx.ipcMain);
   const registered = [];
   const routes = [];

@@ -5,19 +5,47 @@
  */
 const { Telnet } = require('telnet-client');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 
 class TelnetSession extends TerminalRuntimeApi {
-  constructor(log, config) {
+  /**
+   * @param {object} log
+   * @param {object} [config]
+   * @param {object} [opts]
+   * @param {object|Function} [opts.proxyTunnel] proxy tunnelling capability
+   *        injected by the composition root (plugin ctx.proxyTunnel): either a
+   *        ProxyService instance or a `(log) => instance` factory. Plugins only
+   *        depend on runtime/interfaces/**, so the service is never required
+   *        here (2027 layering rule; see issues #271 / #273).
+   */
+  constructor(log, config, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = config || null;
+    this._proxyTunnel = opts.proxyTunnel || null;
     this.client = null;
     this._connected = false;
     // TCP chunks can split a multi-byte UTF-8 char; keep the partial bytes
     // across events instead of decoding each chunk independently.
     this._decoder = new StringDecoder('utf8');
+  }
+
+  /**
+   * Resolve the injected proxy tunnel capability.
+   *
+   * Fail-closed: a session that was asked to go through a proxy but was not
+   * given the capability must not silently connect in the clear — it throws
+   * instead, so a wiring regression can never bypass the proxy.
+   */
+  _proxyService() {
+    const injected = this._proxyTunnel;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw new Error(
+        'Telnet proxy: no proxy tunnel service injected (plugin contract: ctx.proxyTunnel)',
+      );
+    }
+    return svc;
   }
 
   async connect(options = {}) {
@@ -32,7 +60,7 @@ class TelnetSession extends TerminalRuntimeApi {
 
     if (proxy && proxy.id) {
       this.log.info(`Telnet session: Using proxy ${proxy.name || proxy.id}`);
-      const proxyService = new ProxyService(this.log);
+      const proxyService = this._proxyService();
       const sock = await proxyService.createProxyConnection(
         proxy,
         connConfig.host,

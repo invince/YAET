@@ -8,18 +8,31 @@ const { TelnetSession } = require('./telnet.connector');
 const ID = 'telnet-terminal';
 const PROFILE_TYPES = ['TELNET_TERMINAL'];
 
-/** Capability: how to build a TELNET_TERMINAL. No Electron, no IPC. */
+/**
+ * Capability: how to build a TELNET_TERMINAL. No Electron, no IPC.
+ *
+ * Proxy tunnelling is a runtime service (stateful), so it is injected by the
+ * composition root through the plugin context instead of being required from
+ * `runtime/services/**` (2027 layering rule; GitHub #273). Accepts either an
+ * instance or a `(log) => instance` factory; the connector resolves it.
+ */
+function sessionOpts(ctx) {
+  return { proxyTunnel: (ctx && ctx.proxyTunnel) || null };
+}
+
 function createConnector(ctx) {
-  return (log, config) => new TelnetSession(log, config);
+  const opts = sessionOpts(ctx);
+  return (log, config) => new TelnetSession(log, config, opts);
 }
 
 function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, terminalMap, runtimeAPI } = context;
+  const opts = sessionOpts(context);
 
   const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
   if (api) {
     api.registerConnector('TELNET_TERMINAL', (log, config) => {
-      return new TelnetSession(log, config);
+      return new TelnetSession(log, config, opts);
     });
     api.registerConfigResolver('TELNET_TERMINAL', (connProfile, { secretId, secretRepo }) => {
       const config = {
@@ -56,7 +69,7 @@ function createRoutes(context) {
   }
 
   ipcMain.on('session.open.terminal.telnet', async (event, data) => {
-    const session = new TelnetSession(logger);
+    const session = new TelnetSession(logger, null, opts);
 
     session.on('output', ({ data: output }) => {
       event.sender.send('terminal.output', { id: data.id, data: output });

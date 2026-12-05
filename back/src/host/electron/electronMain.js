@@ -156,6 +156,7 @@ const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage }
 
 const { createMenu } = require('./ui/menu');
 const { ConfigService, APP_CONFIG_PATH, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../runtime/services/configService");
+const { ProxyService } = require('../../runtime/services/proxyService');
 const { initConfigFilesIpcHandler } = require('../../adapter/ipc/configFiles');
 const { initTerminalIpcHandler } = require('../../adapter/ipc/terminal/terminalHandler');
 const { initCloudIpcHandler } = require('../../adapter/ipc/cloud');
@@ -304,6 +305,9 @@ app.on('ready', () => {
     sessionRegistry: () => sessionRegistry,
     runtimeAPI: () => runtime,
     proxyService: () => allProxies,
+    // Capability injection, not a repo getter: plugins must not require
+    // runtime/services/** (2027 layering rule, GitHub #271 / #273).
+    proxyTunnel: (l) => new ProxyService(l || log),
     secretService: () => allSecrets,
     expressApp: () => expressApp,
     settings: () => lastSettings,

@@ -106,7 +106,6 @@ describe('layer guards', () => {
       'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/proxyService',
       'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/knownHostsService',
       'plugins/ssh-terminal/backend/ssh.connector.js:runtime/exec/outputCapture',
-      'plugins/telnet-terminal/backend/telnet.connector.js:runtime/services/proxyService',
     ];
     const hits = grep("require\\(['\"][^'\"]*back/src/runtime/", 'plugins/*/backend ext-plugins-example/*/backend')
       .split('\n')
