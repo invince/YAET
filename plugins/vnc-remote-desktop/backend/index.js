@@ -6,23 +6,14 @@ const ID = 'vnc-remote-desktop';
 const PROFILE_TYPES = ['VNC_REMOTE_DESKTOP'];
 
 /**
- * VNC has no exec-capable connector either. `VncDesktop` is a local
- * WebSocket <-> TCP relay that feeds the noVNC client in the renderer
- * (`connect()` + `connected`/`disconnected` events, no exec/execSudo), so it is
- * a display transport like RDP, not a shell.
- *
- * The factory is registered anyway so `runtime.createConnector(...)` fails with
- * this explanation instead of a generic "unsupported profile type"; if desktop
- * sessions should ever be agent-drivable, the plugin contract needs the
- * separate `createDesktop(ctx)` capability mentioned in the RDP plugin.
+ * VNC is a desktop, not a connector: `VncDesktop` is a local WebSocket <-> TCP
+ * relay feeding the noVNC client in the renderer (connect + connected/
+ * disconnected events, no exec/execSudo). It is therefore registered through
+ * the desktop capability (`runtime.createDesktop`), never through
+ * `createConnector`, so shell tools cannot pretend a desktop is a shell.
  */
-function createConnector(_ctx) {
-  return () => {
-    throw new Error(
-      'VNC_REMOTE_DESKTOP has no exec-capable connector: the backend runs a local ' +
-        'WebSocket <-> TCP relay for the noVNC client. Display-only transport.',
-    );
-  };
+function createDesktop(_ctx) {
+  return (log, config) => new VncDesktop(log, config);
 }
 
 function createRoutes(context) {
@@ -85,4 +76,4 @@ function register(context) {
   return createRoutes(context);
 }
 
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes, register };

@@ -13,28 +13,17 @@ const ID = 'rdp-remote-desktop';
 const PROFILE_TYPES = ['RDP_REMOTE_DESKTOP'];
 
 /**
- * RDP has no *exec-capable* connector — and it has two very different display
- * paths, both of them GUI transports:
+ * RDP is a desktop with two platform-specific display paths, both driven by
+ * IPC rather than by a runtime factory:
  *
- *   Windows      -> `mstsc` (launchMSTSC below), the OS client
- *   Linux/macOS  -> the embedded IronRDP client, fed by rdp.proxy.js
- *                   (TCP/TLS -> local WebSocket bridge, see createRoutes)
+ *   Windows      -> `mstsc` (launchMSTSC below)
+ *   Linux/macOS  -> embedded IronRDP client fed by rdp.proxy.js
+ *                   (TCP/TLS -> local WebSocket bridge)
  *
- * So `createConnector()` (which the runtime treats as "an object with exec /
- * execSudo") is intentionally refused; a desktop session is not a shell.
- * If remote-desktop profiles should become first-class runtime citizens, the
- * plugin contract needs a separate `createDesktop(ctx)` capability rather than
- * stretching `createConnector`.
+ * No `createConnector` (a desktop is not a shell) and no `createDesktop`
+ * factory either, because neither path can be constructed from (log, config)
+ * alone — the session is bound to a renderer channel. `createRoutes` owns it.
  */
-function createConnector(_ctx) {
-  return () => {
-    throw new Error(
-      'RDP_REMOTE_DESKTOP has no exec-capable connector: Windows drives mstsc, ' +
-        'Linux/macOS run the embedded IronRDP client over the local WebSocket proxy. ' +
-        'Both are display-only transports.',
-    );
-  };
-}
 
 function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry } = context;
@@ -118,4 +107,4 @@ function register(context) {
   return createRoutes(context);
 }
 
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createRoutes, register };

@@ -13,6 +13,7 @@
  */
 
 const factories = new Map();
+const desktopFactories = new Map();
 
 /** @param {string} type profile type, e.g. 'SSH_TERMINAL' */
 /** @param {(log: object, config: object) => object} factory */
@@ -50,6 +51,49 @@ function listConnectors() {
 /** Tests only: drop every registration. */
 function resetConnectors() {
   factories.clear();
+  desktopFactories.clear();
 }
 
-module.exports = { registerConnector, hasConnector, createConnector, listConnectors, resetConnectors };
+/**
+ * Desktop (display-only) capability registry.
+ *
+ * Remote desktops are not connectors: the object they hand out has no
+ * exec/execSudo, only a display stream. Registering them separately keeps
+ * `runtime.createConnector()` honest for shells and file explorers.
+ */
+function registerDesktop(type, factory) {
+  if (typeof type !== 'string' || !type) throw new Error('registerDesktop: type is required');
+  if (typeof factory !== 'function') throw new Error(`registerDesktop: factory for ${type} must be a function`);
+  desktopFactories.set(type, factory);
+}
+
+function hasDesktop(type) {
+  return desktopFactories.has(type);
+}
+
+function createDesktop(type, log, config) {
+  const factory = desktopFactories.get(type);
+  if (!factory) {
+    throw new Error(
+      `No desktop registered for ${type}. ` +
+        'Desktop plugins declare createDesktop(ctx); the host or the headless bootstrap registers them.',
+    );
+  }
+  return factory(log, config);
+}
+
+function listDesktops() {
+  return [...desktopFactories.keys()].sort();
+}
+
+module.exports = {
+  registerConnector,
+  hasConnector,
+  createConnector,
+  listConnectors,
+  registerDesktop,
+  hasDesktop,
+  createDesktop,
+  listDesktops,
+  resetConnectors,
+};

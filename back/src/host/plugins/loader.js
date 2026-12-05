@@ -10,6 +10,7 @@
  * Two module shapes are supported while the plugins migrate:
  *
  *   final   module.exports = { id, profileTypes: ['SSH_TERMINAL'], createConnector(ctx), createRoutes?(ctx) }
+ *   desktop module.exports = { id, profileTypes: ['VNC_REMOTE_DESKTOP'], createDesktop(ctx), createRoutes?(ctx) }
  *   legacy  module.exports = { register(ctx) }        // the Electron pluginHost path
  *
  * A module that exports `createConnector` is registered here; `createRoutes` is
@@ -21,7 +22,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { registerConnector, listConnectors } = require('../../runtime/connectors/registry');
+const { registerConnector, registerDesktop, listConnectors } = require('../../runtime/connectors/registry');
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, '..', '..', '..', '..', 'plugins');
 
@@ -67,7 +68,16 @@ function bootstrapPlugins(options = {}) {
       continue;
     }
 
-    if (typeof mod.createConnector === 'function') {
+    if (typeof mod.createDesktop === 'function') {
+      const factory = mod.createDesktop(ctx);
+      const types = Array.isArray(mod.profileTypes) ? mod.profileTypes : [];
+      if (typeof factory !== 'function' || types.length === 0) {
+        skipped.push(`${plugin.id} (bad createDesktop)`);
+        continue;
+      }
+      for (const type of types) registerDesktop(type, factory);
+      registered.push(...types.map((t) => `${t} (desktop)`));
+    } else if (typeof mod.createConnector === 'function') {
       const factory = mod.createConnector(ctx);
       const types = Array.isArray(mod.profileTypes) ? mod.profileTypes : [];
       if (typeof factory !== 'function') {
@@ -84,6 +94,7 @@ function bootstrapPlugins(options = {}) {
       skipped.push(`${plugin.id} (legacy register only)`);
       continue;
     }
+
 
     if (withRoutes && typeof mod.createRoutes === 'function') {
       mod.createRoutes(ctx);

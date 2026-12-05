@@ -138,3 +138,41 @@ test('adapter layer no longer requires ssh or scp plugins (registry only)', () =
 
   assert.deepEqual(offenders, [], `adapter still requires a migrated plugin: ${offenders.join(', ')}`);
 });
+
+
+test('loader: desktop plugins register through createDesktop, not createConnector', () => {
+  const { hasDesktop, createDesktop, hasConnector, resetConnectors: reset } = require('../../runtime/connectors/registry');
+  reset();
+  const dir = makePluginsDir([{
+    id: 'fake-vnc',
+    source: `module.exports = { id:'fake-vnc', profileTypes:['VNC_REMOTE_DESKTOP'],
+      createDesktop(ctx) { return (log, cfg) => ({ kind:'vnc', cfg, sawCtx: Boolean(ctx && ctx.marker) }); } };`,
+  }]);
+  try {
+    const out = bootstrapPlugins({ pluginsDir: dir, ctx: { marker: true }, routes: false });
+    assert.deepEqual(out.registered, ['VNC_REMOTE_DESKTOP (desktop)']);
+    assert.equal(hasDesktop('VNC_REMOTE_DESKTOP'), true);
+    assert.equal(hasConnector('VNC_REMOTE_DESKTOP'), false, 'desktops must not masquerade as connectors');
+    assert.deepEqual(createDesktop('VNC_REMOTE_DESKTOP', null, { host: 'h' }).cfg, { host: 'h' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    reset();
+  }
+});
+
+test('loader: the real repo splits desktops from connectors', () => {
+  const { hasDesktop, hasConnector, resetConnectors: reset } = require('../../runtime/connectors/registry');
+  reset();
+  const out = bootstrapPlugins({ ctx: {} });
+  try {
+    assert.ok(hasDesktop('VNC_REMOTE_DESKTOP'), 'VNC should be a desktop capability');
+    assert.equal(hasConnector('VNC_REMOTE_DESKTOP'), false);
+    assert.equal(hasConnector('RDP_REMOTE_DESKTOP'), false, 'RDP desktop is IPC-driven, not a factory');
+    assert.ok(out.registered.includes('VNC_REMOTE_DESKTOP (desktop)'), out.registered.join(','));
+    // shells stay connectors
+    assert.ok(hasConnector('SSH_TERMINAL'));
+    assert.ok(hasConnector('TELNET_TERMINAL'));
+  } finally {
+    reset();
+  }
+});
