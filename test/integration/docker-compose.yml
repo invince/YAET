@@ -83,6 +83,32 @@ services:
       retries: 30
       start_period: 3s
 
+  vnc:
+    build:
+      context: ./docker
+      dockerfile: x11vnc.Dockerfile
+    image: yaet-integration-x11vnc:bookworm
+    hostname: vnc
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5900"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  rdp:
+    build:
+      context: ./docker
+      dockerfile: xrdp.Dockerfile
+    image: yaet-integration-xrdp:bookworm
+    hostname: rdp
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3389"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
   test:
     build:
       # repo root: the runner image installs the production dependency tree from
@@ -99,6 +125,8 @@ services:
       samba:
         condition: service_healthy
       telnetd:
+        condition: service_healthy
+      vnc:
         condition: service_healthy
     volumes:
       - ../..:/src:ro
@@ -139,6 +167,9 @@ services:
       - YAET_IT_TELNET_PORT=23
       - YAET_IT_TELNET_USER=tester
       - YAET_IT_TELNET_PASSWORD=tester
+      # VNC desktop suite (issue #285): real x11vnc behind the shipped WS bridge
+      - YAET_IT_VNC_HOST=vnc
+      - YAET_IT_VNC_PORT=5900
       # manual host/username/password is test-only; the production path is a
       # YAET profile (see credentialResolver.PLAINTEXT_PASSWORD_ENV)
       - YAET_MCP_ALLOW_PLAINTEXT=1

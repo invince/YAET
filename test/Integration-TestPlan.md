@@ -5,8 +5,8 @@
 > Framework: `node:test` + `test/integration/docker-compose.yml`
 > Rules that govern every case here: [`test/README.md`](README.md) · harness internals: [`test/integration/README.md`](integration/README.md)
 
-**Manual only** — never on a PR, a push or a release tag (rule 7). Total today: **50 cases**
-(11 SSH · 8 telnet · 31 file explorer), all green in `npm run test:integration:docker`.
+**Manual only** — never on a PR, a push or a release tag (rule 7). Total today: **53 cases**
+(11 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP), all green in `npm run test:integration:docker`.
 
 ```bash
 npm run test:integration:docker    # build, wait for health, run every spec
@@ -82,7 +82,7 @@ through the shared `fe-data` volume, plus four standalone cases.
 | Item | Where | State |
 |---|---|---|
 | Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **blocked** by #275/#276/#277 |
-| VNC via x11vnc container, RDP via xrdp container (integration half) | #285 | queued |
+| VNC via x11vnc container, RDP via xrdp container (integration half) | #285 | implemented (VNC RFB handshake, RDP whitelist + SNI); e2e manual |
 | SSH tab e2e against the containerised sshd | #284 | queued |
 | Manual-only CI job (`workflow_dispatch`) | #286 | implemented (`integration.yml`); needs the workflow file on the default branch to be dispatchable |
 | Host-mode runs for the telnet / file-explorer suites | — | not started (only SSH has `:host`) |
@@ -96,8 +96,8 @@ Items that cannot be automated here with reasonable effort, listed for awareness
 | Area | Item | Reason |
 |---|---|---|
 | SPICE desktop | End-to-end connect | `spice-remote-desktop` is an `ext-plugins-example` POC, not a shipped plugin; needs a qemu-spice server plus a guest image. Out of scope by decision |
-| RDP desktop | NLA-authenticated session | Needs TLS + credentials + certificates wired through xrdp; the WASM client lives in the renderer, so the meaningful half is e2e (#285) |
-| VNC desktop | Canvas pixels | Renderer-only (noVNC); the container can only prove the byte pipe (`vnc.connector.binding.spec.js`) |
+| RDP desktop | NLA (CredSSP) session | xrdp 0.9.21 implements TLS, not NLA; the container logs in with real PAM credentials over TLS, IronRDP negotiates. Full NLA would need a different server |
+| VNC desktop | Canvas pixels | Renderer-only (noVNC); covered by the manual e2e (`_17_remote_desktop.spec.ts`) against the same container |
 | SSH | Jumper / multi-hop chains | Needs two chained sshd containers and a second host key; cheap to add later, no production driver yet |
 | SSH | Keyboard-interactive / 2FA prompts | Requires a PAM module; no real deployment uses it today |
 | File explorer | SMB `chmod` / `stat` semantics | The tool surface does not expose them for SMB; asserting them would test a path that does not ship |

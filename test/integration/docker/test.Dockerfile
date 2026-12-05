@@ -27,4 +27,6 @@ WORKDIR /src
 CMD ["node", "--test", "--test-reporter=spec", \
      "test/integration/ssh/ssh.connector.integration.spec.js", \
      "test/integration/telnet/telnet.connector.integration.spec.js", \
-     "test/integration/files/fileExplorer.integration.spec.js"]
+     "test/integration/files/fileExplorer.integration.spec.js", \
+     "test/integration/vnc/vnc.desktop.integration.spec.js", \
+     "test/integration/rdp/rdp.proxy.integration.spec.js"]

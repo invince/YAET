@@ -1,0 +1,16 @@
+services:
+  # Overlay for the manual desktop e2e run: the Electron app runs on the host,
+  # so the containers must publish their ports on loopback.
+  #
+  #   docker compose -f test/integration/docker-compose.yml \
+  #                  -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp
+  #   npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts
+  #   docker compose -f test/integration/docker-compose.yml \
+  #                  -f test/integration/docker-compose.e2e.yml down -v
+  vnc:
+    ports:
+      - "127.0.0.1:15900:5900"
+
+  rdp:
+    ports:
+      - "127.0.0.1:13389:3389"
