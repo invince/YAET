@@ -38,27 +38,6 @@ function credentialProperties() {
       type: 'string',
       description: 'YAET profile name. Ignored if profileId is given.',
     },
-    host: {
-      type: 'string',
-      description: 'SSH hostname/IP for a one-off probe/pin (ignored if profileId/profileName given)',
-    },
-    port: {
-      type: 'number',
-      description: 'SSH port (default: 22)',
-      default: 22,
-    },
-    username: {
-      type: 'string',
-      description: 'SSH username for a one-off probe/pin (ignored if profileId/profileName given)',
-    },
-    password: {
-      type: 'string',
-      description: 'SSH password for a one-off probe/pin (manual only)',
-    },
-    privateKey: {
-      type: 'string',
-      description: 'SSH private key path or content for a one-off probe/pin (manual only)',
-    },
   };
 }
 
