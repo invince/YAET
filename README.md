@@ -406,6 +406,25 @@ Electron main-process units (runtime, tunnels, SOCKS server, MCP server) run on 
 npm run test:main
 ```
 
+### Integration Tests (Docker, manual)
+
+Protocol-level tests run against **real servers in containers** (OpenSSH, vsftpd, Samba, telnetd, x11vnc, xrdp) — not against in-process fakes. They are **not** part of `npm test`, `npm run test:main` or any build/PR workflow: run them by hand, and before/after a large refactor.
+
+```bash
+npm run test:integration:docker   # build + wait for sshd, then run the specs
+npm run test:integration:down     # tear containers and volumes down
+```
+
+**Why real servers:** the same library's `ssh2.Server` and `ssh2.Client` only prove that ssh2 agrees with itself — KEX, password auth, PTY line discipline and the sftp subsystem are only trustworthy when OpenSSH is on the other end (SMB/FTP cannot be hand-written at all). Edge cases a real server is bad at (half-open sockets, host-key rotation mid-run, timeouts) use a small in-process harness instead.
+
+**Isolation:** the test container mounts the repo **read-only** (`.:/src:ro`) with `/tmp` on tmpfs and `YAET_HOME=/tmp/yaet`, so a test that tries to write the repo fails loudly with `EROFS` and your real `~/.yaet` is unreachable. Verify it yourself:
+
+```bash
+docker compose -f docker-compose.integration.yml run --rm test touch /src/x   # → Read-only file system
+```
+
+See [`docker/integration/README.md`](docker/integration/README.md) for the harness layout, service credentials and known pitfalls.
+
 ### E2E Tests
 
 E2E tests use **Playwright + Electron** and run a full Electron app instance against the compiled Angular build. Tests verify UI interactions, IPC communication, and CRUD flows.
@@ -431,7 +450,7 @@ npx playwright test -g "add Password Only"
 - Tests run **headless** by default. Set `YAET_SHOW_WINDOW=1` for a visible window
 - CI runs the e2e suite on every version tag (`v*`) before release ([`.github/workflows/build.yml`](.github/workflows/build.yml)); the suite also runs under the sandboxed renderer, so it covers the production security posture
 
-**Current coverage (164 E2E tests):**
+**Current coverage (168 E2E tests):**
 | Section | Tests | Status |
 |---------|-------|--------|
 | 1. Application Startup | 7 | ✅ |
@@ -450,6 +469,8 @@ npx playwright test -g "add Password Only"
 | 12. Command Palette & Search | 6 | ✅ |
 | 13. SSH Tunnels | 12 | ✅ |
 | 14. Known Hosts (host-key approval) | 3 | ✅ |
+| 15. Profile Form Refactor | 3 | ✅ |
+| 16. Plugin Terminal (route wiring + failure path) | 1 | ✅ |
 
 See [TestPlanE2E.md](./TestPlanE2E.md) for the full test plan.
 

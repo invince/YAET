@@ -43,4 +43,4 @@ Items that could not be automated with reasonable effort, listed for awareness:
 | 6 | Move tab between panes (drag & drop) | Complex drag-and-drop automation |
 | 2 | Quick-add: new secret appears in dropdown immediately | Parent doesn't subscribe to `afterClosed()`; Angular OnPush CD doesn't refresh dropdown |
 | — | Cloud Upload / Download (real git operations) | Requires real remote git repo and credentials |
-| — | SSH/Telnet/WinRM/VNC/RDP/FileExplorer connections | Require real remote servers |
+| — | SSH/Telnet/WinRM/VNC/RDP/FileExplorer connections (real servers) | Protocol layer is covered by the Docker integration harness (`npm run test:integration:docker`, manual only); the UI-against-a-real-server cases are tracked in #284 (SSH tab) and #285 (VNC/RDP canvas) |
