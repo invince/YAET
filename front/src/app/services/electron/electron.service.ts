@@ -19,6 +19,7 @@ import {
   AI_SEND_WITH_TOOLS,
   AI_TOOL_PROGRESS,
   AI_WEB_CHUNK,
+  APP_STARTUP_ERROR,
   CHECK_FOR_UPDATES,
   CLOUD_DOWNLOAD,
   CLOUD_RELOAD,
@@ -120,16 +121,41 @@ export class ElectronService extends AbstractElectronService {
     }
   }
 
+  /** Set once the boot-time config failure has been drawn — push and pull must not both draw it. */
+  private startupErrorShown = false;
+
+  private showStartupError(payload: {category?: string; error?: string} | null | undefined) {
+    if (!payload || this.startupErrorShown) {
+      return;
+    }
+    this.startupErrorShown = true;
+    // Long-lived on purpose: this fires during bootstrap, before the user has any
+    // other cue that the config was unreadable and the defaults loaded silently.
+    this.notification.error('ERROR: ' + payload.error, 'OK', () => {}, 15000);
+  }
+
   private initCommonListener() {
     this.ipc.on(ERROR, (event, data) => {
       this.log({ level: 'error:', message: data });
-      this.notification.error('ERROR: ' + data.error);
+      if (data?.category === 'settings') {
+        this.showStartupError(data);
+      } else {
+        this.notification.error('ERROR: ' + data.error);
+      }
       if (data.category === 'winrm' && data.id) {
         this.tabService.connected(data.id);
       }
       return;
     });
 
+    // Main sends that push once, at did-finish-load, and this service is built
+    // lazily by Angular — on a slow boot the listener is registered after the
+    // message was sent, and Electron drops undelivered IPC. Pull what main kept
+    // so the error is not silently lost (the e2e case asserts exactly this).
+    Promise.resolve()
+      .then(() => this.ipc?.invoke(APP_STARTUP_ERROR))
+      .then((pending) => this.showStartupError(pending))
+      .catch(() => {});
   }
 
 

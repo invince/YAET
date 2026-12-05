@@ -181,6 +181,23 @@ let terminalMap = new Map();
 
 let initialized = false;
 let lastSettings = null;
+/**
+ * Retained copy of the boot-time config failure. The `error` push below is sent
+ * once, at did-finish-load; a renderer whose IPC listener is registered later
+ * (Angular services are lazy) never sees it and the failure stays silent. The
+ * renderer pulls this instead (see `app.startup-error` in preload.js), so a slow
+ * boot still surfaces the error.
+ */
+let lastStartupError = null;
+/**
+ * Resolves once the boot-time settings load has settled (success or failure).
+ * A renderer that pulls `app.startup-error` before that point waits on this
+ * instead of getting a premature `null` — that race is why the one-shot `error`
+ * push alone was unreliable: push can arrive before the listener exists, and a
+ * pull can arrive before the error does.
+ */
+let settingsSettledResolve = () => {};
+const settingsSettled = new Promise(resolve => { settingsSettledResolve = resolve; });
 let allProxies = null;
 let allSecrets = null;
 let runtime = null;
@@ -337,9 +354,25 @@ app.on('ready', () => {
       .then(settings => {
         mainWindow.webContents.send("settings.loaded", settings);
         lastSettings = settings;
+        lastStartupError = null;
         initHandlerAfterSettingLoad(settings);
+        settingsSettledResolve();
       })
-      .catch(log.error);
+      .catch(err => {
+        log.error('Error loading ' + SETTINGS_JSON, err);
+        lastSettings = undefined;
+        lastStartupError = {
+          category: 'settings',
+          error: `Failed to load settings: ${err.message || err}`,
+        };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("error", lastStartupError);
+          // Fall back to defaults so the app still boots.
+          mainWindow.webContents.send("settings.loaded", null);
+        }
+        initHandlerAfterSettingLoad(undefined);
+        settingsSettledResolve();
+      });
 
   });
 });
@@ -394,6 +427,15 @@ function initHandlerBeforeSettingLoad() {
 
   // Allow renderer to check if settings were already loaded before its listener registered
   ipcMain.handle('settings.get', () => lastSettings);
+
+  // Same reason, for the failure side: the one-shot `error` push can land before
+  // the renderer has a listener, so it also pulls whatever the boot hit.
+  // Answers after the boot-time load has settled, so an early pull gets the
+  // real answer instead of a premature null (see settingsSettled).
+  ipcMain.handle('app.startup-error', async () => {
+    await settingsSettled;
+    return lastStartupError;
+  });
 
   // Start API — P0-S2: loopback only. LAN neighbors must never reach it
   // (middleware asserts this too, but don't even listen publicly).
