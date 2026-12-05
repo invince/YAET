@@ -2,6 +2,8 @@
 
 > Require user consent before the AI executes sensitive commands, preventing accidental or malicious destructive operations.
 > Last updated: 2026-09-05
+>
+> **命名说明**：本文件原为 `_4_security.md`，2026-12-05 重命名为 `_4_approval-gate.md`。它描述的是**内置 AI 的 Phase 4 审批门实现**（ApprovalManager / banner / IPC），不是 YAET 的整体安全模型；跨 adapter 的执行策略（policy / 审计 / grant）设计见 `docs/ignore/2027/2.0execution-policy.md`。
 
 ---
 
