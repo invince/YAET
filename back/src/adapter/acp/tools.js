@@ -34,6 +34,9 @@ function createAcpTools(options = {}) {
     createScpExplorer: (l, config) => createConnector('SCP_FILE_EXPLORER', l, config),
     sshPool,
     sessionOptions: { createLocalSession: options.createLocalSession },
+    origin: options.origin || { caller: 'acp', uiPresent: false },
+    policyEnv: options.policyEnv,
+    policyRules: options.policyRules,
   });
 
   const seen = new Set();

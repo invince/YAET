@@ -15,6 +15,7 @@ test('no shared tool exposes manual-credential fields', () => {
     getMasterKey: unused,
     createSshSession: unused,
     createScpExplorer: unused,
+    origin: { caller: 'test', uiPresent: false },
   });
   assert.equal(tools.length, 21);
 
@@ -29,7 +30,7 @@ test('no shared tool exposes manual-credential fields', () => {
 
 test('every shared tool names a profile selector or takes no connection arguments', () => {
   const unused = () => { throw new Error('schema only'); };
-  const tools = createSharedTools({ getMasterKey: unused, createSshSession: unused, createScpExplorer: unused });
+  const tools = createSharedTools({ getMasterKey: unused, createSshSession: unused, createScpExplorer: unused, origin: { caller: 'test', uiPresent: false } });
   const needsProfile = tools.filter((t) => /^(ssh_|scp_|session_attach)/.test(t.name));
   assert.ok(needsProfile.length >= 11, `only ${needsProfile.length} profile-driven tools`);
 

@@ -37,6 +37,17 @@ const { SambaFileExplorer } = require('../../../plugins/samba-file-explorer/back
 
 const log = { debug() {}, info() {}, warn() {}, error() {}, log() {} };
 
+/**
+ * The execution policy (#275) now gates every tool call and refuses calls that
+ * carry no origin. This suite exists to prove the protocol layers against real
+ * servers, so it runs as a permissive origin: `policyRules: []` means decide()
+ * falls through to its default allow. Policy behaviour itself is covered by
+ * back/src/runtime/policy/policy.spec.js (including the deny table and the
+ * MCP/ACP/AI bypass matrix), not here.
+ */
+const TEST_ORIGIN = { caller: 'integration-test', uiPresent: false };
+const PERMISSIVE_RULES = [];
+
 const DATA = process.env.YAET_IT_DATA_DIR || '/data';
 const SSH = {
   host: process.env.YAET_IT_SSH_HOST || 'sshd',
@@ -90,6 +101,8 @@ async function expectFailure(fn, label) {
 
 function sftpAdapter() {
   const tools = byName(createSharedTools({
+    origin: TEST_ORIGIN,
+    policyRules: PERMISSIVE_RULES,
     getMasterKey: async () => null,
     createScpExplorer: ScpFileExplorer,
   }));
@@ -121,6 +134,8 @@ function ftpAdapter() {
       sessionRegistry: new Map(),
     },
     sessionContext: {},
+    origin: TEST_ORIGIN,
+    policyRules: PERMISSIVE_RULES,
   });
   const dir = (p) => `${path.posix.dirname(p)}/`;
   const base = (p) => path.posix.basename(p);
@@ -209,6 +224,8 @@ function smbAdapter(config, name, serverBase) {
       sessionRegistry: new Map(),
     },
     sessionContext: {},
+    origin: TEST_ORIGIN,
+    policyRules: PERMISSIVE_RULES,
   });
   const dir = (p) => path.posix.dirname(p);
   const base = (p) => path.posix.basename(p);

@@ -1,5 +1,6 @@
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
 const { createSharedTools } = require('../../runtime/tools/shared');
+const { checkPolicy, policyDenialResult, createPolicyEnv } = require('../../runtime/policy');
 
 /**
  * These four names also exist for MCP/ACP, so their schema is taken from the
@@ -26,6 +27,7 @@ function sharedBackedDefinitions() {
     getMasterKey: unused,
     createSshSession: unused,
     createScpExplorer: unused,
+    origin: { caller: 'ai', uiPresent: true },
   });
   return tools
     .filter((tool) => SHARED_BACKED_AI_NAMES.includes(tool.name))
@@ -565,6 +567,23 @@ function needsApproval(toolName) {
 }
 
 async function executeTool(runtime, toolName, args, sessionContext = {}) {
+  const origin = {
+    caller: 'ai',
+    uiPresent: true,
+    chatSessionId: sessionContext.chatSessionId,
+  };
+  const policyEnv = createPolicyEnv({
+    downloadDir: sessionContext.downloadDir,
+    commandRules: sessionContext.safetyRules,
+  });
+
+  // Phase A2: policy is prepended and can only deny. The legacy ApprovalManager
+  // stays downstream so the UI's "ask the user" semantics are preserved.
+  const verdict = checkPolicy(toolName, args, { origin, env: policyEnv });
+  if (verdict.decision === 'deny') {
+    return policyDenialResult(verdict.action, verdict);
+  }
+
   if (needsApproval(toolName) && runtime?.approvalManager) {
     const result = await runtime.approvalManager.request(toolName, args);
     if (!result.approved) {
@@ -572,7 +591,7 @@ async function executeTool(runtime, toolName, args, sessionContext = {}) {
     }
   }
 
-  const handlers = createBuiltinAiHandlers({ runtime, sessionContext });
+  const handlers = createBuiltinAiHandlers({ runtime, sessionContext, origin, policyEnv });
   const handler = handlers[toolName];
   if (!handler) throw new Error(`Unknown tool: ${toolName}`);
   return handler(args);

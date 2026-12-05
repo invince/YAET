@@ -22,6 +22,9 @@ function registerAll(server, getMasterKey, log, createSession, options = {}) {
     createSshSession,
     createScpExplorer: (log, config) => createConnector('SCP_FILE_EXPLORER', log, config),
     sessionOptions: { createLocalSession: options.localTerminalSessionFactory || undefined },
+    origin: options.origin || { caller: 'mcp', uiPresent: false },
+    policyEnv: options.policyEnv,
+    policyRules: options.policyRules,
   })) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
     say(`Registered tool: ${tool.name}`);
