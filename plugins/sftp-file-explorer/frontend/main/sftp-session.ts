@@ -1,7 +1,7 @@
 import {SftpService} from '../services/sftp.service';
-import {TabService} from '../../../../src/app/services/tab.service';
-import {Profile} from '../../../../src/app/domain/profile/Profile';
-import {Session} from '../../../../src/app/domain/session/Session';
+import {TabService} from '../../../../front/src/app/services/tab.service';
+import {Profile} from '../../../../front/src/app/domain/profile/Profile';
+import {Session} from '../../../../front/src/app/domain/session/Session';
 
 export class SftpSession extends Session {
 

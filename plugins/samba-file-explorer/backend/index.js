@@ -5,7 +5,7 @@
  * Migrated from src-electron/adapter/ipc/file-explorer/sambaHandler.js
  */
 const { SambaFileExplorer } = require('./samba');
-const { registerFileExplorerBackend } = require('../../../src-electron/utils/fileExplorerBackendFactory');
+const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 function fixPath(pathParam) {
   let p = pathParam || '';
@@ -44,7 +44,15 @@ function sambaConfigResolver(connProfile, { secretId, secretRepo }) {
   return config;
 }
 
-function register(context) {
+const ID = 'samba-file-explorer';
+const PROFILE_TYPES = ['SAMBA_FILE_EXPLORER'];
+
+/** Capability: how to build a SAMBA_FILE_EXPLORER. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new SambaFileExplorer(log, config);
+}
+
+function createRoutes(context) {
   registerFileExplorerBackend(context, {
     proto: 'samba',
     label: 'Samba',
@@ -61,4 +69,4 @@ function register(context) {
   });
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };

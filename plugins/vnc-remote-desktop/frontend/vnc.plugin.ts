@@ -1,9 +1,9 @@
 import {Injector} from '@angular/core';
-import {PluginRegistryService} from '../../../src/app/plugin/services/plugin-registry.service';
-import {Profile, ProfileCategory} from '../../../src/app/domain/profile/Profile';
-import {TabService} from '../../../src/app/services/tab.service';
+import {PluginRegistryService} from '../../../front/src/app/plugin/services/plugin-registry.service';
+import {Profile, ProfileCategory} from '../../../front/src/app/domain/profile/Profile';
+import {TabService} from '../../../front/src/app/services/tab.service';
 import {NgxSpinnerService} from 'ngx-spinner';
-import {NotificationService} from '../../../src/app/services/notification.service';
+import {NotificationService} from '../../../front/src/app/services/notification.service';
 import {VncPluginSession} from './vnc-plugin-session';
 import {VncService} from './services/vnc.service';
 import {VncComponent} from './main/vnc.component';

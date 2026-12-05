@@ -52,7 +52,7 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 
 ## Layer Details
 
-### 1. Runtime Layer (`src-electron/runtime/`)
+### 1. Runtime Layer (`back/src/runtime/`)
 
 The core business logic, implemented as plain Node.js classes. **Zero Electron dependencies** — no `ipcMain`, no `BrowserWindow`, no `require('electron')`.
 
@@ -112,11 +112,10 @@ All connection types are plugins. Each plugin provides:
 | `vnc-remote-desktop` | REMOTE_DESKTOP | VNC_REMOTE_DESKTOP | WebSocket proxy |
 | `rdp-remote-desktop` | REMOTE_DESKTOP | RDP_REMOTE_DESKTOP | External process (mstsc) |
 
-**4 external plugin examples:**
+**3 external plugin examples:**
 
 | Plugin | Category | ProfileType |
 |--------|----------|-------------|
-| `docker-terminal` | TERMINAL | DOCKER_TERMINAL |
 | `s3-file-explorer` | FILE_EXPLORER | S3_FILE_EXPLORER |
 | `spice-remote-desktop` | REMOTE_DESKTOP | SPICE_REMOTE_DESKTOP |
 | `webdav-file-explorer` | FILE_EXPLORER | WEBDAV_FILE_EXPLORER |
@@ -132,7 +131,7 @@ if (api) {
 }
 ```
 
-### 3. Services Layer (`src-electron/services/`)
+### 3. Services Layer (`back/src/runtime/services/`)
 
 Infrastructure services — these are NOT protocol-specific:
 
@@ -152,7 +151,7 @@ Infrastructure services — these are NOT protocol-specific:
 
 ### 4. Interface Layer (Adapters)
 
-#### 4a. Electron IPC Adapter (`src-electron/adapter/ipc/`)
+#### 4a. Electron IPC Adapter (`back/src/adapter/ipc/`)
 
 Thin adapters that bridge the Runtime Layer to Electron's IPC system:
 
@@ -180,7 +179,7 @@ adapter/ipc/
     └── acpClient.js           ← IPC: ACP client
 ```
 
-#### 4b. AI Adapter (`src-electron/adapter/ai/`)
+#### 4b. AI Adapter (`back/src/adapter/ai/`)
 
 ```
 adapter/ai/
@@ -189,12 +188,12 @@ adapter/ai/
 └── functionLoop.js            ← Recursive function calling loop (max 10 depth)
 ```
 
-#### 4c. Protocol Servers (`src-protocol/`)
+#### 4c. Protocol Servers (`back/src/adapter/`)
 
 Standalone servers — can run without Electron:
 
 ```
-src-protocol/
+back/src/adapter/
 ├── cli.js                     ← Unified CLI entry point
 ├── common/
 │   ├── credentialResolver.js  ← Decrypt YAET profiles/secrets from ~/.yaet/
@@ -219,7 +218,7 @@ src-protocol/
 
 ## AI Tool Surfaces
 
-The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 21 tools, built from the same factories (`src-protocol/acp/tools.js`), so they cannot drift apart.
+The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 21 tools, built from the same factories (`back/src/adapter/acp/tools.js`), so they cannot drift apart.
 
 ### Built-in AI Chat Tools (36)
 
@@ -376,8 +375,8 @@ npm run acp
 ```
 
 `--mcp` and `--acp` are symmetric packaged entry points: both are intercepted in
-`src-electron/electronMain.js` before any Electron/GUI require, both ship
-`src-protocol/` inside the asar, and both re-exec as pure Node on Windows (a
+`back/src/host/electron/electronMain.js` before any Electron/GUI require, both ship
+`back/src/adapter/` inside the asar, and both re-exec as pure Node on Windows (a
 GUI-subsystem `.exe` never receives stdin). Without `--acp` the packaged binary
 falls through to the GUI, which dies with `Missing X server or $DISPLAY` in a
 headless shell — that is the tell that you are running a build that predates it.
@@ -391,7 +390,7 @@ Add to your `claude_desktop_config.json`:
   "mcpServers": {
     "yaet": {
       "command": "node",
-      "args": ["/path/to/yaet/src-protocol/cli.js", "mcp"]
+      "args": ["/path/to/yaet/back/src/adapter/cli/index.js", "mcp"]
     }
   }
 }
@@ -408,9 +407,9 @@ After configuration, Claude can directly execute commands on your servers:
 
 | Layer | Directory | Key Files |
 |-------|-----------|-----------|
-| **Runtime** | `src-electron/runtime/` | `runtimeAPI.js`, `sessionRegistry.js`, `approvalManager.js` |
+| **Runtime** | `back/src/runtime/` | `runtimeAPI.js`, `sessionRegistry.js`, `approvalManager.js` |
 | **Plugins** | `plugins/` | 10 bundled plugins with backend + frontend + manifest |
-| **Services** | `src-electron/services/` | `configService.js`, `securityService.js`, `pluginManager.js`, `proxyService.js`, `cloudService.js` |
-| **IPC Adapter** | `src-electron/adapter/ipc/` | `backend.js`, `configFiles.js`, `security.js`, `terminal/`, `ai/` |
-| **AI Adapter** | `src-electron/adapter/ai/` | `aiClient.js`, `toolDefinitions.js`, `functionLoop.js` |
-| **Protocol** | `src-protocol/` | `mcp/server.js`, `acp/server.js`, `common/credentialResolver.js` |
+| **Services** | `back/src/runtime/services/` | `configService.js`, `securityService.js`, `pluginManager.js`, `proxyService.js`, `cloudService.js` |
+| **IPC Adapter** | `back/src/adapter/ipc/` | `backend.js`, `configFiles.js`, `security.js`, `terminal/`, `ai/` |
+| **AI Adapter** | `back/src/adapter/ai/` | `aiClient.js`, `toolDefinitions.js`, `functionLoop.js` |
+| **Protocol** | `back/src/adapter/` | `mcp/server.js`, `acp/server.js`, `common/credentialResolver.js` |

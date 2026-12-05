@@ -112,7 +112,7 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 ### 🔌 MCP / ACP Protocol Servers
 
 **MCP Server (Model Context Protocol)**:
-- **From source**: run `npm run mcp` (i.e. `node src-protocol/cli.js mcp`) to start an MCP server via stdio transport
+- **From source**: run `npm run mcp` (i.e. `node back/src/adapter/cli/index.js mcp`) to start an MCP server via stdio transport
 - **Packaged app**: the installed binary handles it directly — no wrapper script needed (source stays inside asar): `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
@@ -201,10 +201,10 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 
 **ACP Server (Agent Communication Protocol)**:
 - **Packaged app**: the installed binary serves ACP directly, exactly like `--mcp`: `~/.local/bin/YetAnotherElectronTerm.AppImage --acp` (add `--no-sandbox --ozone-platform=headless` for agent/headless use). Before this, ACP only existed as the source entry `npm run acp`.
-- **From source**: run `npm run acp` (i.e. `node src-protocol/cli.js acp`) to start the same server
+- **From source**: run `npm run acp` (i.e. `node back/src/adapter/cli/index.js acp`) to start the same server
 - **Sessions**: create, prompt, close sessions with tools
 - **Tools (21)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `session_*`
-- **One tool source**: ACP and MCP build their tools from the same factories (`src-protocol/mcp/tools/*`, `common/execDetached.js`, `common/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
+- **One tool source**: ACP and MCP build their tools from the same factories (`back/src/adapter/mcp/tools/*`, `back/src/runtime/exec/*`, `back/src/runtime/session/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
 - **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
 The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
@@ -427,7 +427,7 @@ npx playwright test -g "add Password Only"
 **How it works:**
 - Angular is built first (`ng build`), then Electron loads the built files
 - Each test gets a fresh Electron instance with an isolated temp directory
-- Mock keychain ([`security.mock.js`](src-electron/adapter/ipc/security.mock.js)) replaces the OS keychain — no system creds touched. It is loaded **only during e2e tests** via [`electronMain.e2e.js`](src-electron/electronMain.e2e.js), which intercepts `require.cache` before the real `security.js` loads; the production app always uses the real OS keychain (keytar).
+- Mock keychain ([`security.mock.js`](back/src/adapter/ipc/security.mock.js)) replaces the OS keychain — no system creds touched. It is loaded **only during e2e tests** via [`electronMain.e2e.js`](back/src/host/electron/electronMain.e2e.js), which intercepts `require.cache` before the real `security.js` loads; the production app always uses the real OS keychain (keytar).
 - Tests run **headless** by default. Set `YAET_SHOW_WINDOW=1` for a visible window
 - CI runs the e2e suite on every version tag (`v*`) before release ([`.github/workflows/build.yml`](.github/workflows/build.yml)); the suite also runs under the sandboxed renderer, so it covers the production security posture
 

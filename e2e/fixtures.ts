@@ -37,7 +37,7 @@ export const test = base.extend<E2EFixtures>({
 
     const electronApp = await electron.launch({
       args: [
-        path.join(__dirname, '..', 'src-electron', entryPoint),
+        path.join(__dirname, '..', 'back', 'src', 'host', 'electron', entryPoint),
       ],
       env: {
         ...process.env,

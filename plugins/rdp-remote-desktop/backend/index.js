@@ -9,7 +9,23 @@ function isValidHostname(hostname) {
     /^[a-zA-Z0-9.\-_:]+$/.test(hostname);
 }
 
-function register(context) {
+const ID = 'rdp-remote-desktop';
+const PROFILE_TYPES = ['RDP_REMOTE_DESKTOP'];
+
+/**
+ * RDP is a desktop with two platform-specific display paths, both driven by
+ * IPC rather than by a runtime factory:
+ *
+ *   Windows      -> `mstsc` (launchMSTSC below)
+ *   Linux/macOS  -> embedded IronRDP client fed by rdp.proxy.js
+ *                   (TCP/TLS -> local WebSocket bridge)
+ *
+ * No `createConnector` (a desktop is not a shell) and no `createDesktop`
+ * factory either, because neither path can be constructed from (log, config)
+ * alone — the session is bound to a renderer channel. `createRoutes` owns it.
+ */
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry } = context;
 
   const getRegistry = () => (typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry);
@@ -86,4 +102,4 @@ function register(context) {
   logger.info('[rdp-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createRoutes };

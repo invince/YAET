@@ -16,7 +16,10 @@ class VncDesktop extends EventEmitter {
     const proxyPorts = await findFreePorts(1, { startPort: 6900 });
     const proxyPort = proxyPorts[0];
 
-    this.wss = new WebSocket.Server({ port: proxyPort });
+    // Bind loopback only: this proxy is an unauthenticated byte pipe to the VNC
+    // server. Without `host`, `ws` listens on 0.0.0.0 and anyone on the LAN can
+    // connect to ws://<this-host>:<proxyPort> and speak RFB directly.
+    this.wss = new WebSocket.Server({ port: proxyPort, host: '127.0.0.1' });
 
     this.wss.on('connection', (ws) => {
       this.log.info('New WebSocket connection');

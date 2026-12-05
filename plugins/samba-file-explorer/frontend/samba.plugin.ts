@@ -1,7 +1,7 @@
 import {Injector} from '@angular/core';
-import {PluginRegistryService} from '../../../src/app/plugin/services/plugin-registry.service';
-import {Profile, ProfileCategory} from '../../../src/app/domain/profile/Profile';
-import {TabService} from '../../../src/app/services/tab.service';
+import {PluginRegistryService} from '../../../front/src/app/plugin/services/plugin-registry.service';
+import {Profile, ProfileCategory} from '../../../front/src/app/domain/profile/Profile';
+import {TabService} from '../../../front/src/app/services/tab.service';
 import {SambaService} from './services/samba.service';
 import {SambaSession} from './main/samba-session';
 import {SambaFormComponent} from './form/samba-form.component';

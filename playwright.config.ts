@@ -21,7 +21,7 @@ export default defineConfig({
         viewport: { width: 1280, height: 800 },
         launchOptions: {
           args: [
-            path.join(__dirname, 'src-electron', 'electronMain.js'),
+            path.join(__dirname, 'back', 'src', 'host', 'electron', 'electronMain.js'),
           ],
         },
       },

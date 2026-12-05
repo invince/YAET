@@ -2,12 +2,12 @@ import {ElementRef, Injectable} from '@angular/core';
 import RFB from '@novnc/novnc/lib/rfb';
 import {Subject} from 'rxjs';
 import {VncProfile} from '../domain/VncProfile';
-import {AuthType, SecretType} from '../../../../src/app/domain/Secret';
-import {ElectronRemoteDesktopService} from '../../../../src/app/services/electron/electron-remote-desktop.service';
-import {LogService} from '../../../../src/app/services/log.service';
-import {SecretStorageService} from '../../../../src/app/services/secret-storage.service';
-import {SettingStorageService} from '../../../../src/app/services/setting-storage.service';
-import {TabService} from '../../../../src/app/services/tab.service';
+import {AuthType, SecretType} from '../../../../front/src/app/domain/Secret';
+import {ElectronRemoteDesktopService} from '../../../../front/src/app/services/electron/electron-remote-desktop.service';
+import {LogService} from '../../../../front/src/app/services/log.service';
+import {SecretStorageService} from '../../../../front/src/app/services/secret-storage.service';
+import {SettingStorageService} from '../../../../front/src/app/services/setting-storage.service';
+import {TabService} from '../../../../front/src/app/services/tab.service';
 
 const XK_Control_L = 0xffe3;
 const XK_v = 0x76;

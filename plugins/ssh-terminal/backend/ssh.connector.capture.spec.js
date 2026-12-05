@@ -51,13 +51,22 @@ const { SshTerminalSession } = require('./ssh.connector');
 
 const silentLog = { info() {}, warn() {}, error() {}, debug() {} };
 
+// The host pins host keys; the connector only verifies against the injected
+// service (GitHub #272). Tests inject a stub that trusts every key so exec /
+// capture behaviour can be exercised without a known_hosts file.
+const trustAllHostKeys = { verify: () => 'MATCH' };
+
 function newSession() {
-  return new SshTerminalSession(silentLog, {
-    host: '127.0.0.1',
-    port: 22,
-    username: 'tester',
-    password: 'x',
-  });
+  return new SshTerminalSession(
+    silentLog,
+    {
+      host: '127.0.0.1',
+      port: 22,
+      username: 'tester',
+      password: 'x',
+    },
+    { knownHostsService: trustAllHostKeys },
+  );
 }
 
 /** Wait for the connector to open the next channel (it may take a tick or two). */
@@ -154,7 +163,7 @@ describe('SSH exec bounded capture', () => {
   });
 
   it('writes the FULL stream to the spill sink while keeping memory bounded', async () => {
-    const { createSpillStore } = require('../../../src-protocol/common/outputSpill');
+    const { createSpillStore } = require('../../../back/src/runtime/exec/outputSpill');
     const store = createSpillStore({ maxEntries: 3 });
     const spill = store.open();
 

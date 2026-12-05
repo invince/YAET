@@ -2,6 +2,13 @@
 
 This guide explains how to add new remote file system protocol support (e.g., WebDAV, S3) to the YAET File Explorer via the **plugin system**.
 
+> **Plugin contract (2027 structure):** a backend declares its capability at module level —
+> `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
+> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
+> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
+> `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
+
 ## 1. Architecture Overview
 
 YAET uses a plugin architecture for file explorer backends:
@@ -10,7 +17,7 @@ YAET uses a plugin architecture for file explorer backends:
 plugins/<plugin-id>/
 ├── manifest.json          # Plugin metadata
 ├── backend/
-│   ├── index.js           # Backend entry: register(context) + IPC handlers
+│   ├── index.js           # Backend entry: createConnector/createDesktop + createRoutes
 │   └── <type>.connector.js  # Connector class (extends EventEmitter)
 └── frontend/              # (Optional) Angular components
 ```
@@ -113,16 +120,9 @@ const { WebDavFileExplorer } = require('./webdav.connector');
 
 const sessions = new Map();
 
-function register(context) {
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, runtimeAPI, expressApp } = context;
 
-  // Register connector factory for AI tools
-  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
-  if (api) {
-    api.registerConnector('WEBDAV_FILE_EXPLORER', (log, config) => {
-      return new WebDavFileExplorer(log, config);
-    });
-  }
 
   // --- Express REST endpoints for file upload/download ---
 
@@ -187,7 +187,17 @@ function register(context) {
   logger.info('[webdav-file-explorer] Plugin registered');
 }
 
-module.exports = { register };
+/** Capability: module-level, registered by host/plugins/loader.js. */
+function createConnector(ctx) {
+  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+}
+
+module.exports = {
+  id: '<plugin-id>',
+  profileTypes: ['<PROFILE_TYPE>'],
+  createConnector,   // shells/file explorers; use createDesktop for remote desktops
+  createRoutes,
+};
 ```
 
 ## 3. Express API for File Transfer
@@ -225,7 +235,12 @@ For a custom frontend, create an Angular component and register it in the bundle
 
 ## 6. AI Tool Integration
 
-By calling `api.registerConnector('WEBDAV_FILE_EXPLORER', factory)`, your connector becomes resolvable via `RuntimeAPI.getConnector()` (used by `terminal_open` and the session tools for terminal-type connectors). The built-in AI file-operation tools currently cover the bundled protocols only (`scp_*_files`, `ftp_*_files`, `samba_*_files` in `toolDefinitions.js`) — a custom file protocol needs new tool definitions there; it is not picked up automatically.
+Declaring `profileTypes: ['WEBDAV_FILE_EXPLORER']` + `createConnector(ctx)` makes the explorer resolvable through
+`runtime.createConnector('WEBDAV_FILE_EXPLORER', log, config)` (and `RuntimeAPI.getConnector()` for profile-based
+access), which is what `session_attach` and the file tools use. The MCP/ACP `scp_*` tools are protocol-specific and are
+built from `runtime/tools/shared/scp.js`; the built-in AI file tools currently cover the bundled protocols only
+(`scp_*`, `ftp_*`, `samba_*` in `runtime/tools/builtin-ai/files.js`) — a custom file protocol needs its own tool
+definitions there; it is not picked up automatically.
 
 ## 7. Plugin Locations
 
