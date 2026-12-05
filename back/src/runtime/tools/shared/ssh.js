@@ -17,7 +17,7 @@ function missingSessionFactory() {
   });
 }
 
-function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = missingSessionFactory, pool = null) {
+function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = missingSessionFactory, pool = null, options = {}) {
   const sshPool = pool || createSshPool({ createSession });
   return [
     {
@@ -92,6 +92,12 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = miss
         properties: {},
       },
       handler: async () => {
+        // Injected by the built-in AI, which lists profiles from the live
+        // runtime instead of resolving the master key itself.
+        if (typeof options.listProfiles === 'function') {
+          const listed = await options.listProfiles();
+          return Array.isArray(listed) ? { profiles: listed } : listed;
+        }
         const profiles = await listSSHProfiles(getMasterKey);
         return { profiles };
       },

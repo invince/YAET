@@ -28,10 +28,11 @@ function createSharedTools(options = {}) {
     createScpExplorer,
     sshPool,
     sessionOptions = {},
+    listProfiles,
   } = options;
 
   return [
-    ...createSSHTools(getMasterKey, createSshSession, sshPool),
+    ...createSSHTools(getMasterKey, createSshSession, sshPool, { listProfiles }),
     ...createSCPTools(getMasterKey, createScpExplorer),
     ...createLocalTools(),
     ...createExecTools(),

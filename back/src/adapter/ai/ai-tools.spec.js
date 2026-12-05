@@ -7,18 +7,18 @@ const { getToolDefinitions } = require('./toolDefinitions');
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
 const { createSharedTools } = require('../../runtime/tools/shared');
 
-const SANCTIONED_SHARED_ALIASES = [
-  // §11.1: AI keeps its historical session names as aliases of the shared ones.
-  'session_list',
-  'session_read',
-];
-
+// After the §6/§11.1 renames every AI name that also exists for MCP/ACP comes
+// from the shared implementation — there are no AI-only aliases left.
 const SHARED_BACKED = [
   'local_execute',
   'scp_list_files',
   'scp_read_file',
   'scp_write_file',
-  ...SANCTIONED_SHARED_ALIASES,
+  'session_attach',
+  'session_send',
+  'session_read',
+  'session_list',
+  'yaet_profiles',
 ];
 
 function sharedNames() {

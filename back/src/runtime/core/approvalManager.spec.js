@@ -124,7 +124,8 @@ describe('ApprovalManager dangerous detection', () => {
 
   it('gates file-mutating tools even without a command string', () => {
     const rules = { mode: 'auto', dangerousCommands: [], dangerousPatterns: [] };
-    assert.equal(dangerous(rules, 'terminal_open', {}), true);
+    assert.equal(dangerous(rules, 'session_attach', {}), true);
+    assert.equal(dangerous(rules, 'session_send', {}), false, 'session_send is gated by its input, not the name');
     assert.equal(dangerous(rules, 'scp_delete_files', {}), true);
     assert.equal(dangerous(rules, 'scp_write_file', {}), true);
     assert.equal(dangerous(rules, 'ssh_execute', {}), false);

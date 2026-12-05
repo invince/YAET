@@ -31,12 +31,12 @@ function createSessionHandlers({ runtime, sessionContext = {} } = {}) {
   const tools = makeAiSessionTools(runtime, sessionContext);
   const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool.handler]));
 
+  // §6/§11.1: the historical AI names are gone — the AI now calls the same
+  // session_* tools as MCP/ACP (owner/chatSessionId are injected above).
   return {
-    terminal_open: (args) => byName.session_attach(args.profileId
-      ? { target: 'profile', profileId: args.profileId, rows: 24, cols: 80 }
-      : { target: 'local', rows: 24, cols: 80 }),
-    session_write: (args) => byName.session_send({ sessionId: args.id, input: args.input }),
-    session_read: (args) => byName.session_read({ sessionId: args.id, lastN: args.lastN == null ? 50 : args.lastN }),
+    session_attach: (args) => byName.session_attach(args || {}),
+    session_send: (args) => byName.session_send({ ...(args || {}), sessionId: args?.sessionId ?? args?.id }),
+    session_read: (args) => byName.session_read({ ...(args || {}), sessionId: args?.sessionId ?? args?.id }),
     session_list: () => (sessionContext.useContext ? byName.session_list({}) : []),
   };
 }

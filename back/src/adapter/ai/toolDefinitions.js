@@ -7,7 +7,18 @@ const { createSharedTools } = require('../../runtime/tools/shared');
  * §6: one name, one schema, one handler). The factories below are never called
  * — only the name/description/inputSchema are read.
  */
-const SHARED_BACKED_AI_NAMES = ['local_execute', 'scp_list_files', 'scp_read_file', 'scp_write_file'];
+const SHARED_BACKED_AI_NAMES = [
+  'local_execute',
+  'scp_list_files',
+  'scp_read_file',
+  'scp_write_file',
+  // §6/§11.1 renames: the AI now speaks the shared session_*/yaet_profiles names
+  'session_attach',
+  'session_send',
+  'session_read',
+  'session_list',
+  'yaet_profiles',
+];
 
 function sharedBackedDefinitions() {
   const unused = () => { throw new Error('schema-only: factories are never called here'); };
@@ -31,19 +42,7 @@ function sharedBackedDefinitions() {
 function getToolDefinitions() {
   return [
     ...sharedBackedDefinitions(),
-    {
-      type: 'function',
-      function: {
-        name: 'profile_list',
-        description: 'Search available connection profiles. Returns only id, name and type — use the id with other tools via profileId. Hosts and all credentials stay in the main process and are never exposed.',
-        parameters: {
-          type: 'object',
-          properties: {
-            keyword: { type: 'string', description: 'Optional keyword to filter by profile name' },
-          },
-        },
-      },
-    },
+
 
 
 
@@ -529,60 +528,10 @@ function getToolDefinitions() {
         },
       },
     },
-    {
-      type: 'function',
-      function: {
-        name: 'session_list',
-        description: 'List all active terminal sessions (SSH, Local, Telnet, WinRM, VNC) visible to the AI',
-        parameters: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'session_read',
-        description: 'Read recent output from a terminal session by session ID. Returns the buffered output lines.',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Session ID (from session_list)' },
-            lastN: { type: 'number', description: 'Optional number of recent output lines to read (default: use maxBufferLines setting)' },
-          },
-          required: ['id'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'terminal_open',
-        description: 'Open a persistent terminal session for AI interaction (SSH/Telnet/WinRM/Serial/local only). The session stays connected and can be used with session_write/session_read. File-explorer profiles cannot be opened — use scp_*/local_execute instead.',
-        parameters: {
-          type: 'object',
-          properties: {
-            profileId: { type: 'string', description: 'ID of the profile to use. Omit for local terminal.' },
-          },
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'session_write',
-        description: 'Send input to an AI-owned terminal session. Only works on sessions created by terminal_open.',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Session ID (must be AI-owned, from session_list)' },
-            input: { type: 'string', description: 'Input to send to the session (e.g. a shell command)' },
-          },
-          required: ['id', 'input'],
-        },
-      },
-    },
+
+
+
+
     {
       type: 'function',
       function: {
@@ -604,11 +553,11 @@ function getToolDefinitions() {
   ];
 }
 
-const SENSITIVE_TOOLS = ['local_execute', 'session_write', 'terminal_open'];
+const SENSITIVE_TOOLS = ['local_execute', 'session_send', 'session_attach'];
 
 // P0-2: file-mutating tools always go through the approval gate (auto mode
 // prompts for them, see ApprovalManager._isDangerous). Read-only tools
-// (profile_list, *_list_files, *_read_file, *_search_files, session_*) don't.
+// (yaet_profiles, *_list_files, *_read_file, *_search_files, session_*) don't.
 const DESTRUCTIVE_FILE_TOOL_SUFFIX = /_(write_file|delete_files|rename_file|copy_files|move_files|create_folder|download_file)$/;
 
 function needsApproval(toolName) {

@@ -481,9 +481,9 @@ function reloadSecrets() {
 function _getApprovalPreview(toolName, args) {
   const a = args || {};
   if (toolName === 'local_execute') return a.command || '';
-  if (toolName === 'session_write') return a.input || '';
+  if (toolName === 'session_send') return a.input || '';
   // P2-3: file tools previously previewed as '' — show what/where.
-  if (toolName === 'terminal_open') return `open ${a.profileId || 'local terminal'}`;
+  if (toolName === 'session_attach') return `open ${a.profileId || a.profileName || 'local terminal'}`;
   if (/_write_file$/.test(toolName || '')) return `${a.path || ''} (${(a.content || '').length} chars)`;
   if (/_delete_files$/.test(toolName || '')) return `${a.path || ''} :: ${(a.items || []).map(i => i && i.name).filter(Boolean).join(', ')}`;
   if (/_(copy|move)_files$/.test(toolName || '')) return `${(a.names || []).join(', ')} → ${a.targetPath || ''}`;

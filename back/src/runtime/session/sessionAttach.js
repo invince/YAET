@@ -480,7 +480,7 @@ function createSessionAttachTools(options = {}) {
           let connectOptions = { rows, cols };
           if (target === 'profile') {
             if (!args.profileId) {
-              return failSessionResult('PROFILE_ID_REQUIRED', 'Missing profileId for target "profile"', 'Call yaet_profiles or profile_list first.');
+              return failSessionResult('PROFILE_ID_REQUIRED', 'Missing profileId for target "profile"', 'Call yaet_profiles first.');
             }
             if (typeof options.createProfileSession !== 'function') {
               return failSessionResult('TARGET_UNSUPPORTED', 'target "profile" is not available in this process', 'Use target "ssh" or "local".');

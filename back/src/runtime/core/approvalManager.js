@@ -104,8 +104,8 @@ class ApprovalManager {
   _isDangerous(toolName, args, rules) {
     // P0-2: tools that mutate files or open new sessions always need a human
     // look in auto mode — command-text analysis can't cover them (no command
-    // string to scan, and session_write inputs arrive fragmented).
-    if (/^(terminal_open|.*_(write_file|delete_files|rename_file|copy_files|move_files|create_folder|download_file))$/.test(toolName || '')) return true;
+    // string to scan, and session_send inputs arrive fragmented).
+    if (/^(session_attach|.*_(write_file|delete_files|rename_file|copy_files|move_files|create_folder|download_file))$/.test(toolName || '')) return true;
 
     const raw = args.command || args.input || '';
     // Normalize full-width / non-breaking spaces so `rm　-rf` can't dodge the split.
