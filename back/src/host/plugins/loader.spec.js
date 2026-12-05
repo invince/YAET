@@ -176,3 +176,23 @@ test('loader: the real repo splits desktops from connectors', () => {
     reset();
   }
 });
+
+
+test('loader: the shipped ext-plugins-example set follows the current contract', () => {
+  const path2 = require('node:path');
+  const { hasConnector, hasDesktop, resetConnectors: reset } = require('../../runtime/connectors/registry');
+  reset();
+  try {
+    const out = bootstrapPlugins({
+      pluginsDir: path2.join(__dirname, '..', '..', '..', '..', 'ext-plugins-example'),
+      ctx: {},
+    });
+    assert.deepEqual(out.skipped, [], `examples must not be on the legacy path: ${out.skipped.join(', ')}`);
+    assert.ok(hasConnector('S3_FILE_EXPLORER'));
+    assert.ok(hasConnector('WEBDAV_FILE_EXPLORER'));
+    assert.ok(hasDesktop('SPICE_REMOTE_DESKTOP'), 'spice is a desktop, not a connector');
+    assert.equal(hasConnector('SPICE_REMOTE_DESKTOP'), false);
+  } finally {
+    reset();
+  }
+});

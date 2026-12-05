@@ -3,7 +3,19 @@ const { S3FileExplorer } = require('./s3.connector');
 
 const s3Map = new Map();
 
-function register(context) {
+const ID = 's3-file-explorer';
+const PROFILE_TYPES = ['S3_FILE_EXPLORER'];
+
+/**
+ * Capability (current contract): the host registers this factory through
+ * runtime/connectors/registry, so agent tools and IPC build the explorer the
+ * same way. `createRoutes` below holds the IPC side only.
+ */
+function createConnector(_ctx) {
+  return (log, config) => new S3FileExplorer(log, config);
+}
+
+function createRoutes(context) {
   const logger = context.logger;
   const pr = context.projectRequire;
   const expressAppGetter = typeof context.expressApp === 'function'
@@ -319,4 +331,9 @@ function register(context) {
   logger.info('[s3-file-explorer] Plugin registered');
 }
 
-module.exports = { register };
+/** Legacy alias — the pluginHost path still calls this. */
+function register(context) {
+  return createRoutes(context);
+}
+
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };

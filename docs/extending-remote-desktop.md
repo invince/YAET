@@ -4,6 +4,13 @@ This guide explains how to add new remote desktop connection types to YAET via t
 
 > **Note**: The SPICE examples below are from the external plugin ([`ext-plugins-example/spice-remote-desktop/`](../ext-plugins-example/spice-remote-desktop/)), which is not bundled with YAET. Use it as a reference when building your own remote desktop plugin.
 
+> **Contract update (2027 structure):** a plugin backend now declares its capability at module level —
+> `createConnector(ctx)` for shells/file explorers, `createDesktop(ctx)` for remote desktops — and keeps IPC in
+> `createRoutes(ctx)`; the host registers those factories, so nothing calls `api.registerConnector(...)` by hand any
+> more. The example below still shows the IPC-time `api.registerConnector(...)` call: it is the legacy placement and
+> still works via `register()`, but new plugins should use the module-level shape (`plugins/ssh-terminal`,
+> `plugins/vnc-remote-desktop` and `ext-plugins-example/*` are the reference implementations).
+
 ## 1. Architecture Overview
 
 YAET uses a plugin architecture for remote desktop backends:
