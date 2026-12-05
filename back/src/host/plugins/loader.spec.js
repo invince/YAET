@@ -196,3 +196,38 @@ test('loader: the shipped ext-plugins-example set follows the current contract',
     reset();
   }
 });
+
+// Regression (#271 / #272 / #273): the headless bootstrap must hand plugins the
+// stateful runtime services as working factories. A missing `require` in the
+// loader stayed invisible until a real session dialled, so pin it here.
+test('loader: injects resolvable proxyTunnel + knownHostsService factories', () => {
+  resetConnectors();
+  try {
+    bootstrapPlugins({ ctx: {}, routes: false });
+    const silent = { info() {}, warn() {}, error() {}, debug() {} };
+
+    const ssh = createConnector('SSH_TERMINAL', silent, {});
+    const knownHosts = ssh._knownHostsSvc();
+    assert.equal(typeof knownHosts.verify, 'function');
+    assert.equal(typeof knownHosts.filePath(), 'string');
+    assert.equal(typeof ssh._proxyService().createProxyConnection, 'function');
+
+    const telnet = createConnector('TELNET_TERMINAL', silent, {});
+    assert.equal(typeof telnet._proxyService().createProxyConnection, 'function');
+  } finally {
+    resetConnectors();
+  }
+});
+
+test('loader: an explicit ctx service wins over the default', () => {
+  resetConnectors();
+  const marker = { verify: () => 'MATCH' };
+  try {
+    bootstrapPlugins({ ctx: { knownHostsService: marker }, routes: false });
+    const silent = { info() {}, warn() {}, error() {}, debug() {} };
+    const ssh = createConnector('SSH_TERMINAL', silent, {});
+    assert.equal(ssh._knownHostsSvc(), marker);
+  } finally {
+    resetConnectors();
+  }
+});

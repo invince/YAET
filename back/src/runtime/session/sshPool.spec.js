@@ -182,6 +182,10 @@ describe('SSH connector error events (regression: MCP server must survive)', () 
       username: 'nobody',
       password: 'irrelevant',
       readyTimeout: 3000,
+    }, {
+      // #272: the host injects the pinned-key store; a stub that trusts every
+      // key keeps this test about the failed handshake, not about host keys.
+      knownHostsService: () => ({ verify: () => 'MATCH' }),
     });
     let rejected = false;
     try {

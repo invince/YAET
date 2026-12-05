@@ -96,14 +96,11 @@ describe('layer guards', () => {
     // Everything else under runtime/** is internal implementation.
     // Known debt is listed explicitly so new violations fail while the existing
     // ones stay visible; each entry must be replaced by ctx injection.
-    // Ratchet: today's inventory of runtime-internal imports from plugins.
-    // Tracked as GitHub issues #269-#273 (one per entry); delete an entry here
-    // when its issue is closed.
-    // Every entry must eventually be replaced by ctx injection; the guard fails
-    // when a NEW internal import appears.
-    const KNOWN_DEBT = [
-      'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/knownHostsService',
-    ];
+    // Ratchet: this list held every plugin → runtime-internal import while the
+    // 2027 refactor unwound them (#269-#273). It is now empty — a new internal
+    // import from plugins/ must fail this test; do not re-add entries, inject
+    // the capability through the plugin ctx instead.
+    const KNOWN_DEBT = [];
     const hits = grep("require\\(['\"][^'\"]*back/src/runtime/", 'plugins/*/backend ext-plugins-example/*/backend')
       .split('\n')
       .filter(Boolean)

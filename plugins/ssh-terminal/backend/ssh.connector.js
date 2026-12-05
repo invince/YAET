@@ -7,7 +7,7 @@
 const { Client } = require('ssh2');
 const { StringDecoder } = require('string_decoder');
 const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
-const { KnownHostsService, keyInfo } = require('../../../back/src/runtime/services/knownHostsService');
+const { keyInfo } = require('../../../back/src/runtime/interfaces/hostKeyInfo');
 const { createStreamCapture } = require('../../../back/src/runtime/interfaces/outputCapture');
 
 /**
@@ -166,12 +166,16 @@ class SshTerminalSession extends TerminalRuntimeApi {
    *        ProxyService instance or a `(log) => instance` factory. Plugins only
    *        depend on runtime/interfaces/**, so the service is never required
    *        here (2027 layering rule; see issues #271 / #273).
+   * @param {object|Function} [opts.knownHostsService] known_hosts store, same
+   *        injection shape (`ctx.knownHostsService`). Stateful — the host owns
+   *        the pinned keys, the connector only verifies against them (#272).
    */
   constructor(log, sshConfig, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = sshConfig || null;
     this._proxyTunnel = opts.proxyTunnel || null;
+    this._knownHostsInjected = opts.knownHostsService || null;
     this.conn = null;
     this.stream = null;
     this._connected = false;
@@ -185,9 +189,29 @@ class SshTerminalSession extends TerminalRuntimeApi {
     this._decoder = new StringDecoder('utf8');
   }
 
+  /**
+   * Resolve the known_hosts store (stateful: owns the pinned keys).
+   *
+   * Injected by the composition root as `ctx.knownHostsService`; an explicit
+   * per-connection `knownHostsSvc` option still wins (used by callers that
+   * already hold a service, e.g. the hostkey tools).
+   *
+   * Fail-closed: with no service there is nothing to verify keys against, so
+   * this throws rather than letting the handshake through unpinned. `connect()`
+   * builds the hostVerifier before dialling, so the session is refused with a
+   * clear error instead of a silent trust-on-first-use.
+   */
   _knownHostsSvc() {
-    if (!this._knownHosts) this._knownHosts = new KnownHostsService(this.log);
-    return this._knownHosts;
+    if (this._knownHosts) return this._knownHosts;
+    const injected = this._knownHostsInjected;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.verify !== 'function') {
+      throw new Error(
+        'SSH known_hosts: no KnownHostsService injected (plugin contract: ctx.knownHostsService)',
+      );
+    }
+    this._knownHosts = svc;
+    return svc;
   }
 
   /**

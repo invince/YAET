@@ -26,12 +26,17 @@ const PROFILE_TYPES = ['SSH_TERMINAL'];
 /**
  * Capability: how to build an SSH session. No Electron, no IPC.
  *
- * Proxy tunnelling is a runtime service (stateful), so it is injected via the
- * plugin context rather than required from `runtime/services/**` (2027 layering
- * rule; GitHub #271). Accepts an instance or a `(log) => instance` factory.
+ * Stateful runtime services are injected by the composition root, not required
+ * from `runtime/services/**` (2027 layering rule; GitHub #271 / #272):
+ *   - proxyTunnel       — SOCKS/HTTP CONNECT tunnelling (ProxyService)
+ *   - knownHostsService — the pinned host-key store (KnownHostsService)
+ * Each accepts an instance or a `(log) => instance` factory.
  */
 function sessionOpts(ctx) {
-  return { proxyTunnel: (ctx && ctx.proxyTunnel) || null };
+  return {
+    proxyTunnel: (ctx && ctx.proxyTunnel) || null,
+    knownHostsService: (ctx && ctx.knownHostsService) || null,
+  };
 }
 
 function createConnector(ctx) {

@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { registerConnector, registerDesktop, listConnectors } = require('../../runtime/connectors/registry');
 const { ProxyService } = require('../../runtime/services/proxyService');
+const { KnownHostsService } = require('../../runtime/services/knownHostsService');
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, '..', '..', '..', '..', 'plugins');
 
@@ -45,19 +46,22 @@ function discover(pluginsDir) {
 }
 
 /**
- * Composition root default: hand every plugin the proxy-tunnelling capability.
+ * Composition root defaults: hand every plugin the stateful runtime services it
+ * needs. Connectors must not `require` runtime/services/** (2027 layering rule;
+ * GitHub #271 / #272 / #273), so the host injects them instead.
  *
- * Connectors must not `require` runtime/services/** (2027 layering rule; GitHub
- * #271 / #273), so the host injects the service instead. It stays a lazy
- * factory — no instance is built until a session actually dials through a proxy.
- * An explicit ctx.proxyTunnel always wins (the Electron host supplies its own).
+ * Both stay lazy factories — no instance (and no known_hosts read) happens until
+ * a session actually dials. An explicit ctx value always wins (the Electron host
+ * supplies its own).
  *
  * @param {object} ctx
- * @returns {object} ctx with proxyTunnel guaranteed
+ * @returns {object} ctx with proxyTunnel + knownHostsService guaranteed
  */
-function withProxyTunnel(ctx) {
-  if (ctx.proxyTunnel) return ctx;
-  return { ...ctx, proxyTunnel: (log) => new ProxyService(log || ctx.logger) };
+function withInjectedServices(ctx) {
+  const out = { ...ctx };
+  if (!out.proxyTunnel) out.proxyTunnel = (log) => new ProxyService(log || ctx.logger);
+  if (!out.knownHostsService) out.knownHostsService = (log) => new KnownHostsService(log || ctx.logger);
+  return out;
 }
 
 /**
@@ -70,7 +74,7 @@ function withProxyTunnel(ctx) {
  */
 function bootstrapPlugins(options = {}) {
   const pluginsDir = options.pluginsDir || DEFAULT_PLUGINS_DIR;
-  const ctx = withProxyTunnel(options.ctx || {});
+  const ctx = withInjectedServices(options.ctx || {});
   const withRoutes = options.routes !== undefined ? options.routes : Boolean(ctx.ipcMain);
   const registered = [];
   const routes = [];
