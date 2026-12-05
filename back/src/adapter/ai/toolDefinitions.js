@@ -1,7 +1,36 @@
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
+const { createSharedTools } = require('../../runtime/tools/shared');
+
+/**
+ * These four names also exist for MCP/ACP, so their schema is taken from the
+ * shared implementation instead of being hand-maintained here (structure doc
+ * §6: one name, one schema, one handler). The factories below are never called
+ * — only the name/description/inputSchema are read.
+ */
+const SHARED_BACKED_AI_NAMES = ['local_execute', 'scp_list_files', 'scp_read_file', 'scp_write_file'];
+
+function sharedBackedDefinitions() {
+  const unused = () => { throw new Error('schema-only: factories are never called here'); };
+  const tools = createSharedTools({
+    getMasterKey: unused,
+    createSshSession: unused,
+    createScpExplorer: unused,
+  });
+  return tools
+    .filter((tool) => SHARED_BACKED_AI_NAMES.includes(tool.name))
+    .map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.inputSchema,
+      },
+    }));
+}
 
 function getToolDefinitions() {
   return [
+    ...sharedBackedDefinitions(),
     {
       type: 'function',
       function: {
@@ -15,67 +44,10 @@ function getToolDefinitions() {
         },
       },
     },
-    {
-      type: 'function',
-      function: {
-        name: 'local_execute',
-        description: 'Execute a command on the local machine directly (no profile needed). Runs in the user\'s active terminal directory when available (same cwd as the terminal the user is looking at); otherwise in the app home directory. The returned `cwd` field tells you where it ran — trust it over guesses.',
-        parameters: {
-          type: 'object',
-          properties: {
-            command: { type: 'string', description: 'Command to execute on the local machine' },
-          },
-          required: ['command'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'scp_list_files',
-        description: 'List files in a remote directory via SFTP using a saved profile',
-        parameters: {
-          type: 'object',
-          properties: {
-            profileId: { type: 'string', description: 'ID of the profile to use' },
-            path: { type: 'string', description: 'Remote directory path' },
-          },
-          required: ['profileId', 'path'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'scp_read_file',
-        description: 'Read a remote text file via SFTP using a saved profile. Binary files are rejected (use *_download_file). Large files are truncated (see truncated/totalBytes).',
-        parameters: {
-          type: 'object',
-          properties: {
-            profileId: { type: 'string', description: 'ID of the profile to use' },
-            path: { type: 'string', description: 'Remote file path' },
-            maxBytes: { type: 'number', description: 'Max bytes to return (default 131072, clamped to 1024-1048576)' },
-          },
-          required: ['profileId', 'path'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'scp_write_file',
-        description: 'Write content to a remote file via SFTP using a saved profile',
-        parameters: {
-          type: 'object',
-          properties: {
-            profileId: { type: 'string', description: 'ID of the profile to use' },
-            path: { type: 'string', description: 'Remote file path' },
-            content: { type: 'string', description: 'File content to write' },
-          },
-          required: ['profileId', 'path', 'content'],
-        },
-      },
-    },
+
+
+
+
     {
       type: 'function',
       function: {

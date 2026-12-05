@@ -195,13 +195,29 @@ function makeExplorer(createExplorer, log, config) {
   return isClass ? new createExplorer(log, config) : createExplorer(log, config);
 }
 
+/**
+ * Build (or inject) the explorer for one tool call.
+ *
+ * MCP/ACP resolve the profile themselves (credentialResolver + master key).
+ * The built-in AI already holds a live connector for the profile, so it passes
+ * `options.getExplorer(args)` and no master key is involved.
+ */
+async function resolveExplorer(getMasterKey, createExplorer, options, args) {
+  if (typeof options.getExplorer === 'function') {
+    const injected = await options.getExplorer(args);
+    if (injected) return injected;
+  }
+  const config = await resolveConfig(args, getMasterKey);
+  return makeExplorer(createExplorer, log, config);
+}
+
 function missingExplorerFactory() {
   throw Object.assign(new Error('SCP explorer factory not provided'), {
     code: 'SCP_RUNTIME_UNAVAILABLE',
   });
 }
 
-function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = missingExplorerFactory) {
+function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = missingExplorerFactory, options = {}) {
   return [
     {
       name: 'scp_list_files',
@@ -235,8 +251,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
         required: [],
       },
       handler: async (args) => {
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
         const directory = normalizeRemotePath(args.path == null || args.path === '' ? '/' : args.path);
         let data;
         try {
@@ -299,8 +314,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
         const target = requiredAbsolutePath(args.path);
         if (target.error) return target.error;
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
         const statResult = await statOrError(explorer, target.path);
         if (statResult.error) return statResult.error;
         if (statIsDirectory(statResult.stat)) {
@@ -384,8 +398,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
           return scpFailure('CONTENT_REQUIRED', 'File content is required', { path: target.path });
         }
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
 
         const parentError = await ensureParentDirectory(explorer, target.path);
         if (parentError) return parentError;
@@ -483,8 +496,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
           if (target.error) return target.error;
         }
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
 
         const statResult = await statOrError(explorer, target.path);
         if (statResult.error) return statResult.error;
@@ -537,8 +549,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
         const target = requiredAbsolutePath(args.path);
         if (target.error) return target.error;
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
         const statResult = await statOrError(explorer, target.path);
         if (statResult.error) return statResult.error;
 
@@ -598,8 +609,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
           });
         }
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
         const sourceResult = await statOrError(explorer, source.path);
         if (sourceResult.error) return sourceResult.error;
 
@@ -664,8 +674,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
         if (target.error) return target.error;
         if (target.path === '/') return scpFailure('PATH_IS_ROOT', 'Remote root directory already exists', { path: target.path });
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
 
         try {
           const result = await explorer.createDirectory(target.path, args.recursive !== false);
@@ -724,8 +733,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
         const normalized = normalizeChmodMode(args.mode);
         if (normalized.error) return normalized.error;
 
-        const config = await resolveConfig(args, getMasterKey);
-        const explorer = makeExplorer(createExplorer, log, config);
+        const explorer = await resolveExplorer(getMasterKey, createExplorer, options, args);
 
         const statResult = await statOrError(explorer, target.path);
         if (statResult.error) return statResult.error;

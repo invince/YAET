@@ -83,15 +83,10 @@ function createFileHandlers({ getConnector, sessionContext } = {}) {
   }
 
   return {
-    scp_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path)),
     ftp_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path)),
     samba_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path)),
-
-    scp_read_file: readTextFile,
     ftp_read_file: readTextFile,
     samba_read_file: readTextFile,
-
-    scp_write_file: (args) => withConnector(args.profileId, (c) => filesOps.writeFile(c, args.path, args.content, { overwrite: true })),
     ftp_write_file: (args) => withConnector(args.profileId, (c) => filesOps.writeFile(c, args.path, args.content, { overwrite: true })),
     samba_write_file: (args) => withConnector(args.profileId, (c) => filesOps.writeFile(c, args.path, args.content, { overwrite: true })),
 
