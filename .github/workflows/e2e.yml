@@ -51,6 +51,24 @@ jobs:
         # safely skipped by ssh2 itself (try/catch fallback).
         run: npm ci
 
+      - name: Verify Electron binary
+        # A partially restored npm cache can leave node_modules/electron/dist
+        # incomplete. Four workers then each try to "repair" it at launch time:
+        # 'failed to create .../libGLESv2.so: File exists (os error 17)',
+        # 'spawn ETXTBSY' and 'Electron failed to install correctly', after which
+        # arbitrary tests fail not-found. Check once, before any worker starts.
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$(node -p "require('electron')")"
+          echo "electron binary: $bin"
+          if [ ! -x "$bin" ] || [ ! -f node_modules/electron/dist/version ]; then
+            echo "::warning::electron dist looks incomplete - reinstalling"
+            node node_modules/electron/install.js
+          fi
+          test -x "$(node -p "require('electron')")"
+          cat node_modules/electron/dist/version
+
       - name: Install xvfb (Linux)
         run: sudo apt-get install -y xvfb
 
