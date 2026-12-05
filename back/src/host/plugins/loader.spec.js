@@ -117,7 +117,7 @@ test('loader: the real repo ships ssh-terminal in the final shape', () => {
 });
 
 
-test('adapter layer no longer requires the ssh plugin (registry only)', () => {
+test('adapter layer no longer requires ssh or scp plugins (registry only)', () => {
   const fs2 = require('node:fs');
   const path2 = require('node:path');
   const adapterDir = path2.join(__dirname, '..', '..', 'adapter');
@@ -133,8 +133,8 @@ test('adapter layer no longer requires the ssh plugin (registry only)', () => {
   };
 
   const offenders = walk(adapterDir)
-    .filter((f) => /require\(\s*['"][^'"]*plugins\/ssh-terminal/.test(fs2.readFileSync(f, 'utf8')))
+    .filter((f) => /require\(\s*['"][^'"]*plugins\/(?:ssh-terminal|scp-file-explorer)/.test(fs2.readFileSync(f, 'utf8')))
     .map((f) => path2.relative(adapterDir, f));
 
-  assert.deepEqual(offenders, [], `adapter still requires plugins/ssh-terminal: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `adapter still requires a migrated plugin: ${offenders.join(', ')}`);
 });

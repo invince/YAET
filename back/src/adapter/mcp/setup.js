@@ -6,9 +6,8 @@
  * drift apart.
  */
 const { createConnector } = require('../../runtime/connectors/registry');
-// SCP is still plugin-loaded; SSH already comes through the connector registry
-// (plugins/ssh-terminal declares createConnector, the bootstrap registers it).
-const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
+// Both SSH and SCP come through the connector registry (the plugins declare
+// createConnector; host/plugins/loader.js registers them at startup).
 const { createSharedTools } = require('../../runtime/tools/shared');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
@@ -21,7 +20,7 @@ function registerAll(server, getMasterKey, log, createSession, options = {}) {
     getMasterKey,
     log,
     createSshSession,
-    createScpExplorer: ScpFileExplorer,
+    createScpExplorer: (log, config) => createConnector('SCP_FILE_EXPLORER', log, config),
     sessionOptions: { createLocalSession: options.localTerminalSessionFactory || undefined },
   })) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);

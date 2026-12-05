@@ -9,8 +9,7 @@
  * reworded tool now shows up as a parity-test failure instead of a client bug.
  */
 const { createConnector } = require('../../runtime/connectors/registry');
-// SCP is still plugin-loaded; SSH comes through the connector registry.
-const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
+// SSH and SCP both come through the connector registry.
 const { createSharedTools } = require('../../runtime/tools/shared');
 
 /**
@@ -32,7 +31,7 @@ function createAcpTools(options = {}) {
     getMasterKey,
     log,
     createSshSession,
-    createScpExplorer: ScpFileExplorer,
+    createScpExplorer: (l, config) => createConnector('SCP_FILE_EXPLORER', l, config),
     sshPool,
     sessionOptions: { createLocalSession: options.createLocalSession },
   });
