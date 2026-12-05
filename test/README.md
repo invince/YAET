@@ -2,6 +2,8 @@
 
 Three layers, three very different contracts. Pick the layer before writing a line of code.
 
+Case inventories: [`Integration-TestPlan.md`](Integration-TestPlan.md) · [`E2E-TestPlan.md`](E2E-TestPlan.md).
+
 | Layer | Where | Runner | Runs when | Talks to |
 |---|---|---|---|---|
 | **Unit** | next to the code (`*.spec.js`) | `npm run test:main` (node:test) + `npm test` (Karma) | every build / PR | fakes are allowed |

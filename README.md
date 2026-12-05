@@ -423,7 +423,7 @@ npm run test:integration:down     # tear containers and volumes down
 docker compose -f test/integration/docker-compose.yml run --rm test touch /src/x   # → Read-only file system
 ```
 
-Everything under `test/` is split by contract: `test/e2e/` (Playwright + Electron) and `test/integration/` (real servers in containers). The rules for writing either layer — real server, no green paint, server-side assertions, mutation verification, serial runs — are in [`test/README.md`](test/README.md); the harness internals and its pitfalls are in [`test/integration/README.md`](test/integration/README.md).
+Everything under `test/` is split by contract: `test/e2e/` (Playwright + Electron) and `test/integration/` (real servers in containers). The rules for writing either layer — real server, no green paint, server-side assertions, mutation verification, serial runs — are in [`test/README.md`](test/README.md); the harness internals and its pitfalls are in [`test/integration/README.md`](test/integration/README.md). Case inventory: [`test/Integration-TestPlan.md`](test/Integration-TestPlan.md).
 
 ### E2E Tests
 
