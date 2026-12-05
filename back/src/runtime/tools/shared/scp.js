@@ -1,16 +1,15 @@
-const { ScpFileExplorer } = require('../../../../../plugins/scp-file-explorer/backend/scp');
-const { Logger } = require('../../../runtime/platform/logger');
-const { resolveConfig } = require('../../../runtime/credentials/credentialResolver');
-const { maxOutputBytes } = require('../../../runtime/exec/toolResult');
+const { Logger } = require('../../platform/logger');
+const { resolveConfig } = require('../../credentials/credentialResolver');
+const { maxOutputBytes } = require('../../exec/toolResult');
 const {
   normalizeRemotePath,
   isAbsoluteRemotePath,
   remoteParentDir,
   remoteBaseName,
   joinRemote,
-} = require('../../../runtime/exec/pathUtil');
+} = require('../../exec/pathUtil');
 
-const { resolveMasterKey } = require('../../../runtime/credentials/masterKey');
+const { resolveMasterKey } = require('../../credentials/masterKey');
 
 const log = new Logger('mcp-scp');
 const BINARY_PROBE_BYTES = 8192;
@@ -196,7 +195,13 @@ function makeExplorer(createExplorer, log, config) {
   return isClass ? new createExplorer(log, config) : createExplorer(log, config);
 }
 
-function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = ScpFileExplorer) {
+function missingExplorerFactory() {
+  throw Object.assign(new Error('SCP explorer factory not provided'), {
+    code: 'SCP_RUNTIME_UNAVAILABLE',
+  });
+}
+
+function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = missingExplorerFactory) {
   return [
     {
       name: 'scp_list_files',

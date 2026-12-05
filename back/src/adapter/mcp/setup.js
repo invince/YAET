@@ -5,31 +5,23 @@
  * the `--mcp` block in `src-electron/electronMain.js`) so they can never
  * drift apart.
  */
-const { createSSHTools } = require('./tools/ssh');
-const { createSCPTools } = require('./tools/scp');
-const { createLocalTools } = require('./tools/local');
-const { createExecTools } = require('../../runtime/exec/execDetached');
-const { createKnownHostsTools } = require('./tools/knownHosts');
-const { createSessionAttachTools } = require('../../runtime/session/sessionAttach');
+const { SshTerminalSession } = require('../../../../plugins/ssh-terminal/backend/ssh.connector');
+const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
+const { createSharedTools } = require('../../runtime/tools/shared');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
 
 function registerAll(server, getMasterKey, log, createSession, options = {}) {
   const say = (m) => { if (log) log.info(m); };
+  const createSshSession = createSession || ((config) => new SshTerminalSession(log, config));
 
-  for (const tool of [
-    ...createSSHTools(getMasterKey, createSession),
-    ...createSCPTools(getMasterKey),
-    ...createLocalTools(),
-    ...createExecTools(),
-    ...createKnownHostsTools(getMasterKey),
-    ...createSessionAttachTools({
-      log,
-      getMasterKey,
-      createSshSession: createSession || undefined,
-      createLocalSession: options.localTerminalSessionFactory || undefined,
-    }),
-  ]) {
+  for (const tool of createSharedTools({
+    getMasterKey,
+    log,
+    createSshSession,
+    createScpExplorer: ScpFileExplorer,
+    sessionOptions: { createLocalSession: options.localTerminalSessionFactory || undefined },
+  })) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
     say(`Registered tool: ${tool.name}`);
   }

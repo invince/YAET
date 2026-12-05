@@ -12,20 +12,16 @@
  *
  * `probe`/`pin` reuse the CLI's `handshake()` so MCP and CLI can never drift.
  */
-const { Logger } = require('../../../runtime/platform/logger');
-const { resolveConfig } = require('../../../runtime/credentials/credentialResolver');
-const { resolveMasterKey } = require('../../../runtime/credentials/masterKey');
-const { KnownHostsService } = require('../../../runtime/services/knownHostsService');
-const { handshake, normalizeFingerprint } = require('../../cli/commands/hostkey');
+const { Logger } = require('../../platform/logger');
+const { resolveConfig } = require('../../credentials/credentialResolver');
+const { resolveMasterKey } = require('../../credentials/masterKey');
+const { KnownHostsService } = require('../../services/knownHostsService');
+const { handshake, normalizeFingerprint } = require('../../credentials/sshHandshake');
 
 const log = new Logger('mcp-known-hosts');
 
 async function defaultGetMasterKey() {
   return resolveMasterKey();
-}
-
-function defaultProbe(config) {
-  return handshake(config);
 }
 
 function defaultGetService() {
@@ -101,8 +97,11 @@ function probeHint(status) {
 }
 
 function createKnownHostsTools(getMasterKey = defaultGetMasterKey, deps = {}) {
-  const probe = deps.probe || defaultProbe;
   const getService = deps.getService || defaultGetService;
+  const probe = deps.probe || ((config) => handshake(config, {
+    createSession: deps.createSshSession,
+    getService,
+  }));
   const resolve = deps.resolveConfig || resolveConfig;
 
   return [

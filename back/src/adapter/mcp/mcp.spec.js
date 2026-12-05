@@ -13,8 +13,8 @@ const { MCPServer } = require('./server');
 const { createResources } = require('./resources');
 const { createPrompts } = require('./prompts');
 const { registerAll } = require('./setup');
-const { createSCPTools } = require('./tools/scp');
-const { createKnownHostsTools } = require('./tools/knownHosts');
+const { createSCPTools } = require('../../runtime/tools/shared/scp');
+const { createKnownHostsTools } = require('../../runtime/tools/shared/knownHosts');
 const execDetached = require('../../runtime/exec/execDetached');
 const { createExecTools } = execDetached;
 const { KnownHostsService, fingerprintSHA256 } = require('../../runtime/services/knownHostsService');
@@ -961,7 +961,7 @@ describe('MCP SCP tool contract', () => {
     // Regression: production passes the ScpFileExplorer class, which must get `new`.
     // Calling it bare throws "Class constructor … cannot be invoked without 'new'"
     // at handler time — invisible to tests that all inject a factory.
-    const { makeExplorer } = require('./tools/scp');
+    const { makeExplorer } = require('../../runtime/tools/shared/scp');
     const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
     const built = makeExplorer(ScpFileExplorer, null, { host: '127.0.0.1', username: 'u' });
     assert.ok(built instanceof ScpFileExplorer, 'real class must be constructed with new');
@@ -1278,7 +1278,7 @@ describe('MCP SCP tool contract', () => {
 });
 
 describe('MCP disk spill (capture:"disk")', () => {
-  const { createLocalTools } = require('./tools/local');
+  const { createLocalTools } = require('../../runtime/tools/shared/local');
 
   function entry(tools, name) {
     const found = tools.find((item) => item.name === name);

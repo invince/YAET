@@ -1,0 +1,497 @@
+/**
+ * PluginManager (runtime, Electron-free): discovery, integrity, capability
+ * restrictions, loading, and merged-manifest generation.
+ * Run: node --test back/src/runtime/core/pluginHost.spec.js
+ */
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-plugin-'));
+process.env.YAET_HOME = tmp;
+delete process.env.NODE_ENV;
+
+const { PluginManager } = require('./pluginHost');
+
+after(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+function fakeLog() {
+  const calls = [];
+  const record = (level) => (...a) => calls.push([level, ...a]);
+  return { calls, info: record('info'), warn: record('warn'), error: record('error') };
+}
+
+function makeRoot() {
+  return fs.mkdtempSync(path.join(tmp, 'root-'));
+}
+
+function setup({ enabled, rawEnabled } = {}) {
+  const root = makeRoot();
+  const home = path.join(root, 'home');
+  const appRoot = path.join(root, 'app', 'back');
+  const bundledDir = path.join(root, 'app', 'plugins');
+  const externalDir = path.join(home, '.yaet', 'plugins');
+  fs.mkdirSync(appRoot, { recursive: true });
+  fs.mkdirSync(bundledDir, { recursive: true });
+  fs.mkdirSync(externalDir, { recursive: true });
+  process.env.YAET_HOME = home;
+  if (enabled !== undefined) {
+    fs.writeFileSync(path.join(externalDir, 'enabled.json'), JSON.stringify(enabled));
+  } else if (rawEnabled !== undefined) {
+    fs.writeFileSync(path.join(externalDir, 'enabled.json'), rawEnabled);
+  }
+  const log = fakeLog();
+  const pm = new PluginManager(appRoot, log);
+  return { root, home, appRoot, bundledDir, externalDir, log, pm };
+}
+
+function manifest(id, over = {}) {
+  return {
+    id, name: id, version: '1.0.0', category: 'ssh', profileType: 'ssh', ...over,
+  };
+}
+
+function addPlugin(baseDir, man, backendSource) {
+  const dir = path.join(baseDir, man.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(man));
+  if (backendSource !== undefined) {
+    fs.mkdirSync(path.join(dir, 'backend'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'backend', 'index.js'), backendSource);
+  }
+  return dir;
+}
+
+function warnings(log) {
+  return log.calls.filter(([level]) => level === 'warn').map(([, msg]) => String(msg)).join('\n');
+}
+
+describe('enabled list', () => {
+  it('normalizes true and object entries, dropping anything else', () => {
+    const { pm } = setup({ enabled: { a: true, b: { enabled: true, hash: 'h' }, c: false, d: 'x' } });
+    assert.deepEqual(pm._enabledList, { a: { enabled: true }, b: { enabled: true, hash: 'h' } });
+  });
+
+  it('ignores malformed JSON', () => {
+    const { pm } = setup({ rawEnabled: '{nope' });
+    assert.deepEqual(pm._enabledList, {});
+  });
+
+  it('persists enable and disable', () => {
+    const { pm, externalDir } = setup();
+    const m = manifest('p');
+    pm.enablePlugin('p', m);
+    assert.deepEqual(pm._enabledList.p, { enabled: true, hash: pm._computeManifestHash(m) });
+    let saved = JSON.parse(fs.readFileSync(path.join(externalDir, 'enabled.json'), 'utf8'));
+    assert.deepEqual(saved.p, pm._enabledList.p);
+
+    pm.disablePlugin('p');
+    assert.equal(pm._enabledList.p, undefined);
+    saved = JSON.parse(fs.readFileSync(path.join(externalDir, 'enabled.json'), 'utf8'));
+    assert.deepEqual(saved, {});
+  });
+});
+
+describe('manifest hashing', () => {
+  it('is deterministic and file-order independent', () => {
+    const { pm } = setup();
+    const a = { id: 'x', name: 'X', version: '1' };
+    const b = { version: '1', name: 'X', id: 'x' };
+    assert.equal(pm._computeManifestHash(a), pm._computeManifestHash(b));
+  });
+
+  it('ignores _hash and _hmac fields', () => {
+    const { pm } = setup();
+    const m = { id: 'x', name: 'X' };
+    assert.equal(
+      pm._computeManifestHash({ ...m, _hash: 'a', _hmac: 'b' }),
+      pm._computeManifestHash(m),
+    );
+  });
+
+  it('changes when top-level content changes', () => {
+    const { pm } = setup();
+    assert.notEqual(
+      pm._computeManifestHash({ id: 'x', name: 'X' }),
+      pm._computeManifestHash({ id: 'x', name: 'Y' }),
+    );
+  });
+
+  it('computes key-bound HMACs', () => {
+    const { pm } = setup();
+    const m = { id: 'x', name: 'X' };
+    assert.equal(pm._computeManifestHmac(m, 'k1'), pm._computeManifestHmac(m, 'k1'));
+    assert.notEqual(pm._computeManifestHmac(m, 'k1'), pm._computeManifestHmac(m, 'k2'));
+  });
+});
+
+describe('integrity verification', () => {
+  it('verifies bundled hashes and rejects mismatches', () => {
+    const { pm, bundledDir } = setup();
+    const m = manifest('alpha', { enabled: true });
+    fs.writeFileSync(
+      path.join(bundledDir, 'manifest-hashes.json'),
+      JSON.stringify({ alpha: pm._computeManifestHash(m) }),
+    );
+    assert.equal(pm._verifyManifestIntegrity('alpha', m, 'bundled').valid, true);
+    const bad = pm._verifyManifestIntegrity('alpha', { ...m, name: 'tampered' }, 'bundled');
+    assert.equal(bad.valid, false);
+    assert.match(bad.reason, /hash mismatch/);
+  });
+
+  it('accepts bundled plugins without a hashes file', () => {
+    const { pm } = setup();
+    assert.equal(pm._verifyManifestIntegrity('x', manifest('x'), 'bundled').valid, true);
+  });
+
+  it('verifies external hashes recorded at enable time', () => {
+    const { pm } = setup();
+    const m = manifest('ext', { enabled: true });
+    pm.enablePlugin('ext', m);
+    assert.equal(pm._verifyManifestIntegrity('ext', m, 'external').valid, true);
+    const bad = pm._verifyManifestIntegrity('ext', { ...m, version: '9' }, 'external');
+    assert.equal(bad.valid, false);
+    assert.match(bad.reason, /hash mismatch/);
+  });
+
+  it('accepts external plugins with no recorded hash', () => {
+    const { pm } = setup();
+    assert.equal(pm._verifyManifestIntegrity('ext', manifest('ext'), 'external').valid, true);
+  });
+
+  it('skips HMAC when no signature is declared', () => {
+    const { pm } = setup();
+    assert.deepEqual(pm._verifyManifestHmac(manifest('x'), '/nowhere'), { valid: true });
+  });
+
+  it('rejects a signed manifest without a signing key', () => {
+    const { pm } = setup();
+    const res = pm._verifyManifestHmac({ ...manifest('x'), _hmac: 'deadbeef' }, '/nowhere');
+    assert.equal(res.valid, false);
+    assert.match(res.reason, /no signing key/);
+  });
+
+  it('accepts a valid HMAC and rejects a forged one', () => {
+    const { pm, home } = setup();
+    const configDir = path.join(home, '.yaet');
+    fs.writeFileSync(path.join(configDir, 'signing.key'), 'secret-key');
+    const base = manifest('x');
+    const good = { ...base, _hmac: pm._computeManifestHmac(base, 'secret-key') };
+    assert.deepEqual(pm._verifyManifestHmac(good, '/nowhere'), { valid: true });
+    const bad = pm._verifyManifestHmac({ ...base, _hmac: 'forged' }, '/nowhere');
+    assert.equal(bad.valid, false);
+    assert.match(bad.reason, /verification failed/);
+  });
+});
+
+describe('discovery', () => {
+  it('discovers bundled plugins', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('b1', { enabled: true }));
+    pm.discover();
+    assert.equal(pm.plugins.get('b1').source, 'bundled');
+  });
+
+  it('blocks an external plugin that shadows a bundled id', () => {
+    const { pm, bundledDir, externalDir, log } = setup();
+    addPlugin(bundledDir, manifest('dup', { enabled: true }));
+    addPlugin(externalDir, manifest('dup', { enabled: true }));
+    pm.discover();
+    assert.equal(pm.plugins.size, 1);
+    assert.equal(pm.plugins.get('dup').source, 'bundled');
+    assert.match(warnings(log), /conflicts with bundled/);
+  });
+
+  it('discovers external plugins disabled unless enabled', () => {
+    const { pm, externalDir } = setup();
+    addPlugin(externalDir, manifest('ext'));
+    pm.discover();
+    assert.equal(pm.plugins.get('ext').manifest.enabled, false);
+  });
+
+  it('enables external plugins listed in enabled.json', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    addPlugin(externalDir, manifest('ext'));
+    pm.discover();
+    assert.equal(pm.plugins.get('ext').manifest.enabled, true);
+  });
+
+  it('skips invalid manifests and non-plugin entries', () => {
+    const { pm, bundledDir, log } = setup();
+    addPlugin(bundledDir, { id: 'bad', name: 'bad' });
+    fs.mkdirSync(path.join(bundledDir, '.hidden'));
+    fs.writeFileSync(path.join(bundledDir, '.hidden', 'manifest.json'), JSON.stringify(manifest('hidden')));
+    fs.mkdirSync(path.join(bundledDir, 'empty'));
+    fs.writeFileSync(path.join(bundledDir, 'file.txt'), 'x');
+    pm.discover();
+    assert.equal(pm.plugins.size, 0);
+    assert.match(warnings(log), /Invalid manifest/);
+  });
+
+  it('drops a tampered external plugin', () => {
+    const { pm, externalDir, log } = setup({ enabled: { ext: { enabled: true, hash: 'wrong' } } });
+    addPlugin(externalDir, manifest('ext'));
+    pm.discover();
+    assert.equal(pm.plugins.has('ext'), false);
+    assert.match(log.calls.filter(([l]) => l === 'error').map(([, m]) => String(m)).join('\n'), /hash mismatch/);
+  });
+});
+
+describe('capability restrictions', () => {
+  function recordingIpc() {
+    const calls = [];
+    return {
+      calls,
+      handle: (c) => { calls.push(['handle', c]); return 'handled'; },
+      on: (c) => { calls.push(['on', c]); return 'listened'; },
+      removeHandler: (c) => calls.push(['removeHandler', c]),
+      removeAllListeners: (c) => calls.push(['removeAllListeners', c]),
+    };
+  }
+
+  it('allows declared IPC channels and blocks the rest', () => {
+    const { pm, log } = setup();
+    const ipc = recordingIpc();
+    pm.ipc = ipc;
+    const restricted = pm._createRestrictedIpc(new Set(['ok']));
+    assert.equal(restricted.handle('ok', () => {}), 'handled');
+    assert.equal(restricted.on('ok', () => {}), 'listened');
+    assert.equal(restricted.handle('bad', () => {}), undefined);
+    assert.equal(restricted.on('bad', () => {}), undefined);
+    restricted.removeHandler('ok');
+    restricted.removeAllListeners('ok');
+    assert.deepEqual(ipc.calls, [
+      ['handle', 'ok'], ['on', 'ok'],
+      ['removeHandler', 'ok'], ['removeAllListeners', 'ok'],
+    ]);
+    assert.match(warnings(log), /undeclared channel/);
+  });
+
+  it('is a no-op without an IPC host', () => {
+    const { pm } = setup();
+    const restricted = pm._createRestrictedIpc(new Set());
+    assert.doesNotThrow(() => {
+      restricted.handle('x', () => {});
+      restricted.on('x', () => {});
+      restricted.removeHandler('x');
+      restricted.removeAllListeners('x');
+    });
+  });
+
+  it('filters secrets by declared type', () => {
+    const { pm, log } = setup();
+    const secrets = [
+      { id: '1', name: 'ssh-a', type: 'ssh' },
+      { id: '2', name: 'rdp-b', type: 'rdp' },
+    ];
+    const getter = pm._createRestrictedSecrets(() => ({ secrets }), { secretTypes: ['ssh'] });
+    const view = getter();
+    assert.deepEqual(view.secrets.map(s => s.id), ['1']);
+    assert.equal(view.findSecretById('1').name, 'ssh-a');
+    assert.equal(view.findSecretByName('ssh-a').id, '1');
+    assert.equal(view.findSecretById('2'), null);
+    assert.equal(view.findSecretByName('rdp-b'), null);
+    assert.equal(view.findSecretById('missing'), null);
+    assert.match(warnings(log), /denied access to secret "rdp-b"/);
+  });
+
+  it('exposes nothing when no secret types are declared', () => {
+    const { pm } = setup();
+    const view = pm._createRestrictedSecrets(() => ({ secrets: [{ id: '1', type: 'ssh' }] }), {})();
+    assert.deepEqual(view.secrets, []);
+    assert.equal(view.findSecretById('1'), null);
+  });
+
+  it('handles array and null secret sources', () => {
+    const { pm } = setup();
+    const fromArray = pm._createRestrictedSecrets(() => [{ id: '1', type: 'rdp' }], { secretTypes: ['rdp'] })();
+    assert.deepEqual(fromArray.secrets.map(s => s.id), ['1']);
+    const fromNull = pm._createRestrictedSecrets(() => null, { secretTypes: ['rdp'] })();
+    assert.deepEqual(fromNull.secrets, []);
+  });
+
+  it('allows builtins and declared deps only', () => {
+    const { pm, log } = setup();
+    const base = (name) => `REQ:${name}`;
+    const restricted = pm._createRestrictedRequire(base, { dependencies: ['left-pad'] });
+    assert.equal(restricted('path'), 'REQ:path');
+    assert.equal(restricted('fs/promises'), 'REQ:fs/promises');
+    assert.equal(restricted('left-pad'), 'REQ:left-pad');
+    assert.throws(() => restricted('lodash'), /not allowed/);
+    assert.match(warnings(log), /blocked from requiring undeclared module: lodash/);
+  });
+
+  it('scopes runtime registration to the declared profile type', () => {
+    const { pm, log } = setup();
+    const registered = [];
+    const api = {
+      registerConnector: (t) => registered.push(['connector', t]),
+      registerConfigResolver: (t) => registered.push(['resolver', t]),
+      getApprovalManager: () => ({ approval: true }),
+    };
+    const restricted = pm._createRestrictedRuntime(() => api, { profileType: 'ssh' });
+    restricted.registerConnector('ssh', () => {});
+    restricted.registerConnector('rdp', () => {});
+    restricted.registerConfigResolver('ssh', () => {});
+    restricted.registerConfigResolver('rdp', () => {});
+    assert.deepEqual(registered, [['connector', 'ssh'], ['resolver', 'ssh']]);
+    assert.deepEqual(restricted.getApprovalManager(), { approval: true });
+    assert.match(warnings(log), /blocked from registering connector for type "rdp"/);
+    assert.match(warnings(log), /blocked from registering config resolver for type "rdp"/);
+  });
+
+  it('supports a direct runtime api object and a null getter', () => {
+    const { pm } = setup();
+    const registered = [];
+    const direct = pm._createRestrictedRuntime(
+      { registerConnector: (t) => registered.push(t) },
+      { profileType: 'ssh' },
+    );
+    direct.registerConnector('ssh', () => {});
+    assert.deepEqual(registered, ['ssh']);
+
+    const nulled = pm._createRestrictedRuntime(() => null, { profileType: 'ssh' });
+    assert.doesNotThrow(() => nulled.registerConnector('ssh', () => {}));
+    assert.equal(nulled.getApprovalManager(), null);
+  });
+});
+
+describe('loading', () => {
+  const ctx = {
+    secretService: () => ({ secrets: [{ id: 's1', type: 'ssh' }, { id: 's2', type: 'rdp' }] }),
+    runtimeAPI: { registerConnector() {} },
+  };
+
+  it('loads an enabled plugin with restricted capabilities', () => {
+    const { pm, bundledDir, log } = setup();
+    const backend = `
+module.exports = {
+  register(ctx) {
+    module.exports.seen = {
+      ipc: typeof ctx.ipcMain.handle,
+      secrets: ctx.secretService().secrets.map(s => s.id),
+      sep: ctx.projectRequire('path').sep,
+      appRoot: typeof ctx.appRoot,
+    };
+    ctx.ipcMain.handle('demo:ok', () => 'ok');
+    ctx.ipcMain.handle('demo:bad', () => 'bad');
+  }
+};`;
+    addPlugin(bundledDir, manifest('demo', {
+      enabled: true, ipc: { invoke: ['demo:ok'] }, secretTypes: ['ssh'],
+    }), backend);
+    const handled = [];
+    pm.ipc = { handle: (c) => handled.push(c), on() {}, removeHandler() {}, removeAllListeners() {} };
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('demo');
+    assert.equal(plugin.loaded, true);
+    assert.equal(plugin.module.seen.ipc, 'function');
+    assert.deepEqual(plugin.module.seen.secrets, ['s1']);
+    assert.equal(typeof plugin.module.seen.sep, 'string');
+    assert.equal(plugin.module.seen.appRoot, 'string');
+    assert.deepEqual(handled, ['demo:ok']);
+    assert.match(warnings(log), /undeclared channel: demo:bad/);
+  });
+
+  it('skips disabled plugins', () => {
+    const { pm, bundledDir, log } = setup();
+    addPlugin(bundledDir, manifest('off', { enabled: false }), 'module.exports = { register() {} };');
+    pm.discover();
+    pm.loadAll(ctx);
+    assert.equal(pm.plugins.get('off').loaded, false);
+    assert.match(log.calls.map(([, m]) => String(m)).join('\n'), /disabled, skipping/);
+  });
+
+  it('warns when register() is missing', () => {
+    const { pm, bundledDir, log } = setup();
+    addPlugin(bundledDir, manifest('bare', { enabled: true }), 'module.exports = {};');
+    pm.discover();
+    pm.loadAll(ctx);
+    assert.equal(pm.plugins.get('bare').loaded, false);
+    assert.match(warnings(log), /has no register\(\) function/);
+  });
+
+  it('warns when the backend entry is missing', () => {
+    const { pm, bundledDir, log } = setup();
+    addPlugin(bundledDir, manifest('nobackend', { enabled: true }));
+    pm.discover();
+    pm.loadAll(ctx);
+    assert.equal(pm.plugins.get('nobackend').loaded, false);
+    assert.match(warnings(log), /Backend entry not found/);
+  });
+});
+
+describe('manifest output', () => {
+  it('merges enabled plugins and writes both manifest copies', () => {
+    const { pm, bundledDir, externalDir } = setup();
+    addPlugin(bundledDir, manifest('ui', {
+      name: 'UI', version: '2.0.0', enabled: true,
+      frontend: { entry: './dist/main.js' }, ipc: { invoke: ['ui:x'], send: ['ui:s'] },
+    }));
+    addPlugin(bundledDir, manifest('off', { enabled: false, ipc: { invoke: ['off:x'] } }));
+    pm.discover();
+    pm.writeMergedManifest();
+
+    const externalPath = path.join(externalDir, 'generated-plugin-manifest.json');
+    const merged = JSON.parse(fs.readFileSync(externalPath, 'utf8'));
+    assert.equal(merged.version, 1);
+    assert.deepEqual(merged.ipc.invoke, ['ui:x']);
+    assert.deepEqual(merged.ipc.send, ['ui:s']);
+    assert.equal(merged.plugins.ui.name, 'UI');
+    assert.equal(merged.plugins.ui.frontendEntry, 'plugins/ui/dist/main.js');
+    assert.equal(merged.plugins.off, undefined);
+    assert.ok(fs.existsSync(path.join(bundledDir, 'generated-plugin-manifest.json')));
+
+    const list = pm.getPluginList();
+    assert.equal(list.length, 2);
+    assert.deepEqual(list.find(p => p.id === 'off').enabled, false);
+  });
+
+  it('deduplicates IPC channels across enabled plugins', () => {
+    const { pm } = setup();
+    pm.plugins.set('a', { manifest: { enabled: true, ipc: { send: ['s1', 's2'], invoke: ['i1'], on: ['o1'] } } });
+    pm.plugins.set('b', { manifest: { enabled: true, ipc: { send: ['s2'], invoke: ['i1', 'i2'] } } });
+    pm.plugins.set('c', { manifest: { enabled: false, ipc: { send: ['s3'] } } });
+    assert.deepEqual(pm.getAllIpcChannels(), {
+      send: ['s1', 's2'], invoke: ['i1', 'i2'], on: ['o1'],
+    });
+  });
+
+  it('generates bundled manifest hashes', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('a'));
+    addPlugin(bundledDir, manifest('b'));
+    const hashes = pm.generateBundledHashes();
+    assert.deepEqual(Object.keys(hashes).sort(), ['a', 'b']);
+    assert.equal(hashes.a, pm._computeManifestHash(manifest('a')));
+    const saved = JSON.parse(fs.readFileSync(path.join(bundledDir, 'manifest-hashes.json'), 'utf8'));
+    assert.deepEqual(saved, hashes);
+  });
+});
+
+describe('reload', () => {
+  it('warns without a context', () => {
+    const { pm, log } = setup();
+    pm.reloadExternal();
+    assert.match(warnings(log), /No context available for reload/);
+  });
+
+  it('removes old handlers and reloads external plugins', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    addPlugin(externalDir, manifest('ext', { ipc: { invoke: ['ext:x'] } }),
+      'module.exports = { register() {} };');
+    const removed = [];
+    pm.ipc = { handle() {}, on() {}, removeHandler: (c) => removed.push(c), removeAllListeners() {} };
+    pm.discover();
+    pm.loadAll({ secretService: () => ({ secrets: [] }) });
+    pm.reloadExternal();
+    assert.deepEqual(removed, ['ext:x']);
+    assert.equal(pm.plugins.get('ext').loaded, true);
+  });
+});

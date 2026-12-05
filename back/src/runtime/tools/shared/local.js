@@ -1,6 +1,4 @@
-const { localExec } = require('../../../runtime/exec/execShared');
-const { maxOutputBytes } = require('../../../runtime/exec/toolResult');
-const { getSpillStore } = require('../../../runtime/exec/outputSpill');
+const { execLocal } = require('../../ops/exec');
 
 function createLocalTools() {
   return [
@@ -20,12 +18,7 @@ function createLocalTools() {
       handler: async (args) => {
         const { command, cwd, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
-        return localExec(command, {
-          cwd,
-          timeoutSeconds,
-          maxOutputBytes: maxOutputBytes(),
-          spill: capture === 'disk' ? getSpillStore().open() : null,
-        });
+        return execLocal(command, { cwd, timeoutSeconds, capture });
       },
     },
   ];

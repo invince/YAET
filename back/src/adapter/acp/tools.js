@@ -9,12 +9,8 @@
  * reworded tool now shows up as a parity-test failure instead of a client bug.
  */
 const { SshTerminalSession } = require('../../../../plugins/ssh-terminal/backend/ssh.connector');
-const { createSSHTools } = require('../mcp/tools/ssh');
-const { createSCPTools } = require('../mcp/tools/scp');
-const { createLocalTools } = require('../mcp/tools/local');
-const { createExecTools } = require('../../runtime/exec/execDetached');
-const { createKnownHostsTools } = require('../mcp/tools/knownHosts');
-const { createSessionAttachTools } = require('../../runtime/session/sessionAttach');
+const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
+const { createSharedTools } = require('../../runtime/tools/shared');
 
 /**
  * @param {object} options
@@ -29,21 +25,16 @@ function createAcpTools(options = {}) {
   const createSshSession = options.createSshSession
     || ((config) => new SshTerminalSession(log, config));
 
-  const tools = [
-    // ssh_execute / ssh_sudo_execute / yaet_profiles — pass the pool so ACP and
-    // MCP share connection reuse instead of opening a second one.
-    ...createSSHTools(getMasterKey, createSshSession, sshPool),
-    ...createSCPTools(getMasterKey),
-    ...createLocalTools(),
-    ...createExecTools(),
-    ...createKnownHostsTools(getMasterKey),
-    ...createSessionAttachTools({
-      log,
-      getMasterKey,
-      createSshSession,
-      createLocalSession: options.createLocalSession,
-    }),
-  ];
+  // ssh_execute / ssh_sudo_execute / yaet_profiles — pass the pool so ACP and
+  // MCP share connection reuse instead of opening a second one.
+  const tools = createSharedTools({
+    getMasterKey,
+    log,
+    createSshSession,
+    createScpExplorer: ScpFileExplorer,
+    sshPool,
+    sessionOptions: { createLocalSession: options.createLocalSession },
+  });
 
   const seen = new Set();
   for (const tool of tools) {

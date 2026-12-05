@@ -1,12 +1,9 @@
-const { SshTerminalSession } = require('../../../../../plugins/ssh-terminal/backend/ssh.connector');
-const { Logger } = require('../../../runtime/platform/logger');
-const { resolveConfig, listSSHProfiles } = require('../../../runtime/credentials/credentialResolver');
-const { runSshCommand, runSudoCommand } = require('../../../runtime/exec/execShared');
-const { maxOutputBytes } = require('../../../runtime/exec/toolResult');
-const { getSpillStore } = require('../../../runtime/exec/outputSpill');
-const { createSshPool, runWithPool } = require('../../../runtime/session/sshPool');
+const { Logger } = require('../../platform/logger');
+const { resolveConfig, listSSHProfiles } = require('../../credentials/credentialResolver');
+const { execSsh, execSshSudo } = require('../../ops/exec');
+const { createSshPool, runWithPool } = require('../../session/sshPool');
 
-const { resolveMasterKey } = require('../../../runtime/credentials/masterKey');
+const { resolveMasterKey } = require('../../credentials/masterKey');
 
 const log = new Logger('mcp-ssh');
 
@@ -14,11 +11,13 @@ async function defaultGetMasterKey() {
   return resolveMasterKey();
 }
 
-function defaultCreateSession(sshConfig) {
-  return new SshTerminalSession(log, sshConfig);
+function missingSessionFactory() {
+  throw Object.assign(new Error('SSH session factory not provided'), {
+    code: 'SSH_RUNTIME_UNAVAILABLE',
+  });
 }
 
-function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defaultCreateSession, pool = null) {
+function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = missingSessionFactory, pool = null) {
   const sshPool = pool || createSshPool({ createSession });
   return [
     {
@@ -45,11 +44,7 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defa
         if (!command) throw new Error('Missing command');
         const sshConfig = await resolveConfig(args, getMasterKey);
         return runWithPool(sshPool, sshConfig, (session) => (
-          runSshCommand(session, command, {
-            timeoutSeconds,
-            maxOutputBytes: maxOutputBytes(),
-            spill: capture === 'disk' ? getSpillStore().open() : null,
-          })
+          execSsh(session, command, { timeoutSeconds, capture })
         ));
       },
     },
@@ -81,12 +76,11 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = defa
         const profileLabel = requested && resolved && requested !== resolved
           ? `${requested} (${resolved})`
           : (requested || resolved || 'provided credentials');
-        return runWithPool(sshPool, sshConfig, (session) => runSudoCommand(session, command, {
+        return runWithPool(sshPool, sshConfig, (session) => execSshSudo(session, command, {
           timeoutSeconds,
+          capture,
           sudoPassword: sshConfig.password || null,
           profileLabel,
-          maxOutputBytes: maxOutputBytes(),
-          spill: capture === 'disk' ? getSpillStore().open() : null,
         }));
       },
     },
