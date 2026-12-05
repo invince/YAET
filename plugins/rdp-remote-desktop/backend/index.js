@@ -13,11 +13,27 @@ const ID = 'rdp-remote-desktop';
 const PROFILE_TYPES = ['RDP_REMOTE_DESKTOP'];
 
 /**
- * RDP is proxy/GUI only — there is no headless connector. The factory throws a
- * clear error instead of letting the runtime report "unsupported type".
+ * RDP has no *exec-capable* connector — and it has two very different display
+ * paths, both of them GUI transports:
+ *
+ *   Windows      -> `mstsc` (launchMSTSC below), the OS client
+ *   Linux/macOS  -> the embedded IronRDP client, fed by rdp.proxy.js
+ *                   (TCP/TLS -> local WebSocket bridge, see createRoutes)
+ *
+ * So `createConnector()` (which the runtime treats as "an object with exec /
+ * execSudo") is intentionally refused; a desktop session is not a shell.
+ * If remote-desktop profiles should become first-class runtime citizens, the
+ * plugin contract needs a separate `createDesktop(ctx)` capability rather than
+ * stretching `createConnector`.
  */
 function createConnector(_ctx) {
-  return () => { throw new Error('RDP_REMOTE_DESKTOP has no headless connector (remote desktop is GUI only)'); };
+  return () => {
+    throw new Error(
+      'RDP_REMOTE_DESKTOP has no exec-capable connector: Windows drives mstsc, ' +
+        'Linux/macOS run the embedded IronRDP client over the local WebSocket proxy. ' +
+        'Both are display-only transports.',
+    );
+  };
 }
 
 function createRoutes(context) {
