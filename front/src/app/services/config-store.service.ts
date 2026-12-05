@@ -70,7 +70,11 @@ export abstract class ConfigStoreService<TData> implements OnDestroy {
     }).catch(err => {
       const msg = `Failed to load ${config.storeLabel} during startup fallback: ` + (err?.message || err);
       this.log.warn(msg);
-      this.notification.error(msg);
+      // Sticky-ish on purpose: this fires during bootstrap, before the user has
+      // any other cue that the config was unreadable, and the defaults loaded
+      // silently. 3 s was short enough that a slow machine never saw it (and the
+      // e2e case that asserts it kept failing on CI).
+      this.notification.error(msg, 'OK', () => {}, 15000);
       if (!this._loaded) {
         this.apply(null);
       }
