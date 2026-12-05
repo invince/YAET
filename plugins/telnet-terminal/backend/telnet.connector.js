@@ -49,7 +49,10 @@ class TelnetSession extends TerminalRuntimeApi {
   }
 
   async connect(options = {}) {
-    const { proxy, secretRepo, ...connConfig } = options;
+    const { proxy, secretRepo, ...connOptions } = options;
+    // The constructor config (host/port/credentials from the profile resolver)
+    // is the baseline; explicit connect() options win.
+    const connConfig = { ...(this._initialConfig || {}), ...connOptions };
 
     connConfig.negotiationMandatory = false;
     connConfig.timeout = 15000;
@@ -57,6 +60,29 @@ class TelnetSession extends TerminalRuntimeApi {
     connConfig.passwordPrompt = /[Pp]ass(word|wd)?[:\s]*$/i;
 
     this.client = new Telnet();
+    this._lastError = null;
+
+    // Attach before connect(): the login banner and motd arrive right after
+    // the handshake, and a listener added afterwards never sees them.
+    this.client.on('data', (data) => {
+      this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
+    });
+
+    this.client.on('error', (error) => {
+      this._lastError = error;
+    });
+
+    this.client.on('close', () => {
+      this._connected = false;
+      const error = this._lastError;
+      // Keep the reason instead of a bare { error: null }: headless callers
+      // switch on `code`, and "server closed" vs "connection failed" must be
+      // distinguishable.
+      this.emit('disconnect', {
+        error: error ? String((error && error.message) || error) : null,
+        code: error ? 'TELNET_CONNECTION_ERROR' : 'TELNET_CLOSED',
+      });
+    });
 
     if (proxy && proxy.id) {
       this.log.info(`Telnet session: Using proxy ${proxy.name || proxy.id}`);
@@ -72,17 +98,13 @@ class TelnetSession extends TerminalRuntimeApi {
     }
 
     await this.client.connect(connConfig);
+    // telnet-client's extSock path (a proxy socket) sets state='ready' and
+    // resolves immediately, but parseData() only drives the login prompts in
+    // 'getprompt'. Without this reset a proxied session stalls at "login:".
+    if (connConfig.sock && this.client.state === 'ready') {
+      this.client.state = 'getprompt';
+    }
     this.log.info('Telnet connection established');
-
-    this.client.on('data', (data) => {
-      this.emit('output', { data: Buffer.isBuffer(data) ? this._decoder.write(data) : String(data) });
-    });
-
-    this.client.on('close', () => {
-      this._connected = false;
-      this.emit('disconnect', { error: null });
-    });
-
     this._connected = true;
   }
 

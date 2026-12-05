@@ -13,4 +13,5 @@ ENV NODE_PATH=/deps/node_modules
 WORKDIR /src
 CMD ["node", "--test", "--test-reporter=spec", \
      "plugins/ssh-terminal/backend/ssh.connector.integration.spec.js", \
+     "plugins/telnet-terminal/backend/telnet.connector.integration.spec.js", \
      "back/src/runtime/tools/fileExplorer.integration.spec.js"]
