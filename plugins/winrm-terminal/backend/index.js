@@ -5,7 +5,15 @@
  */
 const { WinRMSession } = require('./winRM.connector');
 
-function register(context) {
+const ID = 'winrm-terminal';
+const PROFILE_TYPES = ['WIN_RM_TERMINAL'];
+
+/** Capability: how to build a WIN_RM_TERMINAL. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new WinRMSession(log, ctx.projectRequire);
+}
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, terminalMap, runtimeAPI } = context;
 
   const projectRequire = context.projectRequire;
@@ -111,4 +119,9 @@ function register(context) {
   logger.info('[winrm-terminal] Plugin registered');
 }
 
-module.exports = { register };
+/** Deprecated alias for the current pluginHost path. */
+function register(context) {
+  return createRoutes(context);
+}
+
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };

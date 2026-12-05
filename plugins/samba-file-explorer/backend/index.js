@@ -44,7 +44,15 @@ function sambaConfigResolver(connProfile, { secretId, secretRepo }) {
   return config;
 }
 
-function register(context) {
+const ID = 'samba-file-explorer';
+const PROFILE_TYPES = ['SAMBA_FILE_EXPLORER'];
+
+/** Capability: how to build a SAMBA_FILE_EXPLORER. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new SambaFileExplorer(log, config);
+}
+
+function createRoutes(context) {
   registerFileExplorerBackend(context, {
     proto: 'samba',
     label: 'Samba',
@@ -61,4 +69,9 @@ function register(context) {
   });
 }
 
-module.exports = { register };
+/** Deprecated alias for the current pluginHost path. */
+function register(context) {
+  return createRoutes(context);
+}
+
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };

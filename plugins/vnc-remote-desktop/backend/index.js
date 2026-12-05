@@ -2,7 +2,15 @@ const { VncDesktop } = require('./vnc.connector');
 
 const sessionSenders = new Map();
 
-function register(context) {
+const ID = 'vnc-remote-desktop';
+const PROFILE_TYPES = ['VNC_REMOTE_DESKTOP'];
+
+/** Capability: how to build a VNC_REMOTE_DESKTOP. No Electron, no IPC. */
+function createConnector(ctx) {
+  return (log, config) => new VncDesktop(log, config);
+}
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, runtimeAPI } = context;
 
   const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
@@ -57,4 +65,9 @@ function register(context) {
   logger.info('[vnc-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+/** Deprecated alias for the current pluginHost path. */
+function register(context) {
+  return createRoutes(context);
+}
+
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };

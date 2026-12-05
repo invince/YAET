@@ -9,7 +9,18 @@ function isValidHostname(hostname) {
     /^[a-zA-Z0-9.\-_:]+$/.test(hostname);
 }
 
-function register(context) {
+const ID = 'rdp-remote-desktop';
+const PROFILE_TYPES = ['RDP_REMOTE_DESKTOP'];
+
+/**
+ * RDP is proxy/GUI only — there is no headless connector. The factory throws a
+ * clear error instead of letting the runtime report "unsupported type".
+ */
+function createConnector(_ctx) {
+  return () => { throw new Error('RDP_REMOTE_DESKTOP has no headless connector (remote desktop is GUI only)'); };
+}
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry } = context;
 
   const getRegistry = () => (typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry);
@@ -86,4 +97,9 @@ function register(context) {
   logger.info('[rdp-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+/** Deprecated alias for the current pluginHost path. */
+function register(context) {
+  return createRoutes(context);
+}
+
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };
