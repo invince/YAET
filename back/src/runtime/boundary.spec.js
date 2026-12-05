@@ -47,6 +47,10 @@ const FORBIDDEN = [
     name: 'adapter layer import',
     re: /(?:require\(\s*|from\s+)['"][^'"]*\/adapter\//,
   },
+  {
+    name: 'plugin implementation import',
+    re: /(?:require\(\s*|from\s+)['"][^'"]*\/plugins\//,
+  },
 ];
 
 describe('runtime boundary', () => {
