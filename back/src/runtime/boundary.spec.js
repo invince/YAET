@@ -69,3 +69,54 @@ describe('runtime boundary', () => {
     });
   }
 });
+
+
+// ── Phase 4 guards for the layers around runtime/ ────────────────────────
+const { execSync } = require('node:child_process');
+
+const REPO = path.join(__dirname, '..', '..', '..');
+
+function grep(pattern, paths) {
+  try {
+    return execSync(`grep -rnE ${JSON.stringify(pattern)} ${paths} --include=*.js | grep -v spec || true`,
+      { cwd: REPO, encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
+describe('layer guards', () => {
+  it('adapter/ipc and adapter/cli never import runtime/tools', () => {
+    const hits = grep('runtime/tools', 'back/src/adapter/ipc back/src/adapter/cli');
+    assert.equal(hits, '', `adapter transport must go through ops:\n${hits}`);
+  });
+
+  it('plugins only depend on the public runtime contract (interfaces/)', () => {
+    // Allowed: runtime/interfaces/* (the declared plugin contract).
+    // Everything else under runtime/** is internal implementation.
+    // Known debt is listed explicitly so new violations fail while the existing
+    // ones stay visible; each entry must be replaced by ctx injection.
+    // Ratchet: today's inventory of runtime-internal imports from plugins.
+    // Every entry must eventually be replaced by ctx injection; the guard fails
+    // when a NEW internal import appears.
+    const KNOWN_DEBT = [
+      'plugins/scp-file-explorer/backend/scp.js:runtime/exec/pathUtil',
+      'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/proxyService',
+      'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/knownHostsService',
+      'plugins/ssh-terminal/backend/ssh.connector.js:runtime/exec/outputCapture',
+      'plugins/telnet-terminal/backend/telnet.connector.js:runtime/services/proxyService',
+    ];
+    const hits = grep("require\\(['\"][^'\"]*back/src/runtime/", 'plugins/*/backend ext-plugins-example/*/backend')
+      .split('\n')
+      .filter(Boolean)
+      .filter((line) => !/runtime\/interfaces\//.test(line))
+      .filter((line) => {
+        const file = line.split(':')[0];
+        return !KNOWN_DEBT.some((d) => {
+          const [f, mod] = d.split(':');
+          return line.startsWith(file === file && d.startsWith(f) ? f : '\u0000') && line.includes(mod);
+        });
+      });
+    assert.deepEqual(hits, [], `plugins must not import runtime internals:\n${hits.join('\n')}`);
+  });
+});
