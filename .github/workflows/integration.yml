@@ -1,0 +1,77 @@
+name: Integration Tests (containers, manual)
+
+# Manual only, by design (issue #286): the integration layer starts five
+# containers, waits on healthchecks and runs the real servers. It must never
+# gate a PR or a release — see test/README.md rule 7.
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Which suite to run'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - ssh
+          - telnet
+          - files
+
+concurrency:
+  # Never let two runs share the compose project: parallel runs fight over the
+  # containers and the shared volumes (fe-data / ssh-keys) and produce fake reds.
+  group: integration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      COMPOSE_FILE: test/integration/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docker availability
+        run: |
+          docker version --format 'server {{.Server.Version}}'
+          docker compose version
+
+      - name: Build images
+        run: docker compose -f "$COMPOSE_FILE" build sshd ftp samba telnetd test
+
+      - name: Start servers and wait for health
+        run: docker compose -f "$COMPOSE_FILE" up -d --wait sshd ftp samba telnetd
+
+      - name: Run the suite
+        shell: bash
+        run: |
+          case "${{ inputs.suite }}" in
+            ssh)    SPECS="test/integration/ssh/ssh.connector.integration.spec.js" ;;
+            telnet) SPECS="test/integration/telnet/telnet.connector.integration.spec.js" ;;
+            files)  SPECS="test/integration/files/fileExplorer.integration.spec.js" ;;
+            *)      SPECS="" ;;
+          esac
+          echo "suite='${{ inputs.suite }}' specs='${SPECS:-<image CMD: all specs>}'"
+          # -T: no TTY in CI. --build: the runner image bakes its spec list into
+          # CMD, so a stale image silently runs the old set (test/README.md #8).
+          docker compose -f "$COMPOSE_FILE" run --rm -T --build test \
+            node --test --test-reporter=spec ${SPECS:-}
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose -f "$COMPOSE_FILE" logs --no-color --tail=200
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" down -v
+
+      - name: Assert no residue
+        if: always()
+        run: |
+          c=$(docker ps -a --filter name=yaet-integration -q | wc -l)
+          v=$(docker volume ls --filter name=yaet-integration -q | wc -l)
+          echo "containers=$c volumes=$v"
+          test "$c" = "0" && test "$v" = "0"
