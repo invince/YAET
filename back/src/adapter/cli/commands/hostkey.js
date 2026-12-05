@@ -20,8 +20,10 @@ const os = require('os');
 const path = require('path');
 const { Logger } = require('../../../runtime/platform/logger');
 const { resolveMasterKey } = require('../../../runtime/credentials/masterKey');
-const { resolveConfig } = require('../../../runtime/credentials/credentialResolver');
+const profileOps = require('../../../runtime/ops/profiles');
+const knownHostsOps = require('../../../runtime/ops/knownHosts');
 const { KnownHostsService } = require('../../../runtime/services/knownHostsService');
+const { handshake, normalizeFingerprint } = require('../../../runtime/credentials/sshHandshake');
 const {
   SshTerminalSession,
 } = require('../../../../../plugins/ssh-terminal/backend/ssh.connector');
@@ -72,16 +74,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-function normalizeFingerprint(value) {
-  if (!value) return null;
-  const bare = String(value).replace(/^sha256:/i, '').replace(/=+$/, '');
-  if (!/^[A-Za-z0-9+/]{40,50}$/.test(bare)) {
-    throw new Error(`Fingerprint must be in SHA256:<base64> form — got '${value}'`);
-  }
-  // Base64 is case-sensitive; preserve it so "exact fingerprint" really means
-  // exact. Only the optional algorithm prefix and padding are normalized.
-  return bare;
-}
+const createSession = (config) => new SshTerminalSession(log, config);
 
 function credArgs(opts, target) {
   const args = {};
@@ -94,29 +87,6 @@ function credArgs(opts, target) {
   return args;
 }
 
-/**
- * Connect with the barest command possible and let the connector classify
- * the host key. On success the key was already pinned; on HOST_KEY_* errors
- * err.details carries what the server presented. Never runs the actual
- * user command (the handshake rejects before the exec channel exists).
- */
-async function handshake(config) {
-  const svc = new KnownHostsService(log);
-  const session = new SshTerminalSession(log, config);
-  try {
-    await session.exec('true', 15);
-    const entries = svc.list().filter(
-      (e) => e.host === config.host && e.port === (config.port || 22),
-    );
-    return { status: 'MATCH', entries };
-  } catch (err) {
-    if (err.code === 'HOST_KEY_UNKNOWN' || err.code === 'HOST_KEY_CHANGED') {
-      return { status: err.code, details: err.details || {} };
-    }
-    throw err;
-  }
-}
-
 function presentKey(info) {
   console.log(`  keyType:   ${info.keyType}`);
   console.log(`  sha256:    ${info.sha256}`);
@@ -127,9 +97,9 @@ function presentKey(info) {
 async function cmdProbe(opts) {
   const target = opts.positional[0] || null;
   if (!target && !opts.host) throw new Error('Provide a profileName or --host ...');
-  const config = await resolveConfig(credArgs(opts, target), resolveMasterKey);
+  const config = await profileOps.resolveProfileConfig(credArgs(opts, target), resolveMasterKey);
   console.log(`Probing ${config.host}:${config.port || 22} ...`);
-  const result = await handshake(config);
+  const result = await handshake(config, { createSession });
   if (result.status === 'MATCH') {
     console.log(`Host key is already pinned and matches (${result.entries.length} key(s) on record).`);
     return 0;
@@ -149,9 +119,9 @@ async function cmdPin(opts) {
   if (!target && !opts.host) throw new Error('Provide a profileName or --host ...');
   const wanted = normalizeFingerprint(opts.fingerprint);
   if (!wanted) throw new Error('pin requires --fingerprint SHA256:<base64> (the key you trust)');
-  const config = await resolveConfig(credArgs(opts, target), resolveMasterKey);
+  const config = await profileOps.resolveProfileConfig(credArgs(opts, target), resolveMasterKey);
   console.log(`Connecting to ${config.host}:${config.port || 22} to verify the fingerprint ...`);
-  const result = await handshake(config);
+  const result = await handshake(config, { createSession });
   if (result.status === 'MATCH') {
     console.log('Host key already pinned and matches — nothing to do.');
     return 0;
@@ -165,7 +135,7 @@ async function cmdPin(opts) {
     );
   }
   const svc = new KnownHostsService(log);
-  const stored = svc.add({
+  const stored = knownHostsOps.add(svc, {
     host: result.details.host,
     port: result.details.port,
     keyType: result.details.keyType,
@@ -180,7 +150,7 @@ async function cmdImport(opts) {
   const file = opts.positional[0]
     || path.join(os.homedir(), '.ssh', 'known_hosts');
   const svc = new KnownHostsService(log);
-  const { added, skipped } = svc.importOpenSSH(file);
+  const { added, skipped } = knownHostsOps.importOpenSSH(svc, file);
   console.log(`Imported ${added} key line(s) from ${file} (${skipped} skipped: hashed/dupes/comments).`);
   if (skipped > 0) {
     console.log('Note: hashed hosts (|1|...) are skipped — OpenSSH hashing is a privacy feature.');
@@ -190,7 +160,7 @@ async function cmdImport(opts) {
 
 async function cmdList() {
   const svc = new KnownHostsService(log);
-  const entries = svc.list().sort((a, b) => a.host.localeCompare(b.host) || a.port - b.port);
+  const entries = knownHostsOps.list(svc).sort((a, b) => a.host.localeCompare(b.host) || a.port - b.port);
   if (entries.length === 0) {
     console.log('No pinned host keys yet.');
     console.log('See: yaet known-hosts import ~/.ssh/known_hosts  |  probe + pin');

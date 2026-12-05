@@ -32,6 +32,26 @@ async function removeAskpassScript(scriptPath) {
   try { await fsPromise.unlink(scriptPath); } catch {}
 }
 
+// simple-git replaces the child environment with whatever `.env()` receives and
+// rejects ambient editor/config variables (EDITOR, GIT_CONFIG_*, ...). Pass a
+// minimal allowlist that still lets git run and find its config/temp dirs.
+const GIT_ENV_PASSTHROUGH = [
+  'PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'windir',
+  'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LANGUAGE',
+  'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'SSH_AUTH_SOCK',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN',
+  'PROGRAMDATA',
+];
+
+function buildGitEnv(askpassScript) {
+  const env = { GIT_ASKPASS: askpassScript };
+  for (const key of GIT_ENV_PASSTHROUGH) {
+    if (process.env[key] !== undefined) env[key] = String(process.env[key]);
+  }
+  return env;
+}
+
 class CloudService {
   constructor(log) {
     this.log = log;
@@ -87,7 +107,7 @@ class CloudService {
       const git = simpleGit({
         unsafe: { allowUnsafeAskPass: true },
         allowEnvironment: ['GIT_ASKPASS'],
-      }).env('GIT_ASKPASS', askpassScript);
+      }).env(buildGitEnv(askpassScript));
 
       let proxyId = cloudSettings.proxyId;
       let proxy = null;
@@ -197,7 +217,7 @@ class CloudService {
       const git = simpleGit({
         unsafe: { allowUnsafeAskPass: true },
         allowEnvironment: ['GIT_ASKPASS'],
-      }).env('GIT_ASKPASS', askpassScript);
+      }).env(buildGitEnv(askpassScript));
 
       let proxy = null;
       if (cloudSettings.proxyId && proxyRepo) {
