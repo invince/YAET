@@ -13,6 +13,15 @@ function isSessionAlive(session) {
   return true;
 }
 
+/**
+ * Single registry for every session kind (UI tabs, AI chat sessions and the
+ * headless session_* tools). Entries keep a small line buffer for context
+ * injection; the PTY tool implementation keeps its own byte buffer/offsets on
+ * the same entry, so both views share one object.
+ *
+ * Map-compatible (`get/set/delete/entries/values/size`) so
+ * runtime/session/sessionAttach.js can use it directly.
+ */
 class SessionRegistry {
   constructor(options = {}) {
     this._sessions = new Map();
@@ -27,6 +36,29 @@ class SessionRegistry {
     if (n >= 10) this._maxBufferLines = n;
   }
 
+  get size() {
+    return this._sessions.size;
+  }
+
+  _attachLineBuffer(id, entry, { unregisterOnDisconnect = false } = {}) {
+    if (entry._lineTracked) return;
+    if (!entry.session || typeof entry.session.on !== 'function') return;
+    entry._lineTracked = true;
+
+    entry.session.on('output', ({ data } = {}) => {
+      entry.buffer.push({ ts: Date.now(), data });
+      if (entry.buffer.length > this._maxBufferLines) {
+        entry.buffer.splice(0, entry.buffer.length - this._maxBufferLines);
+      }
+    });
+
+    if (unregisterOnDisconnect) {
+      entry.session.on('disconnect', () => {
+        this.unregister(id);
+      });
+    }
+  }
+
   register(id, type, owner, session, chatSessionId) {
     const entry = {
       id,
@@ -37,19 +69,34 @@ class SessionRegistry {
       buffer: [],
       createdAt: Date.now(),
     };
-
-    session.on('output', ({ data }) => {
-      entry.buffer.push({ ts: Date.now(), data });
-      if (entry.buffer.length > this._maxBufferLines) {
-        entry.buffer.splice(0, entry.buffer.length - this._maxBufferLines);
-      }
-    });
-
-    session.on('disconnect', () => {
-      this.unregister(id);
-    });
-
+    this._attachLineBuffer(id, entry, { unregisterOnDisconnect: true });
     this._sessions.set(id, entry);
+    return entry;
+  }
+
+  // Map-compatible write used by runtime/session/sessionAttach.js. The entry is
+  // created by the caller (with owner/chatSessionId), so only fill in the fields
+  // the registry itself needs.
+  set(id, entry) {
+    if (!entry || typeof entry !== 'object') return this;
+    if (!Array.isArray(entry.buffer)) entry.buffer = [];
+    if (entry.chatSessionId === undefined) entry.chatSessionId = null;
+    if (entry.createdAt === undefined) entry.createdAt = Date.now();
+    this._attachLineBuffer(id, entry, { unregisterOnDisconnect: false });
+    this._sessions.set(id, entry);
+    return this;
+  }
+
+  delete(id) {
+    return this._sessions.delete(id);
+  }
+
+  entries() {
+    return this._sessions.entries();
+  }
+
+  values() {
+    return this._sessions.values();
   }
 
   unregister(id) {

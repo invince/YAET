@@ -413,3 +413,54 @@ describe('session_list', () => {
     assert.equal(row.lastError, 'boom');
   });
 });
+
+describe('session unification', () => {
+  it('reads the last N lines with lastN', async () => {
+    const { by } = tools({ behavior: { initialOutput: 'l1\nl2\nl3' } });
+    const attach = await by.session_attach({ waitSeconds: 0 });
+    const res = await by.session_read({ sessionId: attach.sessionId, lastN: 2 });
+    assert.equal(res.ok, true);
+    assert.equal(res.stdout, 'l2\nl3');
+  });
+
+  it('filters and guards sessions by injected owner/chat scope', async () => {
+    const registry = new Map();
+    const chatA = tools({ registry, owner: 'ai', chatSessionId: 'c1', behavior: { initialOutput: 'x' } });
+    const chatB = tools({ registry, owner: 'ai', chatSessionId: 'c2' });
+    const attach = await chatA.by.session_attach({ waitSeconds: 0 });
+
+    const list = await chatB.by.session_list();
+    assert.equal(list.count, 0);
+
+    const read = await chatB.by.session_read({ sessionId: attach.sessionId });
+    assert.equal(read.code, 'ACCESS_DENIED');
+
+    const send = await chatB.by.session_send({ sessionId: attach.sessionId, input: 'x' });
+    assert.equal(send.code, 'ACCESS_DENIED');
+
+    const cross = tools({ registry, owner: 'ai', chatSessionId: 'c2', crossSessionAccess: true });
+    const crossList = await cross.by.session_list();
+    assert.equal(crossList.count, 1);
+  });
+
+  it('attaches a profile session through the injected factory', async () => {
+    const created = [];
+    const { by } = tools({
+      createProfileSession: async (profileId) => {
+        created.push(profileId);
+        return new FakeSession({ initialOutput: 'profile-ready\n' });
+      },
+    });
+    const res = await by.session_attach({ target: 'profile', profileId: 'p1', waitSeconds: 0 });
+    assert.equal(res.ok, true);
+    assert.equal(res.target, 'profile');
+    assert.equal(created[0], 'p1');
+    assert.equal(res.stdout, 'profile-ready\n');
+  });
+
+  it('requires profileId for a profile target', async () => {
+    const { by } = tools({ createProfileSession: async () => new FakeSession() });
+    const res = await by.session_attach({ target: 'profile', waitSeconds: 0 });
+    assert.equal(res.code, 'PROFILE_ID_REQUIRED');
+  });
+});

@@ -208,6 +208,7 @@ function waitForOutput(entry, waitMs, idleMs, startBytes) {
 function watchSession(entry) {
   entry.session.on('output', (event = {}) => appendOutput(entry, event.data));
   entry.session.on('shellClose', (event = {}) => {
+    if (entry.closing) return;
     entry.closed = true;
     entry.exitCode = event.exitCode == null ? null : event.exitCode;
     entry.exitSignal = event.signal || null;
@@ -216,7 +217,7 @@ function watchSession(entry) {
   });
   entry.session.on('disconnect', (event = {}) => {
     entry.closed = true;
-    if (entry.exitCode === undefined && event && Object.prototype.hasOwnProperty.call(event, 'exitCode')) {
+    if (entry.exitCode == null && event && Object.prototype.hasOwnProperty.call(event, 'exitCode')) {
       entry.exitCode = event.exitCode == null ? null : event.exitCode;
       entry.exitSignal = event.signal || null;
     }
@@ -249,8 +250,8 @@ function makeEntry(id, type, session, opts = {}) {
   return {
     id,
     type,
-    owner: 'mcp',
-    chatSessionId: 'mcp',
+    owner: opts.owner || 'mcp',
+    chatSessionId: opts.chatSessionId === undefined ? (opts.owner || 'mcp') : opts.chatSessionId,
     session,
     chunks: [],
     bufferBytes: 0,
@@ -276,14 +277,14 @@ function publicEntryFields(entry) {
     sessionId: entry.id,
     target: entry.type,
     running: isEntryAlive(entry),
-    closed: entry.closed,
+    closed: !!entry.closed,
     createdAt: entry.createdAt,
-    endedAt: entry.endedAt,
+    endedAt: entry.endedAt || null,
     exitCode: entry.exitCode == null ? null : entry.exitCode,
     exitSignal: entry.exitSignal || null,
     lastOutputAt: entry.lastOutputAt,
-    nextOffset: entry.lastOffset,
-    capturedBytes: entry.outputBytes,
+    nextOffset: entry.lastOffset || 0,
+    capturedBytes: entry.outputBytes || 0,
     lastError: entry.lastError || undefined,
     profileId: entry.profileId || undefined,
     profileName: entry.profileName || undefined,
@@ -322,7 +323,7 @@ function pruneRegistry(registry, now = Date.now(), opts = {}) {
 
 function inferTarget(args) {
   const explicit = args.target == null ? null : String(args.target).toLowerCase();
-  if (explicit) return explicit === 'ssh' || explicit === 'local' ? explicit : null;
+  if (explicit) return ['ssh', 'local', 'profile'].includes(explicit) ? explicit : null;
   if (args.profileId || args.profileName || args.host || args.username || args.password || args.privateKey) return 'ssh';
   return 'local';
 }
@@ -371,15 +372,10 @@ function createSessionAttachTools(options = {}) {
   const log = options.log || new Logger('mcp-session-attach');
   const getMasterKey = options.getMasterKey || (async () => resolveMasterKey());
   const registry = options.registry || new Map();
-  const createSshSession = options.createSshSession || ((config) => {
-    try {
-      const { SshTerminalSession } = require('../../../../plugins/ssh-terminal/backend/ssh.connector');
-      return new SshTerminalSession(log, config);
-    } catch (err) {
-      throw Object.assign(new Error(`SSH terminal runtime unavailable: ${(err && err.message) || err}`), {
-        code: 'SSH_RUNTIME_UNAVAILABLE',
-      });
-    }
+  const createSshSession = options.createSshSession || (() => {
+    throw Object.assign(new Error('SSH terminal runtime unavailable: no SSH session factory provided'), {
+      code: 'SSH_RUNTIME_UNAVAILABLE',
+    });
   });
   const createLocalSession = options.createLocalSession || (() => {
     try {
@@ -392,6 +388,42 @@ function createSessionAttachTools(options = {}) {
     }
   });
 
+  function ownerOf(entry) {
+    return entry.owner || 'mcp';
+  }
+
+  function canRead(entry) {
+    if (!options.owner) return true;
+    if (options.crossSessionAccess) return true;
+    if (ownerOf(entry) !== options.owner) return false;
+    if (options.chatSessionId && entry.chatSessionId && entry.chatSessionId !== options.chatSessionId) return false;
+    return true;
+  }
+
+  function canList(entry) {
+    if (!options.owner) return true;
+    if (ownerOf(entry) !== options.owner) return false;
+    if (options.crossSessionAccess) return true;
+    if (options.chatSessionId && entry.chatSessionId && entry.chatSessionId !== options.chatSessionId) return false;
+    return true;
+  }
+
+  function canWrite(entry) {
+    if (!options.owner) return true;
+    if (ownerOf(entry) !== options.owner) return false;
+    if (options.chatSessionId && entry.chatSessionId && entry.chatSessionId !== options.chatSessionId) return false;
+    return true;
+  }
+
+  function accessDenied(sessionId) {
+    return failSessionResult(
+      'ACCESS_DENIED',
+      `Session ${sessionId} is not accessible to this client`,
+      'Call session_list to see sessions you can access.',
+      { sessionId },
+    );
+  }
+
   return [
     {
       name: 'session_attach',
@@ -400,7 +432,7 @@ function createSessionAttachTools(options = {}) {
         type: 'object',
         additionalProperties: false,
         properties: {
-          target: { type: 'string', enum: ['ssh', 'local'], description: 'Terminal target. Default: ssh when profileId/profileName/host/username/password/privateKey is set; local otherwise.' },
+          target: { type: 'string', enum: typeof options.createProfileSession === 'function' ? ['ssh', 'local', 'profile'] : ['ssh', 'local'], description: 'Terminal target. Default: ssh when profileId/profileName/host/username/password/privateKey is set; local otherwise. Use "profile" with profileId to open any registered terminal connector (AI chat).' },
           profileId: { type: 'string', description: 'YAET profile id from yaet_profiles. Preferred stable SSH identifier.' },
           profileName: { type: 'string', description: 'YAET profile name for SSH. Ignored when profileId is present.' },
           host: { type: 'string', description: 'SSH hostname/IP for manual SSH attach; ignored for local target.' },
@@ -433,17 +465,30 @@ function createSessionAttachTools(options = {}) {
         const idleMs = parseIdleMs(args.idleMs, DEFAULT_IDLE_MS);
         const sessionId = newSessionId(target);
 
-        if (registry.size >= MAX_TRACKED_SESSIONS) {
+        const maxTrackedSessions = Number.isInteger(options.maxTrackedSessions)
+          ? options.maxTrackedSessions
+          : MAX_TRACKED_SESSIONS;
+        if (registry.size >= maxTrackedSessions) {
           pruneRegistry(registry, Date.now(), options);
-          if (registry.size >= MAX_TRACKED_SESSIONS) {
-            return failSessionResult('SESSION_LIMIT_REACHED', `Maximum ${MAX_TRACKED_SESSIONS} MCP PTY sessions are already open`, 'Close an old session with session_close before attaching.');
+          if (registry.size >= maxTrackedSessions) {
+            return failSessionResult('SESSION_LIMIT_REACHED', `Maximum ${maxTrackedSessions} MCP PTY sessions are already open`, 'Close an old session with session_close before attaching.');
           }
         }
 
         let entry = null;
         try {
           let connectOptions = { rows, cols };
-          if (target === 'ssh') {
+          if (target === 'profile') {
+            if (!args.profileId) {
+              return failSessionResult('PROFILE_ID_REQUIRED', 'Missing profileId for target "profile"', 'Call yaet_profiles or profile_list first.');
+            }
+            if (typeof options.createProfileSession !== 'function') {
+              return failSessionResult('TARGET_UNSUPPORTED', 'target "profile" is not available in this process', 'Use target "ssh" or "local".');
+            }
+            entry = makeEntry(sessionId, 'profile', await options.createProfileSession(args.profileId), options);
+            entry.profileId = args.profileId;
+            connectOptions = { rows, cols };
+          } else if (target === 'ssh') {
             const sshConfig = await resolveConfig(args, getMasterKey);
             entry = makeEntry(sessionId, target, createSshSession(sshConfig), options);
             entry.profileId = sshConfig.profileId || undefined;
@@ -527,6 +572,7 @@ function createSessionAttachTools(options = {}) {
         if (entry.closed) {
           return failSessionResult('SESSION_CLOSED', `Session is closed: ${sessionId}`, 'Call session_close or open a new session.', { sessionId });
         }
+        if (!canWrite(entry)) return accessDenied(sessionId);
 
         const waitMs = parseWaitMs(args.waitSeconds, DEFAULT_SEND_WAIT_MS);
         const idleMs = parseIdleMs(args.idleMs, DEFAULT_IDLE_MS);
@@ -565,6 +611,7 @@ function createSessionAttachTools(options = {}) {
         properties: {
           sessionId: { type: 'string', description: 'Session id returned by session_attach.' },
           offset: { type: 'number', description: 'Byte offset to read from. Default: last offset returned for this session.' },
+          lastN: { type: 'number', description: 'Return only the last N output lines instead of a byte delta (AI chat style).' },
           limitBytes: { type: 'number', description: `Maximum bytes to return (default: ${maxOutputBytes()}).` },
           waitSeconds: { type: 'number', description: 'Seconds to wait for new output to settle (default: 0).', default: 0 },
           idleMs: { type: 'number', description: 'Milliseconds of quiet output considered idle (default: 400).', default: DEFAULT_IDLE_MS },
@@ -577,6 +624,19 @@ function createSessionAttachTools(options = {}) {
         const entry = registry.get(sessionId);
         if (!entry) {
           return failSessionResult('SESSION_NOT_FOUND', `Session not found: ${sessionId}`, 'Call session_list to see tracked sessions.', { sessionId });
+        }
+        if (!canRead(entry)) return accessDenied(sessionId);
+
+        if (args.lastN != null) {
+          const n = Math.max(1, Math.min(1000, Number(args.lastN) || 50));
+          const text = Array.isArray(entry.chunks)
+            ? Buffer.concat(entry.chunks).toString('utf8')
+            : (entry.buffer || []).map((b) => b.data).join('');
+          const stdout = text.split(/\r?\n/).slice(-n).join('\n');
+          return {
+            ...buildExecResult({ ok: true, exitCode: null, stdout, stderr: '' }),
+            ...publicEntryFields(entry),
+          };
         }
 
         const waitMs = parseWaitMs(args.waitSeconds, DEFAULT_READ_WAIT_MS);
@@ -612,6 +672,7 @@ function createSessionAttachTools(options = {}) {
         if (!entry) {
           return failSessionResult('SESSION_NOT_FOUND', `Session not found: ${sessionId}`, 'Call session_list to see tracked sessions.', { sessionId });
         }
+        if (!canWrite(entry)) return accessDenied(sessionId);
 
         try {
           const read = readOutput(entry, entry.lastOffset);
@@ -650,7 +711,7 @@ function createSessionAttachTools(options = {}) {
       },
       handler: async () => {
         pruneRegistry(registry, Date.now(), options);
-        const sessions = [...registry.values()].map(publicEntryFields);
+        const sessions = [...registry.values()].filter(canList).map(publicEntryFields);
         return { ok: true, code: 'OK', count: sessions.length, sessions };
       },
     },
