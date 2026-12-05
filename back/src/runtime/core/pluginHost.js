@@ -99,7 +99,9 @@ class PluginManager {
    * @param {Object} [manifest] - Plugin manifest to hash (optional, for hash storage)
    */
   enablePlugin(id, manifest) {
-    const entry = {enabled: true};
+    // Keep whatever the entry already carried (e.g. the pinned frontend code
+    // hash) — re-enabling must not silently drop the pin.
+    const entry = {...(this._enabledList[id] || {}), enabled: true};
     if (manifest) {
       entry.hash = this._computeManifestHash(manifest);
     }
@@ -121,6 +123,47 @@ class PluginManager {
    * Compute SHA-256 hash of a manifest object.
    * Excludes _hash and _hmac fields to avoid circular dependency.
    */
+  /** SHA-256 of plugin frontend code (pinned at enable, verified at load). */
+  static hashCode(text) {
+    return crypto.createHash('sha256').update(String(text), 'utf-8').digest('hex');
+  }
+
+  /**
+   * Pin the frontend code hash for a plugin. Called when the user enables the
+   * plugin — that is the moment trust is granted, so it is also the moment the
+   * code being trusted is recorded.
+   */
+  setCodeHash(id, hash) {
+    const entry = this._enabledList[id] || {enabled: true};
+    entry.codeHash = String(hash);
+    this._enabledList[id] = entry;
+    this._saveEnabledList();
+  }
+
+  getCodeHash(id) {
+    const entry = this._enabledList[id];
+    return (entry && typeof entry.codeHash === 'string') ? entry.codeHash : null;
+  }
+
+  /**
+   * Check plugin frontend code against the pinned hash.
+   *
+   * Why this exists: plugin code is injected into the app document and therefore
+   * runs with the app's whole IPC bridge (see the sandbox issue). Until that is
+   * fixed, the least we can do is guarantee the code we execute is the code the
+   * user enabled — a file dropped into ~/.yaet/plugins/<id>/frontend/index.js
+   * afterwards must not run.
+   *
+   * @returns {{ok: true}|{ok: false, reason: 'mismatch'|'no-pin', expected?: string, actual?: string}}
+   */
+  verifyFrontendCode(id, code) {
+    const pinned = this.getCodeHash(id);
+    const actual = PluginManager.hashCode(code);
+    if (!pinned) return {ok: false, reason: 'no-pin', actual};
+    if (pinned !== actual) return {ok: false, reason: 'mismatch', expected: pinned, actual};
+    return {ok: true};
+  }
+
   _computeManifestHash(manifest) {
     const clean = {...manifest};
     delete clean._hash;
