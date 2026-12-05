@@ -28,12 +28,12 @@ const path = require('node:path');
 // Test-only credentials: production resolves a YAET profile instead.
 process.env.YAET_MCP_ALLOW_PLAINTEXT = '1';
 
-const { createSharedTools } = require('./shared');
-const { createBuiltinAiHandlers } = require('./builtin-ai');
-const { makeExplorer } = require('./shared/scp');
-const { ScpFileExplorer } = require('../../../../plugins/scp-file-explorer/backend/scp');
-const { FtpFileExplorer } = require('../../../../plugins/ftp-file-explorer/backend/ftp');
-const { SambaFileExplorer } = require('../../../../plugins/samba-file-explorer/backend/samba');
+const { createSharedTools } = require('../../../back/src/runtime/tools/shared');
+const { createBuiltinAiHandlers } = require('../../../back/src/runtime/tools/builtin-ai');
+const { makeExplorer } = require('../../../back/src/runtime/tools/shared/scp');
+const { ScpFileExplorer } = require('../../../plugins/scp-file-explorer/backend/scp');
+const { FtpFileExplorer } = require('../../../plugins/ftp-file-explorer/backend/ftp');
+const { SambaFileExplorer } = require('../../../plugins/samba-file-explorer/backend/samba');
 
 const log = { debug() {}, info() {}, warn() {}, error() {}, log() {} };
 

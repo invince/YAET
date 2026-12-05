@@ -420,10 +420,10 @@ npm run test:integration:down     # tear containers and volumes down
 **Isolation:** the test container mounts the repo **read-only** (`.:/src:ro`) with `/tmp` on tmpfs and `YAET_HOME=/tmp/yaet`, so a test that tries to write the repo fails loudly with `EROFS` and your real `~/.yaet` is unreachable. Verify it yourself:
 
 ```bash
-docker compose -f docker-compose.integration.yml run --rm test touch /src/x   # → Read-only file system
+docker compose -f test/integration/docker-compose.yml run --rm test touch /src/x   # → Read-only file system
 ```
 
-See [`docker/integration/README.md`](docker/integration/README.md) for the harness layout, service credentials and known pitfalls.
+Everything under `test/` is split by contract: `test/e2e/` (Playwright + Electron) and `test/integration/` (real servers in containers). The rules for writing either layer — real server, no green paint, server-side assertions, mutation verification, serial runs — are in [`test/README.md`](test/README.md); the harness internals and its pitfalls are in [`test/integration/README.md`](test/integration/README.md).
 
 ### E2E Tests
 
@@ -437,7 +437,7 @@ npm run test:e2e
 npm run test:e2e:headed
 
 # Run a single test file
-npx playwright test e2e/_2_master_key_secrets.spec.ts
+npx playwright test test/e2e/_2_master_key_secrets.spec.ts
 
 # Run tests matching a pattern
 npx playwright test -g "add Password Only"

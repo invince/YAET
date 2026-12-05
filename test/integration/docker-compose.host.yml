@@ -12,7 +12,7 @@
 #      that sshd reads from /authkeys/%u.
 #
 # Compose merges `volumes` by container path, so each entry below *replaces* the
-# same-path entry in docker-compose.integration.yml instead of adding a second
+# same-path entry in test/integration/docker-compose.yml instead of adding a second
 # mount. The `test` service is untouched: in host mode nothing runs it, the
 # repo's own node_modules is the client.
 #
@@ -26,7 +26,7 @@
 # Create the dirs as the invoking user before `up` so ownership is uid 1000,
 # which is `tester` inside the container and therefore an accepted owner.
 #
-# Unused by `test:integration:docker`; see docker/integration/README.md.
+# Unused by `test:integration:docker`; see test/integration/README.md.
 services:
   sshd:
     ports:

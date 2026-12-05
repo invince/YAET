@@ -37,7 +37,8 @@ export const test = base.extend<E2EFixtures>({
 
     const electronApp = await electron.launch({
       args: [
-        path.join(__dirname, '..', 'back', 'src', 'host', 'electron', entryPoint),
+        // test/e2e/ -> repo root is two levels up
+        path.join(__dirname, '..', '..', 'back', 'src', 'host', 'electron', entryPoint),
       ],
       env: {
         ...process.env,

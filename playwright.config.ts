@@ -2,7 +2,7 @@ import {defineConfig, devices} from '@playwright/test';
 import path from 'path';
 
 export default defineConfig({
-  testDir: './e2e',
+  testDir: './test/e2e',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

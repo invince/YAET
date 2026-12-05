@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { SshTerminalSession } = require('./ssh.connector');
+const { SshTerminalSession } = require('../../../plugins/ssh-terminal/backend/ssh.connector');
 const {
   KnownHostsService,
   hostToken,

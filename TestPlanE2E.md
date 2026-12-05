@@ -1,7 +1,7 @@
 # YAET E2E Test Plan (Playwright)
 
 > Items that can be automated via Playwright Electron testing.
-> Framework: `playwright.config.ts` + `e2e/fixtures.ts`
+> Framework: `playwright.config.ts` + `test/e2e/fixtures.ts`
 
 ---
 

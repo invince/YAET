@@ -407,7 +407,7 @@ npm run test:e2e
 npm run test:e2e:headed
 
 # 运行单个测试文件
-npx playwright test e2e/_2_master_key_secrets.spec.ts
+npx playwright test test/e2e/_2_master_key_secrets.spec.ts
 
 # 按模式匹配运行测试
 npx playwright test -g "add Password Only"

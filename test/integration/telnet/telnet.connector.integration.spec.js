@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const net = require('node:net');
 
-const { TelnetSession } = require('./telnet.connector');
+const { TelnetSession } = require('../../../plugins/telnet-terminal/backend/telnet.connector');
 const { createSocksServer } = require('../../../back/src/runtime/services/socksServer');
 const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
 const { createSessionAttachTools } = require('../../../back/src/runtime/tools/shared/session');

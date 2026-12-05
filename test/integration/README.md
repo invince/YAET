@@ -15,12 +15,12 @@ green suite mean nothing.
 
 | File | Role |
 | --- | --- |
-| `docker-compose.integration.yml` | base stack: `sshd`, `ftp`, `samba`, `test`; named volumes `ssh-keys`, `ssh-authkeys`, `fe-data` |
-| `docker-compose.integration.host.yml` | overlay for `test:integration:host`: publishes `127.0.0.1:2222:22` and swaps the two SSH volumes for bind mounts |
-| `docker/integration/sshd.Dockerfile` | `alpine:3.20` + `openssh` (OpenSSH 9.7p1). One user: `tester`, uid 1000 |
-| `docker/integration/sshd-entrypoint.sh` | generates the ed25519 host key once into `/keys`, writes `sshd_config.integration` at start-up, then `exec /usr/sbin/sshd -D -e` |
-| `docker/integration/test.Dockerfile` | `node:22-slim` + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs both integration specs |
-| `docker/integration/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
+| `test/integration/docker-compose.yml` | base stack: `sshd`, `ftp`, `samba`, `telnetd`, `test`; named volumes `ssh-keys`, `ssh-authkeys`, `fe-data` |
+| `test/integration/docker-compose.host.yml` | overlay for `test:integration:host`: publishes `127.0.0.1:2222:22` and swaps the two SSH volumes for bind mounts |
+| `test/integration/docker/sshd.Dockerfile` | `alpine:3.20` + `openssh` (OpenSSH 9.7p1). One user: `tester`, uid 1000 |
+| `test/integration/docker/sshd-entrypoint.sh` | generates the ed25519 host key once into `/keys`, writes `sshd_config.integration` at start-up, then `exec /usr/sbin/sshd -D -e` |
+| `test/integration/docker/test.Dockerfile` | `node:22-slim` + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs all three integration specs (`ssh/`, `telnet/`, `files/`) |
+| `test/integration/docker/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
 | `plugins/ssh-terminal/backend/ssh.connector.integration.spec.js` | the SSH suite — 11 cases, 729 lines |
 | `back/src/runtime/tools/fileExplorer.integration.spec.js` | the file-explorer suite on the same stack |
 
@@ -102,8 +102,8 @@ is what you will be staring at.
    `YAET_IT_SSH_PASSWORD`). After any edit of these files, check both artefacts:
 
    ```bash
-   grep -n '\*\*\*\|\xe2\x80\xa6' docker-compose.integration*.yml \
-     docker/integration/*.sh docker/integration/*.Dockerfile package.json \
+   grep -n '\*\*\*\|\xe2\x80\xa6' test/integration/docker-compose*.yml \
+     test/integration/docker/*.sh test/integration/docker/*.Dockerfile package.json \
      plugins/ssh-terminal/backend/ssh.connector.integration.spec.js
    ```
 
@@ -119,9 +119,9 @@ is what you will be staring at.
    Bisect with the server, in this order:
 
    ```bash
-   docker compose -f docker-compose.integration.yml exec sshd \
+   docker compose -f test/integration/docker-compose.yml exec sshd \
      cat /etc/shadow | cut -d: -f1-2          # is the hash even there, and is it a real hash?
-   docker compose -f docker-compose.integration.yml exec sshd \
+   docker compose -f test/integration/docker-compose.yml exec sshd \
      ssh -o StrictHostKeyChecking=no tester@127.0.0.1 true   # password works inside the container?
    ```
 
@@ -146,7 +146,7 @@ is what you will be staring at.
 5. **The test container does not use the repo's `node_modules`.** The repo is
    mounted `:ro`, so dependencies are installed out-of-tree in `/deps` and reached
    through `NODE_PATH=/deps/node_modules`. A new dev dependency has to be added to
-   `docker/integration/test.Dockerfile`, otherwise the host run passes and the
+   `test/integration/docker/test.Dockerfile`, otherwise the host run passes and the
    container run dies on `require`. Keep the pinned version identical to
    `package.json` (`ssh2@1.17.0`): key-format behaviour differs between ssh2
    releases, and the host entry (`test:integration:host`) uses the repo tree, so

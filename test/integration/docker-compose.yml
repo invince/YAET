@@ -8,13 +8,13 @@
 #   npm run test:integration:host     # same sshd, specs run by the host's node
 #   npm run test:integration:down     # tear containers, volumes and caches down
 #
-# Structure, how to run it and the sharp edges: docker/integration/README.md.
+# Structure, how to run it and the sharp edges: test/integration/README.md.
 name: yaet-integration
 
 services:
   sshd:
     build:
-      context: ./docker/integration
+      context: ./docker
       dockerfile: sshd.Dockerfile
     image: yaet-integration-sshd:alpine3.20
     hostname: sshd
@@ -36,7 +36,7 @@ services:
 
   ftp:
     build:
-      context: ./docker/integration
+      context: ./docker
       dockerfile: ftp.Dockerfile
     image: yaet-integration-ftp:alpine3.20
     hostname: ftp
@@ -55,7 +55,7 @@ services:
 
   samba:
     build:
-      context: ./docker/integration
+      context: ./docker
       dockerfile: samba.Dockerfile
     image: yaet-integration-samba:alpine3.20
     hostname: samba
@@ -72,7 +72,7 @@ services:
 
   telnetd:
     build:
-      context: ./docker/integration
+      context: ./docker
       dockerfile: telnetd.Dockerfile
     image: yaet-integration-telnetd:bookworm
     hostname: telnetd
@@ -85,7 +85,7 @@ services:
 
   test:
     build:
-      context: ./docker/integration
+      context: ./docker
       dockerfile: test.Dockerfile
     image: yaet-integration-test:node22
     working_dir: /src
@@ -99,7 +99,7 @@ services:
       telnetd:
         condition: service_healthy
     volumes:
-      - .:/src:ro
+      - ../..:/src:ro
       - ssh-keys:/keys:ro
       # rw on purpose: the publickey test writes the authorized key here
       - ssh-authkeys:/authkeys
@@ -113,7 +113,7 @@ services:
       - YAET_IT_SSH_HOST=sshd
       - YAET_IT_SSH_PORT=22
       - YAET_IT_SSH_USER=tester
-      # test-only credential (see docker/integration/sshd.Dockerfile). If this
+      # test-only credential (see test/integration/docker/sshd.Dockerfile). If this
       # ever comes out as `***` on disk, a secret-redacting tool layer rewrote
       # it and authentication will fail — README.md, Pitfalls §1.
       - YAET_IT_SSH_PASSWORD=tester
