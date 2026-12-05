@@ -9,7 +9,7 @@ const { StringDecoder } = require('string_decoder');
 const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 const { KnownHostsService, keyInfo } = require('../../../back/src/runtime/services/knownHostsService');
-const { createStreamCapture } = require('../../../back/src/runtime/exec/outputCapture');
+const { createStreamCapture } = require('../../../back/src/runtime/interfaces/outputCapture');
 
 /**
  * Emit an 'error' event only when someone is listening.
