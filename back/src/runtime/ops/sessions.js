@@ -16,4 +16,40 @@ function createSessionOps(options = {}) {
   };
 }
 
-module.exports = { createSessionOps };
+/**
+ * Open a LOCAL terminal session and register it, so the GUI's tab and the
+ * agent-side session_* tools share one registry entry (structure doc §8: IPC
+ * local terminal converges on ops/sessions).
+ *
+ * Transport stays in the adapter: it keeps its own id -> {process, callback,
+ * resize} map for input/resize routing. Lifecycle (create/register/close)
+ * lives here.
+ */
+async function openLocal({
+  id,
+  log,
+  registry,
+  terminalExec,
+  cwd,
+  config,
+  owner = 'user',
+  createSession = (l) => new (require('../connectors/local').LocalTerminalSession)(l),
+}) {
+  if (!id) throw new Error('openLocal: id is required');
+  const session = createSession(log);
+  await session.connect({ terminalExec, ...(config || {}), ...(cwd ? { cwd } : {}) });
+  if (registry) registry.register(id, 'local', owner, session);
+  return session;
+}
+
+/** Close by id through the registry — the only shutdown path. */
+function closeRegistered(registry, id) {
+  if (!registry || !id) return false;
+  const entry = registry.get(id);
+  if (!entry) return false;
+  try { entry.session?.close?.(); } catch { /* already gone */ }
+  registry.unregister(id);
+  return true;
+}
+
+module.exports = { createSessionOps, openLocal, closeRegistered };
