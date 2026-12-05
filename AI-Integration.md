@@ -112,11 +112,10 @@ All connection types are plugins. Each plugin provides:
 | `vnc-remote-desktop` | REMOTE_DESKTOP | VNC_REMOTE_DESKTOP | WebSocket proxy |
 | `rdp-remote-desktop` | REMOTE_DESKTOP | RDP_REMOTE_DESKTOP | External process (mstsc) |
 
-**4 external plugin examples:**
+**3 external plugin examples:**
 
 | Plugin | Category | ProfileType |
 |--------|----------|-------------|
-| `docker-terminal` | TERMINAL | DOCKER_TERMINAL |
 | `s3-file-explorer` | FILE_EXPLORER | S3_FILE_EXPLORER |
 | `spice-remote-desktop` | REMOTE_DESKTOP | SPICE_REMOTE_DESKTOP |
 | `webdav-file-explorer` | FILE_EXPLORER | WEBDAV_FILE_EXPLORER |
