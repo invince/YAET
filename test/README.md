@@ -12,6 +12,8 @@ Case inventories: [`Integration-TestPlan.md`](Integration-TestPlan.md) · [`E2E-
 
 ```
 test/
+├── E2E-TestPlan.md             case inventory (e2e)
+├── Integration-TestPlan.md     case inventory (integration)
 ├── e2e/                        Playwright + Electron (UI, IPC, real PTY smoke)
 └── integration/
     ├── README.md               this file's companion: the harness internals + pitfalls
@@ -85,7 +87,25 @@ docker ps -a --filter name=yaet-integration -q | wc -l    # 0
 docker volume ls --filter name=yaet-integration -q | wc -l # 0
 ```
 
-### 8. Rebuild the test image when the harness changes
+### 8. The runner image owns the dependencies, not the checkout
+
+The repo is mounted read-only and a **CI checkout has no `node_modules` at all**. The runner
+image therefore installs the production dependency tree from `package.json` +
+`package-lock.json` and exposes it through `NODE_PATH=/deps/node_modules`. Do not hand-list a
+subset: the specs pull `crypto-js`, `lodash` and the three explorer libraries transitively, and
+a missing one only fails where `node_modules` is absent — a developer machine passes because
+its own `node_modules` is mounted at `/src`.
+
+Reproduce the CI condition locally before trusting a green run:
+
+```bash
+mkdir -p /tmp/empty-nm
+docker compose -f test/integration/docker-compose.yml run --rm \
+  -v /tmp/empty-nm:/src/node_modules:ro --entrypoint node test \
+  --test test/integration/files/fileExplorer.integration.spec.js
+```
+
+### 8b. Rebuild the test image when the harness changes
 
 The runner image bakes the spec paths in its `CMD`. After editing `test/integration/docker/test.Dockerfile` or moving a spec, rebuild — otherwise the container runs a stale list and reports `Could not find '…'`:
 
