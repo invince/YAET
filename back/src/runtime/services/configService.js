@@ -23,48 +23,76 @@ class ConfigService {
     return this.configPath;
   }
 
-  load(jsonFileName, isEncrypted = false) {
-    return new Promise((resolve, reject) => {
+  /**
+   * Read a config file.
+   *
+   * Crash safety (§4): a `save()` that died mid-write leaves `<file>.tmp` and
+   * keeps the previous content as `<file>.bak`. On load we (1) drop the stale
+   * temp file, (2) fall back to the backup when the main file is missing or
+   * unparsable, and log which one was used.
+   */
+  async load(jsonFileName, isEncrypted = false) {
+    const target = path.join(this.configPath, jsonFileName);
+    const tmp = `${target}.tmp`;
+    const bak = `${target}.bak`;
+
+    const readOne = async (file) => {
+      const raw = await fs.promises.readFile(file, 'utf8');
+      return isEncrypted ? raw : JSON.parse(raw);
+    };
+
+    if (fs.existsSync(tmp)) {
+      this.log.warn(`Discarding incomplete write ${path.basename(tmp)} (previous save was interrupted)`);
+      try { fs.unlinkSync(tmp); } catch { /* best effort */ }
+    }
+
+    if (fs.existsSync(target)) {
       try {
-        const settingsPath = path.join(this.configPath, jsonFileName);
-        if (fs.existsSync(settingsPath)) {
-          return fs.readFile(settingsPath, 'utf-8', (err, data) => {
-            if (!err) {
-              const result = isEncrypted ? data : JSON.parse(data);
-              resolve(result);
-            } else {
-              reject(err);
-            }
-          });
-        } else {
-          resolve(undefined);
-        }
+        return await readOne(target);
       } catch (err) {
-        this.log.error('Error reading ' + jsonFileName, err);
-        reject(err);
+        if (!fs.existsSync(bak)) {
+          this.log.error('Error reading ' + jsonFileName, err);
+          throw err;
+        }
+        this.log.warn(`${jsonFileName} is unreadable (${err.message}); recovering from ${path.basename(bak)}`);
+        return readOne(bak);
       }
-    });
+    }
+
+    if (fs.existsSync(bak)) {
+      this.log.warn(`${jsonFileName} is missing; recovering from ${path.basename(bak)}`);
+      return readOne(bak);
+    }
+
+    return undefined;
   }
 
-  save(jsonFileName, data, isEncrypted = false) {
-    return new Promise((resolve, reject) => {
+  /**
+   * Write a config file atomically.
+   *
+   * The new content goes to `<file>.tmp` and is renamed over the target, so a
+   * crash can never leave a half-written config behind. The previous content is
+   * copied to `<file>.bak` first, which is what `load()` recovers from.
+   */
+  async save(jsonFileName, data, isEncrypted = false) {
+    const target = path.join(this.configPath, jsonFileName);
+    const tmp = `${target}.tmp`;
+    const bak = `${target}.bak`;
+    const payload = isEncrypted ? data : JSON.stringify(data, null, 2);
+
+    try {
+      await fs.promises.writeFile(tmp, payload, 'utf8');
       try {
-        const settingsPath = path.join(this.configPath, jsonFileName);
-        const jsonString = isEncrypted ? data : JSON.stringify(data, null, 2);
-        fs.writeFile(settingsPath, jsonString, 'utf8', (err) => {
-          if (err) {
-            this.log.error(`Error writing JSON ${jsonFileName}:`, err);
-            reject(err);
-          } else {
-            this.log.info(`JSON ${jsonFileName} written successfully.`);
-            resolve();
-          }
-        });
-      } catch (error) {
-        this.log.error('Error serializing content:', error);
-        reject(error);
+        if (fs.existsSync(target)) await fs.promises.copyFile(target, bak);
+      } catch (err) {
+        this.log.warn(`Could not refresh ${path.basename(bak)}: ${err.message}`);
       }
-    });
+      await fs.promises.rename(tmp, target);
+    } catch (err) {
+      this.log.error(`Error writing JSON ${jsonFileName}:`, err);
+      throw err;
+    }
+    this.log.info(`JSON ${jsonFileName} written successfully.`);
   }
 
   updateManifest(newConfigSaved) {
