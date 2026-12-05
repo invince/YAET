@@ -41,35 +41,16 @@ function scpFailure(code, message, extra = {}) {
 }
 
 function credentialProperties() {
+  // Agent-facing surface: profile only. host/port/username/password/privateKey
+  // were removed on purpose — credentials must never travel through an agent.
   return {
     profileId: {
       type: 'string',
-      description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName and manual creds.',
+      description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName.',
     },
     profileName: {
       type: 'string',
-      description: 'YAET profile name (e.g. "0 PVE Nuc"). Resolves host/username/password from encrypted YAET store. Ignored if profileId is given.',
-    },
-    host: {
-      type: 'string',
-      description: 'SSH server hostname or IP (ignored if profileId/profileName given)',
-    },
-    port: {
-      type: 'number',
-      description: 'SSH port (default: 22)',
-      default: 22,
-    },
-    username: {
-      type: 'string',
-      description: 'SSH username (ignored if profileId/profileName given)',
-    },
-      password: {
-        type: 'string',
-        description: 'SSH password (manual only; rejected unless YAET_MCP_ALLOW_PLAINTEXT=1; optional if using key)',
-      },
-    privateKey: {
-      type: 'string',
-      description: 'SSH private key path or content (manual only; optional)',
+      description: 'YAET profile name (e.g. "0 PVE Nuc"). Resolves credentials from the encrypted YAET store. Ignored if profileId is given.',
     },
   };
 }
