@@ -2,12 +2,12 @@
 
 This guide explains how to add new terminal connection types to YAET via the **plugin system**.
 
-> **Contract update (2027 structure):** a plugin backend now declares its capability at module level —
-> `createConnector(ctx)` for shells/file explorers, `createDesktop(ctx)` for remote desktops — and keeps IPC in
-> `createRoutes(ctx)`; the host registers those factories, so nothing calls `api.registerConnector(...)` by hand any
-> more. The example below still shows the IPC-time `api.registerConnector(...)` call: it is the legacy placement and
-> still works via `register()`, but new plugins should use the module-level shape (`plugins/ssh-terminal`,
-> `plugins/vnc-remote-desktop` and `ext-plugins-example/*` are the reference implementations).
+> **Plugin contract (2027 structure):** a backend declares its capability at module level —
+> `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
+> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
+> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
+> `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
 
 ## 1. Architecture Overview
 
@@ -17,7 +17,7 @@ YAET uses a plugin architecture for terminal backends:
 plugins/<plugin-id>/
 ├── manifest.json          # Plugin metadata
 ├── backend/
-│   ├── index.js           # Backend entry: register(context) + IPC handlers
+│   ├── index.js           # Backend entry: createConnector/createDesktop + createRoutes
 │   └── <type>.connector.js  # Connector class (extends EventEmitter)
 └── frontend/              # (Optional) Angular components
 ```
@@ -126,16 +126,9 @@ Create `backend/index.js`:
 ```javascript
 const { MyTerminalSession } = require('./my-terminal.connector');
 
-function register(context) {
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, terminalMap, runtimeAPI } = context;
 
-  // Register connector factory for AI tools (terminal_open, local_execute, etc.)
-  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
-  if (api) {
-    api.registerConnector('MY_TERMINAL', (log, config) => {
-      return new MyTerminalSession(log, config);
-    });
-  }
 
   // Handle session open
   ipcMain.on('session.open.terminal.my-terminal', async (event, data) => {
@@ -212,7 +205,17 @@ function register(context) {
   logger.info('[my-terminal] Plugin registered');
 }
 
-module.exports = { register };
+/** Capability: module-level, registered by host/plugins/loader.js. */
+function createConnector(ctx) {
+  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+}
+
+module.exports = {
+  id: '<plugin-id>',
+  profileTypes: ['<PROFILE_TYPE>'],
+  createConnector,   // shells/file explorers; use createDesktop for remote desktops
+  createRoutes,
+};
 ```
 
 ### Step 4: npm dependencies
@@ -247,12 +250,16 @@ The `context` object passed to `register()` provides:
 
 ## 4. AI Tool Integration
 
-By calling `api.registerConnector('MY_TERMINAL', factory)`, your connector becomes available to AI tools:
+Declaring `profileTypes: ['MY_TERMINAL']` + `createConnector(ctx)` makes the connector available to every consumer
+through the registry — MCP, ACP, the CLI and the built-in AI all build sessions the same way:
 
-- `terminal_open` with `profileType: "MY_TERMINAL"` — creates a session via your connector
-- `session_write`, `session_read`, `session_list` — work automatically with any registered connector
+- `session_attach` with `profileId` of a `MY_TERMINAL` profile — opens a PTY through your connector
+- `session_send` / `session_read` / `session_list` / `session_close` — work with any registered connector
+- `yaet_profiles` — lists it alongside the other terminal profiles
 
-The factory function signature is `(logger, config) => ConnectorInstance` where `config` is the resolved profile configuration (host, port, credentials already resolved from secrets).
+The factory signature is `(log, config) => ConnectorInstance`, where `config` is the resolved profile configuration
+(host, port, credentials already resolved from secrets). Note that the AI used to call these tools
+`terminal_open` / `session_write`; those names were removed in the 2027 refactor.
 
 ## 5. Plugin Locations
 

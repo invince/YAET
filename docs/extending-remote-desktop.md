@@ -4,12 +4,12 @@ This guide explains how to add new remote desktop connection types to YAET via t
 
 > **Note**: The SPICE examples below are from the external plugin ([`ext-plugins-example/spice-remote-desktop/`](../ext-plugins-example/spice-remote-desktop/)), which is not bundled with YAET. Use it as a reference when building your own remote desktop plugin.
 
-> **Contract update (2027 structure):** a plugin backend now declares its capability at module level —
-> `createConnector(ctx)` for shells/file explorers, `createDesktop(ctx)` for remote desktops — and keeps IPC in
-> `createRoutes(ctx)`; the host registers those factories, so nothing calls `api.registerConnector(...)` by hand any
-> more. The example below still shows the IPC-time `api.registerConnector(...)` call: it is the legacy placement and
-> still works via `register()`, but new plugins should use the module-level shape (`plugins/ssh-terminal`,
-> `plugins/vnc-remote-desktop` and `ext-plugins-example/*` are the reference implementations).
+> **Plugin contract (2027 structure):** a backend declares its capability at module level —
+> `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
+> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
+> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
+> `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
 
 ## 1. Architecture Overview
 
@@ -19,7 +19,7 @@ YAET uses a plugin architecture for remote desktop backends:
 plugins/<plugin-id>/
 ├── manifest.json          # Plugin metadata
 ├── backend/
-│   ├── index.js           # Backend entry: register(context) + IPC handlers
+│   ├── index.js           # Backend entry: createConnector/createDesktop + createRoutes
 │   └── <type>.connector.js  # Connector class (extends EventEmitter)
 └── frontend/              # (Optional) Angular components
 ```
@@ -116,16 +116,9 @@ const { SpiceDesktop } = require('./spice.connector');
 
 const sessionSenders = new Map();
 
-function register(context) {
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, runtimeAPI } = context;
 
-  // Register connector factory for AI tools
-  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
-  if (api) {
-    api.registerConnector('SPICE_REMOTE_DESKTOP', (log, config) => {
-      return new SpiceDesktop(log, config);
-    });
-  }
 
   // Handle session open (invoke — returns proxyPort to frontend)
   ipcMain.handle('session.open.rd.spice', async (event, { id, host, port }) => {
@@ -168,7 +161,17 @@ function register(context) {
   logger.info('[spice-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+/** Capability: module-level, registered by host/plugins/loader.js. */
+function createConnector(ctx) {
+  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+}
+
+module.exports = {
+  id: '<plugin-id>',
+  profileTypes: ['<PROFILE_TYPE>'],
+  createConnector,   // shells/file explorers; use createDesktop for remote desktops
+  createRoutes,
+};
 ```
 
 ## 3. IPC Patterns
