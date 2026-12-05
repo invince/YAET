@@ -9,7 +9,7 @@ const { createLocalHandlers } = require('./local');
 const { createScpAliases } = require('./scp');
 const { withPolicy } = require('../../policy/withPolicy');
 
-function createBuiltinAiHandlers({ runtime, sessionContext = {}, origin, policyEnv, policyRules, policyAudit, policyApproval } = {}) {
+function createBuiltinAiHandlers({ runtime, sessionContext = {}, origin, policyEnv, policyRules } = {}) {
   const getConnector = (profileId) => runtime.getConnector(profileId, {});
   const handlers = {
     ...createFileHandlers({ getConnector, sessionContext }),
@@ -22,13 +22,7 @@ function createBuiltinAiHandlers({ runtime, sessionContext = {}, origin, policyE
   };
 
   // Covers the AI-only ftp_*/samba_* and file tools that bypass shared/.
-  return withPolicy(handlers, {
-    origin,
-    rules: policyRules,
-    env: policyEnv,
-    audit: policyAudit,
-    approval: policyApproval,
-  });
+  return withPolicy(handlers, { origin, rules: policyRules, env: policyEnv });
 }
 
 module.exports = { createBuiltinAiHandlers };

@@ -3,7 +3,6 @@ const { matches, isInsideRoots } = require('./matcher');
 const { decide } = require('./decide');
 const { DEFAULT_RULES } = require('./rules');
 const { withPolicy, checkPolicy, policyDenialResult, createPolicyEnv } = require('./withPolicy');
-const { dispatch } = require('./dispatch');
 const { hintFor } = require('./denial');
 const { isDangerousCommand, sanitizeCommandRules, DEFAULT_COMMAND_RULES } = require('./command');
 
@@ -21,7 +20,6 @@ module.exports = {
   decide,
   DEFAULT_RULES,
   withPolicy,
-  dispatch,
   hintFor,
   checkPolicy,
   policyDenialResult,

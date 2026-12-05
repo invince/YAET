@@ -23,8 +23,6 @@ const { withPolicy } = require('../../policy/withPolicy');
  * @param {object}   options.origin           policy origin {caller, uiPresent, chatSessionId}
  * @param {object}   [options.policyEnv]      extra policy env (downloadDir, commandRules…)
  * @param {array}    [options.policyRules]    override the default rule set
- * @param {function} [options.policyAudit]    dispatch audit writer (#276)
- * @param {function} [options.policyApproval] dispatch ask channel (#277)
  */
 function createSharedTools(options = {}) {
   const {
@@ -38,8 +36,6 @@ function createSharedTools(options = {}) {
     origin,
     policyEnv,
     policyRules,
-    policyAudit,
-    policyApproval,
   } = options;
 
   const tools = [
@@ -57,13 +53,7 @@ function createSharedTools(options = {}) {
   ];
 
   // One gate for MCP, ACP and the AI's shared-backed tools.
-  return withPolicy(tools, {
-    origin,
-    rules: policyRules,
-    env: policyEnv,
-    audit: policyAudit,
-    approval: policyApproval,
-  });
+  return withPolicy(tools, { origin, rules: policyRules, env: policyEnv });
 }
 
 module.exports = { createSharedTools };

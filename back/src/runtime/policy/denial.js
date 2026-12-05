@@ -1,7 +1,6 @@
 /**
- * Denial shapes shared by the dispatcher and the tool wrapper.
- * Kept in its own module so dispatch.js and withPolicy.js can both use it
- * without a circular require.
+ * Denial shapes for the tool wrapper (hint + POLICY_DENIED payload).
+ * Kept in its own module because index.js and withPolicy.js both need them.
  */
 
 function hintFor(action) {

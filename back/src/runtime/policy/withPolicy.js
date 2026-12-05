@@ -14,7 +14,6 @@ const path = require('node:path');
 const { assertOrigin, createAction } = require('./action');
 const { decide } = require('./decide');
 const { DEFAULT_RULES } = require('./rules');
-const { dispatch } = require('./dispatch');
 const { hintFor, policyDenialResult } = require('./denial');
 
 const DEFAULT_LOCAL_WRITE_ROOT = path.join(os.homedir(), 'yaet-downloads');
@@ -44,15 +43,9 @@ function checkPolicy(toolName, args, { origin, rules = DEFAULT_RULES, env } = {}
 
 function wrapHandler(name, handler, context) {
   return async function policyWrapped(args = {}) {
-    const action = createAction(name, args || {}, context.origin);
-    return dispatch({
-      action,
-      rules: context.rules,
-      env: context.env,
-      audit: context.audit,
-      approval: context.approval,
-      run: () => handler(args),
-    });
+    const { action, decision, policyId, reason } = checkPolicy(name, args, context);
+    if (decision === 'deny') return policyDenialResult(action, { policyId, reason });
+    return handler(args);
   };
 }
 
@@ -62,9 +55,6 @@ function withPolicy(tools, options = {}) {
     origin,
     rules: options.rules || DEFAULT_RULES,
     env: options.env || createPolicyEnv(),
-    // #276 supplies the audit writer; #277 supplies the approval queue.
-    audit: options.audit,
-    approval: options.approval,
   };
 
   if (Array.isArray(tools)) {
