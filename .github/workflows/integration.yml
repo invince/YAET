@@ -39,6 +39,18 @@ jobs:
           docker version --format 'server {{.Server.Version}}'
           docker compose version
 
+      - name: Suite present on this ref
+        run: |
+          # GitHub only dispatches workflows that exist on the default branch, so
+          # this file also lives there — but the suite itself is developed on
+          # master-2027. Dispatching with the default ref would silently test the
+          # wrong tree, so fail loudly instead.
+          if [ ! -d test/integration ]; then
+            echo "::error::test/integration is missing on '${{ github.ref_name }}'. Dispatch this workflow with ref=master-2027."
+            exit 1
+          fi
+          ls test/integration/*/*.integration.spec.js
+
       - name: Build images
         run: docker compose -f "$COMPOSE_FILE" build sshd ftp samba telnetd test
 
