@@ -97,6 +97,8 @@ describe('layer guards', () => {
     // Known debt is listed explicitly so new violations fail while the existing
     // ones stay visible; each entry must be replaced by ctx injection.
     // Ratchet: today's inventory of runtime-internal imports from plugins.
+    // Tracked as GitHub issues #269-#273 (one per entry); delete an entry here
+    // when its issue is closed.
     // Every entry must eventually be replaced by ctx injection; the guard fails
     // when a NEW internal import appears.
     const KNOWN_DEBT = [
