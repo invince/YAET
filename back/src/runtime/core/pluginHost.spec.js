@@ -408,13 +408,13 @@ module.exports = {
     assert.match(log.calls.map(([, m]) => String(m)).join('\n'), /disabled, skipping/);
   });
 
-  it('warns when register() is missing', () => {
+  it('warns when neither createRoutes() nor register() is present', () => {
     const { pm, bundledDir, log } = setup();
     addPlugin(bundledDir, manifest('bare', { enabled: true }), 'module.exports = {};');
     pm.discover();
     pm.loadAll(ctx);
     assert.equal(pm.plugins.get('bare').loaded, false);
-    assert.match(warnings(log), /has no register\(\) function/);
+    assert.match(warnings(log), /has no createRoutes\(\) function/);
   });
 
   it('warns when the backend entry is missing', () => {

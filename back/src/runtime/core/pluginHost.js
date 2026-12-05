@@ -430,11 +430,16 @@ class PluginManager {
       const backendModule = require(backendPath);
 
       if (typeof backendModule.register !== 'function') {
-        this.logger.warn(`[PluginManager] Plugin ${id} has no register() function`);
+        this.logger.warn(`[PluginManager] Plugin ${id} has no createRoutes() function`);
         return;
       }
 
-      backendModule.register(pluginContext);
+      // Current contract: the backend declares capabilities at module level
+      // (createConnector / createDesktop) and keeps IPC in createRoutes(ctx).
+      const routes = typeof backendModule.createRoutes === 'function'
+        ? backendModule.createRoutes
+        : backendModule.register; // legacy plugins, removed once all ship createRoutes
+      routes.call(backendModule, pluginContext);
       plugin.loaded = true;
       plugin.module = backendModule;
 

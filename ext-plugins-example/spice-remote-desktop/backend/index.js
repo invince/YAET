@@ -177,9 +177,4 @@ function createRoutes(context) {
   logger.info('[spice-remote-desktop] Plugin registered');
 }
 
-/** Legacy alias — the pluginHost path still calls this. */
-function register(context) {
-  return createRoutes(context);
-}
-
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes };

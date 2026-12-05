@@ -71,9 +71,4 @@ function createRoutes(context) {
   logger.info('[vnc-remote-desktop] Plugin registered');
 }
 
-/** Deprecated alias for the current pluginHost path. */
-function register(context) {
-  return createRoutes(context);
-}
-
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes };

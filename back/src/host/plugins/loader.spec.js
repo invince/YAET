@@ -68,13 +68,13 @@ test('loader: createRoutes only runs when asked (GUI) — headless stays transpo
   }
 });
 
-test('loader: legacy { register } plugins are skipped, not crashed on', () => {
+test('loader: a plugin without a capability is skipped, not crashed on', () => {
   resetConnectors();
   const dir = makePluginsDir([{ id: 'old-plugin', source: LEGACY_PLUGIN }]);
   try {
     const out = bootstrapPlugins({ pluginsDir: dir, ctx: {}, routes: false });
     assert.deepEqual(out.registered, []);
-    assert.match(out.skipped.join(' '), /old-plugin \(legacy register only\)/);
+    assert.match(out.skipped.join(' '), /old-plugin \(no capability/);
     assert.deepEqual(listConnectors(), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -102,9 +102,4 @@ function createRoutes(context) {
   logger.info('[rdp-remote-desktop] Plugin registered');
 }
 
-/** Deprecated alias for the current pluginHost path. */
-function register(context) {
-  return createRoutes(context);
-}
-
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createRoutes };

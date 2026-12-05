@@ -91,7 +91,7 @@ function bootstrapPlugins(options = {}) {
       for (const type of types) registerConnector(type, factory);
       registered.push(...types);
     } else {
-      skipped.push(`${plugin.id} (legacy register only)`);
+      skipped.push(`${plugin.id} (no capability: declare createConnector(ctx) or createDesktop(ctx))`);
       continue;
     }
 

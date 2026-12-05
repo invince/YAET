@@ -331,9 +331,4 @@ function createRoutes(context) {
   logger.info('[s3-file-explorer] Plugin registered');
 }
 
-/** Legacy alias — the pluginHost path still calls this. */
-function register(context) {
-  return createRoutes(context);
-}
-
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };
