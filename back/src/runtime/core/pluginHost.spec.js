@@ -408,13 +408,36 @@ module.exports = {
     assert.match(log.calls.map(([, m]) => String(m)).join('\n'), /disabled, skipping/);
   });
 
+  it('loads a plugin that exports createRoutes() only (no register alias)', () => {
+    const { pm, bundledDir, log } = setup();
+    const backend = `
+module.exports = {
+  id: 'modern',
+  createRoutes(ctx) {
+    module.exports.seen = true;
+    ctx.ipcMain.handle('modern:ok', () => 'ok');
+  }
+};`;
+    addPlugin(bundledDir, manifest('modern', { enabled: true, ipc: { invoke: ['modern:ok'] } }), backend);
+    const handled = [];
+    pm.ipc = { handle: (c) => handled.push(c), on() {}, removeHandler() {}, removeAllListeners() {} };
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('modern');
+    assert.equal(plugin.loaded, true);
+    assert.equal(plugin.module.seen, true);
+    assert.deepEqual(handled, ['modern:ok']);
+    assert.doesNotMatch(warnings(log), /has no createRoutes/);
+  });
+
   it('warns when neither createRoutes() nor register() is present', () => {
     const { pm, bundledDir, log } = setup();
     addPlugin(bundledDir, manifest('bare', { enabled: true }), 'module.exports = {};');
     pm.discover();
     pm.loadAll(ctx);
     assert.equal(pm.plugins.get('bare').loaded, false);
-    assert.match(warnings(log), /has no createRoutes\(\) function/);
+    assert.match(warnings(log), /exports neither createRoutes\(\) nor register\(\)/);
   });
 
   it('warns when the backend entry is missing', () => {

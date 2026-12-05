@@ -429,16 +429,17 @@ class PluginManager {
     try {
       const backendModule = require(backendPath);
 
-      if (typeof backendModule.register !== 'function') {
-        this.logger.warn(`[PluginManager] Plugin ${id} has no createRoutes() function`);
-        return;
-      }
-
-      // Current contract: the backend declares capabilities at module level
-      // (createConnector / createDesktop) and keeps IPC in createRoutes(ctx).
+      // Final contract is createRoutes(ctx); `register(ctx)` is the legacy alias
+      // (dropped from every shipped plugin in Phase 2). Checking only `register`
+      // here made all 10 built-in plugins bail out silently: every terminal tab
+      // opened with no IPC routes registered and no output at all.
       const routes = typeof backendModule.createRoutes === 'function'
         ? backendModule.createRoutes
-        : backendModule.register; // legacy plugins, removed once all ship createRoutes
+        : backendModule.register;
+      if (typeof routes !== 'function') {
+        this.logger.warn(`[PluginManager] Plugin ${id} exports neither createRoutes() nor register()`);
+        return;
+      }
       routes.call(backendModule, pluginContext);
       plugin.loaded = true;
       plugin.module = backendModule;
