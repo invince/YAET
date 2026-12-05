@@ -1,16 +1,39 @@
 /**
  * File ops over a connector (SCP/FTP/Samba/local). The connector is resolved by
  * the caller; ops only orchestrate the operation and local-disk download write.
+ *
+ * Read-only operations accept `{ retry: true }`: a dropped channel under load
+ * is a transport failure, not a file error. Mutations are never retried by
+ * default because the server may already have applied them.
  */
 const fs = require('fs');
 const path = require('path');
 
-async function listFiles(connector, dirPath) {
-  return connector.listFiles(dirPath);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const TRANSIENT = /(STATUS_PENDING|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ETIMEDOUT|Unexpected end event|No response from server|Channel open failure|client is closed|Connection lost)/i;
+
+function isTransient(err) {
+  return TRANSIENT.test(`${(err && err.code) || ''} ${(err && err.message) || err || ''}`);
 }
 
-async function readFile(connector, filePath) {
-  return connector.readFile(filePath);
+async function withRetry(fn, { retry = false, attempts = 2 } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!retry || attempt >= attempts - 1 || !isTransient(err)) throw err;
+      await sleep(100);
+    }
+  }
+}
+
+async function listFiles(connector, dirPath, options = {}) {
+  return withRetry(() => connector.listFiles(dirPath), options);
+}
+
+async function readFile(connector, filePath, options = {}) {
+  return withRetry(() => connector.readFile(filePath), options);
 }
 
 async function writeFile(connector, filePath, content, options = {}) {
@@ -38,11 +61,12 @@ async function createFolder(connector, parent, name) {
 }
 
 async function search(connector, dirPath, pattern, options = {}) {
-  return connector.search(dirPath, pattern, options);
+  const { retry, ...searchOptions } = options;
+  return withRetry(() => connector.search(dirPath, pattern, searchOptions), { retry });
 }
 
 async function downloadFile(connector, remotePath, localPath) {
-  const buffer = await connector.downloadFile(remotePath);
+  const buffer = await withRetry(() => connector.downloadFile(remotePath), { retry: true });
   if (!localPath) return { buffer };
 
   const dir = path.dirname(localPath);
@@ -62,4 +86,5 @@ module.exports = {
   createFolder,
   search,
   downloadFile,
+  withRetry,
 };

@@ -47,7 +47,7 @@ function createFileHandlers({ getConnector, sessionContext } = {}) {
 
   async function readTextFile(args) {
     return withConnector(args.profileId, async (connector) => {
-      const buf = await filesOps.readFile(connector, args.path);
+      const buf = await filesOps.readFile(connector, args.path, { retry: true });
       if (buf.includes(0)) {
         throw new Error(`'${args.path}' looks binary (${buf.length} bytes). Use *_download_file with localPath to fetch it.`);
       }
@@ -83,8 +83,8 @@ function createFileHandlers({ getConnector, sessionContext } = {}) {
   }
 
   return {
-    ftp_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path)),
-    samba_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path)),
+    ftp_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path, { retry: true })),
+    samba_list_files: (args) => withConnector(args.profileId, (c) => filesOps.listFiles(c, args.path, { retry: true })),
     ftp_read_file: readTextFile,
     samba_read_file: readTextFile,
     ftp_write_file: (args) => withConnector(args.profileId, (c) => filesOps.writeFile(c, args.path, args.content, { overwrite: true })),
@@ -113,14 +113,17 @@ function createFileHandlers({ getConnector, sessionContext } = {}) {
     scp_search_files: (args) => withConnector(args.profileId, (c) => filesOps.search(c, args.path, args.searchString, {
       caseSensitive: args.caseSensitive,
       showHiddenItems: args.showHiddenItems,
+      retry: true,
     })),
     ftp_search_files: (args) => withConnector(args.profileId, (c) => filesOps.search(c, args.path, args.searchString, {
       caseSensitive: args.caseSensitive,
       showHiddenItems: args.showHiddenItems,
+      retry: true,
     })),
     samba_search_files: (args) => withConnector(args.profileId, (c) => filesOps.search(c, args.path, args.searchString, {
       caseSensitive: args.caseSensitive,
       showHiddenItems: args.showHiddenItems,
+      retry: true,
     })),
 
     scp_download_file: downloadFile,
