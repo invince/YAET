@@ -23,9 +23,20 @@ const { SshTerminalSession } = require('./ssh.connector');
 const ID = 'ssh-terminal';
 const PROFILE_TYPES = ['SSH_TERMINAL'];
 
-/** Capability: how to build an SSH session. No Electron, no IPC. */
-function createConnector(_ctx) {
-  return (log, config) => new SshTerminalSession(log, config);
+/**
+ * Capability: how to build an SSH session. No Electron, no IPC.
+ *
+ * Proxy tunnelling is a runtime service (stateful), so it is injected via the
+ * plugin context rather than required from `runtime/services/**` (2027 layering
+ * rule; GitHub #271). Accepts an instance or a `(log) => instance` factory.
+ */
+function sessionOpts(ctx) {
+  return { proxyTunnel: (ctx && ctx.proxyTunnel) || null };
+}
+
+function createConnector(ctx) {
+  const opts = sessionOpts(ctx);
+  return (log, config) => new SshTerminalSession(log, config, opts);
 }
 
 function resolveMaybe(value) {
@@ -37,17 +48,18 @@ function createRoutes(context) {
   const { ipcMain, logger } = context;
   const api = resolveMaybe(context.runtimeAPI);
   const terminalMap = context.terminalMap;
+  const opts = sessionOpts(context);
 
   // runtime.getConnector(profileId) needs the same factory the headless
   // bootstrap registers in runtime/connectors/registry.
   if (api && typeof api.registerConnector === 'function') {
-    api.registerConnector('SSH_TERMINAL', (log, config) => new SshTerminalSession(log, config));
+    api.registerConnector('SSH_TERMINAL', (log, config) => new SshTerminalSession(log, config, opts));
   }
 
   // Sessions are built through the runtime, not by `new`-ing the connector here.
   const newSession = () => {
     if (api && typeof api.createConnector === 'function') return api.createConnector('SSH_TERMINAL', logger);
-    return new SshTerminalSession(logger);
+    return new SshTerminalSession(logger, null, opts);
   };
 
   ipcMain.on('session.open.terminal.ssh', async (event, data) => {

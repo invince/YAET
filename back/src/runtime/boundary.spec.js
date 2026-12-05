@@ -102,7 +102,6 @@ describe('layer guards', () => {
     // Every entry must eventually be replaced by ctx injection; the guard fails
     // when a NEW internal import appears.
     const KNOWN_DEBT = [
-      'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/proxyService',
       'plugins/ssh-terminal/backend/ssh.connector.js:runtime/services/knownHostsService',
     ];
     const hits = grep("require\\(['\"][^'\"]*back/src/runtime/", 'plugins/*/backend ext-plugins-example/*/backend')

@@ -6,7 +6,6 @@
  */
 const { Client } = require('ssh2');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
 const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
 const { KnownHostsService, keyInfo } = require('../../../back/src/runtime/services/knownHostsService');
 const { createStreamCapture } = require('../../../back/src/runtime/interfaces/outputCapture');
@@ -158,10 +157,21 @@ function hostKeyError(status, leg, host, port, keyType, base64, cause) {
 }
 
 class SshTerminalSession extends TerminalRuntimeApi {
-  constructor(log, sshConfig) {
+  /**
+   * @param {object} log
+   * @param {object} [sshConfig]
+   * @param {object} [opts]
+   * @param {object|Function} [opts.proxyTunnel] proxy tunnelling capability
+   *        injected by the composition root (plugin ctx.proxyTunnel): either a
+   *        ProxyService instance or a `(log) => instance` factory. Plugins only
+   *        depend on runtime/interfaces/**, so the service is never required
+   *        here (2027 layering rule; see issues #271 / #273).
+   */
+  constructor(log, sshConfig, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = sshConfig || null;
+    this._proxyTunnel = opts.proxyTunnel || null;
     this.conn = null;
     this.stream = null;
     this._connected = false;
@@ -178,6 +188,24 @@ class SshTerminalSession extends TerminalRuntimeApi {
   _knownHostsSvc() {
     if (!this._knownHosts) this._knownHosts = new KnownHostsService(this.log);
     return this._knownHosts;
+  }
+
+  /**
+   * Resolve the injected proxy tunnel capability.
+   *
+   * Fail-closed: a session that was asked to go through a proxy but was not
+   * given the capability must not silently connect in the clear — it throws
+   * instead, so a wiring regression can never bypass the proxy.
+   */
+  _proxyService() {
+    const injected = this._proxyTunnel;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw new Error(
+        'SSH proxy: no proxy tunnel service injected (plugin contract: ctx.proxyTunnel)',
+      );
+    }
+    return svc;
   }
 
   /**
@@ -221,7 +249,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     if (proxy && proxy.id) {
       try {
         this.log.info(`SSH session: Using proxy ${proxy.name || proxy.id}`);
-        const proxyService = new ProxyService(this.log);
+        const proxyService = this._proxyService();
         const sock = await proxyService.createProxyConnection(
           proxy,
           sshConfig.host,
