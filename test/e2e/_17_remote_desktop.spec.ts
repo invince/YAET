@@ -8,6 +8,11 @@ import {AppPage} from './app.po';
  *
  *   docker compose -f test/integration/docker-compose.yml \
  *                  -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp
+ *   YAET_E2E_DESKTOP_CONTAINERS=1 npx playwright test test/e2e/_17_remote_desktop.spec.ts
+ *
+ * Gated on that env var: CI and a plain `npx playwright test` have no x11vnc /
+ * xrdp, so without the gate these two cases are a permanent red that hides
+ * every real failure next to them.
  *
  * VNC  -> Xvfb + x11vnc on 127.0.0.1:15900 (no password)
  * RDP  -> xrdp + xorgxrdp on 127.0.0.1:13389 (tester / tester, real PAM login)
@@ -74,6 +79,10 @@ async function expectDesktopPixels(mainWindow: any, canvasSelector: string) {
     message: `${canvasSelector} never painted a non-background pixel`,
   }).toBeGreaterThan(0);
 }
+
+// No containers on CI or on a bare checkout — skip instead of red.
+test.skip(!process.env.YAET_E2E_DESKTOP_CONTAINERS,
+  'desktop containers not started (see the compose command at the top of this file)');
 
 test.describe('17. Remote desktop over real containers', () => {
 
