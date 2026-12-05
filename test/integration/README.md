@@ -24,8 +24,9 @@ green suite mean nothing.
 | `test/integration/docker/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
 | `test/integration/vnc/vnc.desktop.integration.spec.js` | VNC suite: a full RFB handshake through the shipped WebSocket bridge to real x11vnc |
 | `test/integration/rdp/rdp.proxy.integration.spec.js` | RDP suite: destination whitelist is enforced before TCP, TLS uses the profile host as SNI |
-| `plugins/ssh-terminal/backend/ssh.connector.integration.spec.js` | the SSH suite — 11 cases, 729 lines |
-| `back/src/runtime/tools/fileExplorer.integration.spec.js` | the file-explorer suite on the same stack |
+| `test/integration/ssh/ssh.connector.integration.spec.js` | the SSH suite — 11 cases |
+| `test/integration/telnet/telnet.connector.integration.spec.js` | the telnet suite — 8 cases (real telnetd + real SOCKS5) |
+| `test/integration/files/fileExplorer.integration.spec.js` | the file-explorer suite — 31 cases (9 per protocol over sftp/ftp/smb + 4 standalone) |
 
 Everything under `docker/` plus both compose files is intentionally *not* part of
 the shipped image; the harness must not change what a user installs.

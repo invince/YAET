@@ -5,8 +5,15 @@
 > Framework: `node:test` + `test/integration/docker-compose.yml`
 > Rules that govern every case here: [`test/README.md`](README.md) · harness internals: [`test/integration/README.md`](integration/README.md)
 
-**Manual only** — never on a PR, a push or a release tag (rule 7). Total today: **53 cases**
-(11 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP), all green in `npm run test:integration:docker`.
+**These cases are fully automated — only the *trigger* is manual.** Nothing here runs on a
+PR, a push or a release tag (rule 7); the trigger is `npm run test:integration:docker` by hand,
+or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (that job only lists
+on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
+the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
+
+Total today: **53 cases** (11 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP), all green in
+`npm run test:integration:docker`. The UI half of the same servers lives in
+[`E2E-TestPlan.md`](E2E-TestPlan.md) — that is where "manual" means "a human starts the stack".
 
 ```bash
 npm run test:integration:docker    # build, wait for health, run every spec
@@ -66,7 +73,23 @@ through the shared `fe-data` volume, plus four standalone cases.
 - [x] A samba read-only share lists but refuses to write, and the file is absent server-side
 - [x] `makeExplorer` instantiates a class factory with `new` (permanent guard for the bug that shipped 157 green unit tests and a dead explorer in production)
 
-## 4. Cross-cutting invariants (must hold for every suite)
+## 4. Remote desktop bridges — real x11vnc / xrdp (`test/integration/vnc/`, `test/integration/rdp/`)
+
+- [x] VNC: the shipped WebSocket bridge carries a **complete RFB handshake** to a real
+      `x11vnc` (ProtocolVersion → security types → SecurityResult → ServerInit with a real
+      framebuffer size), and the bridge binds `127.0.0.1` only
+- [x] RDP proxy: a destination outside the profile is refused **before** any TCP connection
+      (the proxy must not be a pivot) — asserted by the target server never seeing a connection
+- [x] RDP proxy: TLS uses the profile host as **SNI** and returns the server's certificate chain
+
+**Known gap:** the two RDP cases run against an in-process fake that answers X.224 and then
+upgrades to TLS with a fixture certificate. The stack already ships a real `xrdp` service
+(`docker-compose.yml` → `rdp:3389`, `tester`/`tester` over real PAM), so a third case —
+proxy → real xrdp, asserting the real self-signed chain and a valid X.224 response — is cheap
+and would close the "is our TLS client compatible with xrdp, not just with node:tls" question.
+Not done yet; the renderer-side login (ironrdp-wasm) stays e2e-only by construction.
+
+## 5. Cross-cutting invariants (must hold for every suite)
 
 - [x] The test container mounts the repo read-only: `touch /src/x` → `Read-only file system`
 - [x] `YAET_HOME=/tmp/yaet` and `/tmp` is tmpfs — the real `~/.yaet` is unreachable (`mtime` unchanged after a full run)
@@ -82,9 +105,9 @@ through the shared `fe-data` volume, plus four standalone cases.
 | Item | Where | State |
 |---|---|---|
 | Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **blocked** by #275/#276/#277 |
-| VNC via x11vnc container, RDP via xrdp container (integration half) | #285 | implemented (VNC RFB handshake, RDP whitelist + SNI); e2e manual |
-| SSH tab e2e against the containerised sshd | #284 | queued |
-| Manual-only CI job (`workflow_dispatch`) | #286 | implemented (`integration.yml`); needs the workflow file on the default branch to be dispatchable |
+| VNC via x11vnc container, RDP via xrdp container | #285 | **done, both halves** — integration (§4) + e2e `_17_remote_desktop.spec.ts`, which is env-gated so CI stays green without the stack |
+| SSH tab e2e against the containerised sshd | #284 | queued — same shape as `_17`: start the integration `sshd`, drive the terminal tab, gate on a flag |
+| Manual-trigger CI job (`workflow_dispatch`) | #286 | implemented (`integration.yml`, on `master-2027`); **the file is not on the default branch**, so dispatching against `master` 404s until it is cherry-picked there (same trick already applied to `e2e.yml`) |
 | Host-mode runs for the telnet / file-explorer suites | — | not started (only SSH has `:host`) |
 | WinRM / serial / docker terminal connectors | — | no harness yet (need a real WinRM listener, a serial loopback, a docker socket) |
 | S3 / WebDAV explorers | — | need MinIO / a WebDAV server in the compose stack |
@@ -97,7 +120,7 @@ Items that cannot be automated here with reasonable effort, listed for awareness
 |---|---|---|
 | SPICE desktop | End-to-end connect | `spice-remote-desktop` is an `ext-plugins-example` POC, not a shipped plugin; needs a qemu-spice server plus a guest image. Out of scope by decision |
 | RDP desktop | NLA (CredSSP) session | xrdp 0.9.21 implements TLS, not NLA; the container logs in with real PAM credentials over TLS, IronRDP negotiates. Full NLA would need a different server |
-| VNC desktop | Canvas pixels | Renderer-only (noVNC); covered by the manual e2e (`_17_remote_desktop.spec.ts`) against the same container |
+| VNC desktop | Canvas pixels | Renderer-only (noVNC); covered by e2e `_17_remote_desktop.spec.ts` against the same container (gated: `YAET_E2E_DESKTOP_CONTAINERS=1`) |
 | SSH | Jumper / multi-hop chains | Needs two chained sshd containers and a second host key; cheap to add later, no production driver yet |
 | SSH | Keyboard-interactive / 2FA prompts | Requires a PAM module; no real deployment uses it today |
 | File explorer | SMB `chmod` / `stat` semantics | The tool surface does not expose them for SMB; asserting them would test a path that does not ship |
