@@ -123,6 +123,12 @@ applied to human routes by design.
 - **`settings.json` is rewritten wholesale by the renderer.** Security config
   lives in `policy.json` for that reason; never move rules back.
 - **`YAET_AUDIT_RETENTION_DAYS=0` deletes today's log too** (`age >= retention`).
+- **External plugin frontends are sandboxed; their backends are not.** A plugin's
+  UI runs in `<iframe sandbox="allow-scripts">` and reaches main only through
+  `plugins.rpc` (declared channels, crown jewels and `privilege` verbs refused).
+  Its **backend** is still `require()`d in the main process with `fs`,
+  `child_process` and `net` in scope — installing a plugin is a full-trust act
+  (#306 is the fix). Never claim plugin isolation without that qualifier.
 - **Never call `CryptoJS` (or a cipher) directly.** `runtime/services/cipherFormat.js`
   is the only entry point: `encryptString` / `decryptString` / `rewrapString`.
   New ciphertext is v2 (AES-256-GCM with a wrapped data key); v0 and v1 stay

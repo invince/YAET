@@ -135,39 +135,75 @@ PluginManager.loadAll(context)
 
 **Bundled plugins** have their `.ts` files compiled into the Angular bundle via `tsconfig.app.json`.
 
-**External plugins** ship a pre-built JS file (`frontend/index.js`) that is loaded at runtime:
+**External plugins** ship a pre-built JS file (`frontend/index.js`) that runs inside a
+**sandboxed iframe** (GitHub #289):
 
 ```
 App starts → app.component.ts → ngOnInit()
   │
   ├─ PluginLoaderService.loadExternalPlugins()
   │   ├─ Read ~/.yaet/plugins/generated-plugin-manifest.json (via IPC)
+  │   │     ↳ regenerated on every start; a hand-edited copy never survives
   │   ├─ For each plugin where source === 'external':
-  │   │   ├─ Read frontend code via IPC: plugins.readFrontend(id)
-  │   │   ├─ Execute via blob-URL <script> (CSP-safe, no unsafe-inline needed)
-  │   │   ├─ Plugin registers: window.__<ID>_PLUGIN__ = { manifest, profileFormElement }
-  │   │   └─ Register with PluginRegistryService.registerExternalPlugin()
+  │   │   └─ Register metadata only (id, category, profileType,
+  │   │      frontend.profileFormElement / sessionElement, ipc declarations)
+  │   │      — the bundle is NOT executed in the app document any more
   │   │
-  │   └─ External plugins reuse RemoteTerminalProfileFormComponent for profile forms
+  │   └─ When a profile/tab of that type opens:
+  │       <app-external-plugin-frame> builds a frame document from
+  │       plugins.readFrontend(id) (hash-pinned) + the frame client, and loads it into
+  │       <iframe sandbox="allow-scripts"> — opaque origin, no preload, no app DOM
   │
-  ├─ pluginRegistry.getBundledPlugin('SSH_TERMINAL')
-  │   └─ returns { id, name, category, profileType, sessionFactory, ... }
-  │      (the external map only holds runtime-installed plugins)
+  ├─ the plugin's custom element mounts inside the frame
+  │   and talks to the host over postMessage
   │
-  └─ Profile form: external-terminal branch in profile-form.component.html
-      └─ <app-remote-terminal-profile-form> (shared component for all terminal types)
+  └─ host → plugins.rpc → main process gate → the declared channel's handler
 ```
+
+**What a plugin sees inside its frame** (this is the whole API):
+
+```js
+window.electronAPI.invoke(channel, data)   // → Promise, only declared channels
+window.electronAPI.send(channel, data)
+window.electronAPI.on(channel, cb)         // only declared `on` channels
+window.electronAPI.removeListener(channel, cb)
+window.electronAPI.platform
+
+// session mode: the element gets this, built from plain data
+session = { id, profile: { getProfile(profileType) } }
+```
+
+There is no `document`/`window` relationship to the app, no `localStorage` that
+survives, no access to another plugin's frame. Requests go through two gates: the
+host checks the channel against your manifest, then the **main process** checks
+again (`plugins.rpc`) — a manifest is a request, not a grant. `masterkey.*`,
+`crypto.*`, `cipher.*`, `policy.*`, `get-api-token`, `local-file.open|save-temp`,
+`tunnels.*`, `ai.*` and anything classified `privilege` are refused **even if your
+manifest declares them**.
 
 **Why the difference?**
 
 | Aspect | Backend | Frontend (Bundled) | Frontend (External) |
 |---|---|---|---|
-| Runtime | Node.js (main process) | Browser (renderer process) | Browser (renderer process) |
-| Loading | `require()` at app startup | Compiled into bundle at build time | Blob-URL `<script>` at runtime (CSP-safe) |
-| Discovery | `PluginManager` scans `plugins/` (and `~/.yaet/plugins/`) | `tsconfig.app.json` includes `plugins/**/*.ts` | Reads merged manifest |
-| Registration | `ipcMain.on/handle()` in `createRoutes()` | `PluginRegistryService.register()` | `window.__<ID>_PLUGIN__` + `registerExternalPlugin()` |
-| npm deps | Own `node_modules` / `context.projectRequire()` (manifest `dependencies`) | N/A (bundled) | N/A (backend handles deps) |
-| Hot reload | Possible (require cache) | Requires rebuild (`ng just reload page`) | Reload page |
+| Runtime | Node.js (**main process**) | renderer (app document) | renderer (**sandboxed iframe**) |
+| Loading | `require()` at app startup | compiled into the bundle | frame document, built at runtime |
+| Trust | **full app privileges** (see below) | app code | untrusted: declared channels only |
+| Discovery | `PluginManager` scans `plugins/` and `~/.yaet/plugins/` | `tsconfig.app.json` | merged manifest (metadata only) |
+| Registration | `ipcMain.on/handle()` in `createRoutes()` | `PluginRegistryService.register()` | registry entry + iframe host |
+| npm deps | `context.projectRequire()` (manifest `dependencies`) | N/A | N/A |
+
+### What is and is not isolated today
+
+| | Isolated? |
+|---|---|
+| Plugin **frontend** | ✅ sandboxed iframe, no bridge of its own, declared channels only |
+| Plugin **backend** | ❌ runs `require()`d inside the main process — `fs`, `child_process`, `net` are in scope |
+| Privileged builtins (`child_process`, `net`, `http`, `https`, `tls`, `dns`, `dgram`, `worker_threads`) | ⚠️ external plugins must declare them in `manifest.dependencies`; bundled plugins get them implicitly |
+
+**Installing an external plugin is a full-trust decision**: its backend can do
+anything the app can. The installer and the plugin settings say so. Closing that
+gap (child-process backend + Node's `--permission` model) is tracked in #306 and
+is a project of its own, not a flag.
 
 ## Directory Structure
 
@@ -523,6 +559,31 @@ window.__MY_CONNECTION_PLUGIN__ = {
 
 **Alternatively**, for terminal-type plugins, you can skip the custom element and reuse the shared `RemoteTerminalProfileFormComponent` — no frontend code needed at all. The external-terminal branch in `profile-form.component.html` (`@else if (isExternalTerminalPlugin())` → `<app-remote-terminal-profile-form>`) handles this automatically for external terminal plugins.
 
+#### Frontend contract (external plugins, after #289)
+
+Your element runs **inside a sandboxed iframe**, not in the app document:
+
+- no access to the app's DOM, its `window`, or another plugin's frame; your
+  `localStorage`/`IndexedDB` are per-frame and disappear on reload
+- `window.electronAPI` exists, but it is the frame shim — `invoke` / `send` /
+  `on` / `removeListener` / `platform`, backed by `postMessage`
+- every channel you call must be declared in `manifest.json`, in the matching
+  kind (`ipc.invoke`, `ipc.send`, `ipc.on`); an undeclared call is refused with
+  `PLUGIN_CHANNEL_DENIED`
+- some channels are never available to a plugin, declared or not
+  (`masterkey.*`, `crypto.*`, `cipher.*`, `policy.*`, `get-api-token`,
+  `local-file.open|save-temp`, `tunnels.*`, `ai.*`, and anything whose verb is
+  classified `privilege`) — those come back `PLUGIN_CHANNEL_FORBIDDEN`
+- session mode: your element's `setSession()` receives plain data —
+  `{ id, profile: { getProfile(type) } }` — not the app's live `Profile` object.
+  Anything you need beyond that must travel via your own declared channels
+- form mode: keep `setForm(value)` / `getForm()`; the host asks for the value
+  over the bridge, and a `change` event on your element tells it to pull
+
+Pointers for debugging: a blank tab means your element was never defined or
+threw during mount — the frame reports `plugin:error` and the host renders it in
+the tab. Open DevTools and switch the frame context to see your own console.
+
 ### Step 5: Register the Plugin
 
 For **external plugins**, registration happens automatically:
@@ -746,6 +807,15 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
 ## Checklist for New Plugins
 
 ### External Plugins (recommended)
+
+- [ ] `manifest.frontend.profileFormElement` / `sessionElement` name the custom
+      elements you define (the host mounts them inside the frame)
+- [ ] every IPC channel you call is listed under `ipc.invoke` / `ipc.send` /
+      `ipc.on` — undeclared channels are refused before they reach main
+- [ ] privileged Node builtins (`child_process`, `net`, `http`, `https`, `tls`,
+      `dns`, `dgram`, `worker_threads`) are declared in `manifest.dependencies`
+- [ ] your backend only needs what the manifest declares — as of today the
+      backend still runs in the app process with the app's privileges (#306)
 - [ ] `manifest.json` with correct `id`, `category`, `profileType`
 - [ ] Directory name matches `manifest.id`
 - [ ] `backend/index.js` exports `id`, `profileTypes`, `createConnector(ctx)` (or `createDesktop(ctx)`) and `createRoutes(ctx)` (`register` is only the legacy alias)
