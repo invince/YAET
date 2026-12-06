@@ -13,29 +13,22 @@
  * ~70 call sites) means a handler added later, or one registered by an external
  * plugin, is audited automatically — forgetting to opt in is impossible.
  *
- * Records use the same shape as the agent trail, with `caller` set to
- * `ipc` / `plugin` / `cli`, so one log answers "who did this" for every entry
- * point. There is no `decision` phase here: nothing decided, a human acted.
+ * The wrapper delegates to `humanExecution.run()`: that runner writes the
+ * ingress/result pair and derives verb/effect from the entry table in
+ * `runtime/policy/action.js`. This file no longer keeps a privilege list.
  *
  * Credential-bearing channels never get their arguments recorded (a password
- * sent as a bare string would otherwise land in the log verbatim), and the
- * privilege channels fail closed when the log cannot be written.
+ * sent as a bare string would otherwise land in the log verbatim). That is a
+ * separate concern from "is this privileged" and the policy table cannot answer
+ * it, so CREDENTIAL_CHANNELS stays here. NOISY_ON_CHANNELS likewise answers
+ * "should this be audited at all", not "what does it do".
  */
-const {
-  newRequestId,
-  recordIngress,
-  recordResult,
-  resolveTarget,
-} = require('./auditLog');
+const { humanExecution, createContext } = require('../execution');
 
 // Channels whose arguments are credential material (or a whole settings blob
 // that contains it). `masterkey.save(event, password)` passes the password as a
 // bare string, which the generic scrambler cannot recognise.
 const CREDENTIAL_CHANNELS = /^(masterkey\.|crypto\.|secrets\.|get-api-token$|setting\.backup$)/;
-
-// Channels that escalate privilege or rewrite the trust store: their audit
-// entry is a precondition, not an afterthought.
-const PRIVILEGE_CHANNELS = /^(masterkey\.(save|delete|change)$|known-hosts\.(add|import|remove)$)/;
 
 // Fire-and-forget channels that would flood the log (keystroke traffic, resize
 // storms, the renderer's own log relay).
@@ -51,38 +44,6 @@ function argsFor(channel, payload) {
   // A bare string is a path / filename / command in every non-credential
   // channel; the audit writer scrubs inline secrets from strings already.
   return payload;
-}
-
-function targetFor(channel, payload) {
-  if (CREDENTIAL_CHANNELS.test(channel)) return channel;
-  const resolved = resolveTarget(payload);
-  if (resolved) return resolved;
-  if (typeof payload === 'string' && payload.length <= 512) return payload;
-  if (payload && typeof payload === 'object' && payload.path) return String(payload.path);
-  return null;
-}
-
-function resultOk(result) {
-  if (!result || typeof result !== 'object') return true;
-  if (typeof result.ok === 'boolean') return result.ok;
-  if (result.isError === true) return false;
-  return true;
-}
-
-function resultExitCode(result, error) {
-  if (result && typeof result === 'object' && Object.prototype.hasOwnProperty.call(result, 'exitCode')) {
-    return result.exitCode;
-  }
-  if (error && typeof error === 'object' && Object.prototype.hasOwnProperty.call(error, 'exitCode')) {
-    return error.exitCode;
-  }
-  return null;
-}
-
-function auditError(channel) {
-  const error = new Error(`The audit log could not be written for a privilege action (${channel}).`);
-  error.code = 'AUDIT_UNAVAILABLE';
-  return error;
 }
 
 /**
@@ -107,48 +68,32 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
 
     const fn = async function auditedIpcListener(event, ...rest) {
       const payload = rest.length === 1 ? rest[0] : (rest.length ? { args: rest } : null);
-      const requestId = newRequestId();
-      const caller = callerFor(channel);
-      const startedAt = clock();
-
-      const ingressOk = recordIngress({
-        requestId,
-        caller,
-        tool: channel,
-        args: argsFor(channel, payload),
-        target: targetFor(channel, payload),
+      // Plugin channels keep caller=plugin; core channels are caller=ipc.
+      const source = callerFor(channel);
+      const context = createContext({
+        source,
+        // No actor id: `agent` in the audit trail is for agent identities, and
+        // inventing 'ui' there would read as an agent called ui.
+        actor: { kind: 'user' },
+        toolName: channel,
       });
-
-      if (!ingressOk && PRIVILEGE_CHANNELS.test(channel)) {
-        const error = auditError(channel);
-        try { log.error(`[audit] refusing ${channel}: ${error.message}`); } catch { /* ignore */ }
-        // `handle` reports the refusal to the caller; `on` has no reply channel,
-        // so the listener simply does not run.
-        if (allowThrow) throw error;
-        return undefined;
-      }
+      context.args = argsFor(channel, payload);
 
       try {
-        const result = await listener(event, ...rest);
-        recordResult({
-          requestId,
-          caller,
-          tool: channel,
-          ok: resultOk(result),
-          exitCode: resultExitCode(result, null),
-          durationMs: clock() - startedAt,
+        return await humanExecution.run({
+          action: { tool: channel },
+          context,
+          execute: () => listener(event, ...rest),
         });
-        return result;
       } catch (error) {
-        recordResult({
-          requestId,
-          caller,
-          tool: channel,
-          ok: false,
-          exitCode: resultExitCode(null, error),
-          errorCode: (error && (error.code || error.name)) || 'ERROR',
-          durationMs: clock() - startedAt,
-        });
+        // `handle` reports an audit refusal to the caller. `on` has no reply
+        // channel, so swallowing it here is the only way to avoid an unhandled
+        // rejection; the listener was never run (humanExecution throws before
+        // execute for privilege).
+        if (!allowThrow && error && error.code === 'AUDIT_UNAVAILABLE') {
+          try { log.error(`[audit] refusing ${channel}: ${error.message}`); } catch { /* ignore */ }
+          return undefined;
+        }
         throw error;
       }
     };
@@ -180,7 +125,6 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
 module.exports = {
   installIpcAudit,
   CREDENTIAL_CHANNELS,
-  PRIVILEGE_CHANNELS,
   NOISY_ON_CHANNELS,
   callerFor,
 };

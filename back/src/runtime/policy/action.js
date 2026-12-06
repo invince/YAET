@@ -103,6 +103,93 @@ const TOOL_VERBS = Object.freeze({
   samba_search_files: VERB.FILES_SEARCH,
 });
 
+// Human entry points (Electron IPC channels + CLI subcommands). Kept in a
+// separate namespace from TOOL_VERBS: an agent tool name and a human channel
+// name are not the same thing even when they touch the same service.
+//
+// Design decision: `known-hosts.add/import/remove` are privilege, not write.
+// Trusting a host key is equivalent to allowing every future connection to be
+// MITM'd — stricter than the agent's `yaet_known_hosts` tool used to be. The
+// KNOWN_HOSTS_MANAGE effect below is raised to match so agent and human paths
+// agree. No policy rule references that verb, so this only changes fail-closed.
+const ENTRY_VERBS = Object.freeze({
+  // ── IPC: privilege ────────────────────────────────────────────────
+  'masterkey.save': VERB.PRIVILEGE,
+  'masterkey.delete': VERB.PRIVILEGE,
+  'masterkey.change': VERB.PRIVILEGE,
+  'masterkey.match': VERB.PRIVILEGE,
+  'crypto.encrypt': VERB.PRIVILEGE,
+  'crypto.decrypt': VERB.PRIVILEGE,
+  'get-api-token': VERB.PRIVILEGE,
+  'known-hosts.add': VERB.PRIVILEGE,
+  'known-hosts.import': VERB.PRIVILEGE,
+  'known-hosts.remove': VERB.PRIVILEGE,
+
+  // ── IPC: writes / reads / sessions ───────────────────────────────
+  'known-hosts.list': VERB.FILES_READ,
+  'masterkey.exists': VERB.FILES_READ,
+  'secrets.save': VERB.FILES_WRITE,
+  'secrets.reload': VERB.FILES_READ,
+  'proxies.save': VERB.FILES_WRITE,
+  'proxies.reload': VERB.FILES_READ,
+  'profiles.save': VERB.FILES_WRITE,
+  'profiles.reload': VERB.FILES_READ,
+  'settings.save': VERB.FILES_WRITE,
+  'settings.reload': VERB.FILES_READ,
+  'setting.backup': VERB.FILES_WRITE,
+  'cloud.save': VERB.FILES_WRITE,
+  'cloud.reload': VERB.FILES_READ,
+  'cloud.upload': VERB.FILES_WRITE,
+  'cloud.download': VERB.FILES_WRITE,
+  'plugins.list': VERB.FILES_READ,
+  'plugins.listExamples': VERB.FILES_READ,
+  'plugins.getExternalDir': VERB.FILES_READ,
+  'plugins.getMergedManifest': VERB.FILES_READ,
+  'plugins.getMergedManifestSync': VERB.FILES_READ,
+  'plugins.readFrontend': VERB.FILES_READ,
+  'plugins.reloadExternal': VERB.FILES_WRITE,
+  'plugins.installExamples': VERB.FILES_WRITE,
+  'plugins.enable': VERB.FILES_WRITE,
+  'plugins.disable': VERB.FILES_WRITE,
+  'tunnels.list': VERB.FILES_READ,
+  'tunnels.save': VERB.FILES_WRITE,
+  'tunnels.reload': VERB.FILES_READ,
+  'tunnels.start': VERB.EXEC,
+  'tunnels.stop': VERB.EXEC,
+  'tunnels.stop-all': VERB.EXEC,
+  'tunnels.approval-resolve': VERB.EXEC,
+  'session.open.custom': VERB.SESSION_ATTACH,
+  'session.close.custom': VERB.SESSION_CLOSE,
+  'session.open.terminal.local': VERB.SESSION_ATTACH,
+  'session.close.terminal.local': VERB.SESSION_CLOSE,
+  'ai.send-chat': VERB.EXEC,
+  'ai.send-chat-stream': VERB.EXEC,
+  'ai.send-with-tools': VERB.EXEC,
+  'ai.fetch-models': VERB.FILES_READ,
+  'ai.read-context-file': VERB.FILES_READ,
+  'ai.cancel-chat': VERB.SESSION_SEND,
+  'acp.send': VERB.EXEC,
+  'acp.fetch-models': VERB.FILES_READ,
+  'acp.close': VERB.SESSION_CLOSE,
+  'open-url': VERB.EXEC,
+  'trigger-native-clipboard-paste': VERB.EXEC,
+  'check-for-updates': VERB.FILES_READ,
+
+  // ── IPC: local file helpers (registered through constants) ───────
+  'local-file.save-temp': VERB.FILES_WRITE,
+  'local-file.open': VERB.EXEC,
+  'local-file.read': VERB.FILES_READ,
+  'local-file.watch': VERB.FILES_READ,
+  'local-file.unwatch': VERB.FILES_READ,
+
+  // ── CLI ───────────────────────────────────────────────────────────
+  'cli:masterkey': VERB.PRIVILEGE,
+  'cli:known-hosts': VERB.PRIVILEGE,
+  'cli:cloud': VERB.FILES_WRITE,
+  'cli:doctor': VERB.FILES_READ,
+  'cli:upgrade': VERB.EXEC,
+});
+
 const EFFECT_BY_VERB = Object.freeze({
   [VERB.EXEC]: EFFECT.EXEC,
   [VERB.PRIVILEGE]: EFFECT.PRIVILEGE,
@@ -130,12 +217,12 @@ const EFFECT_BY_VERB = Object.freeze({
   [VERB.SESSION_LIST]: EFFECT.READ,
 
   [VERB.PROFILE_LIST]: EFFECT.READ,
-  [VERB.KNOWN_HOSTS_MANAGE]: EFFECT.WRITE,
+  [VERB.KNOWN_HOSTS_MANAGE]: EFFECT.PRIVILEGE,
   [VERB.UNKNOWN]: EFFECT.UNKNOWN,
 });
 
 function verbForTool(toolName) {
-  return TOOL_VERBS[toolName] || VERB.UNKNOWN;
+  return TOOL_VERBS[toolName] || ENTRY_VERBS[toolName] || VERB.UNKNOWN;
 }
 
 function effectForVerb(verb) {
@@ -174,6 +261,18 @@ function sessionTarget(args = {}) {
  */
 function deriveTarget(toolName, args = {}) {
   const verb = verbForTool(toolName);
+  // Human entry points (IPC / CLI) name a channel, not an agent tool: the
+  // verb switch below would collapse them to 'remote'/'local' and lose the
+  // profile or path that makes the entry useful afterwards. Prefer whatever
+  // identity the payload actually carries.
+  if (ENTRY_VERBS[toolName]) {
+    const named = firstString(args && args.profileId, args && args.profileName, args && args.profile, args && args.host);
+    if (named) return String(named);
+    const pathish = firstString(args && args.path, args && args.filePath, args && args.remotePath, args && args.localPath);
+    if (pathish) return String(pathish);
+    if (typeof args === 'string' && args && args.length <= 512) return args;
+    return 'local';
+  }
   switch (verb) {
     case VERB.SESSION_ATTACH:
       // A profile target can be any registered connector; the session handler
@@ -276,6 +375,7 @@ module.exports = {
   VERB,
   EFFECT,
   TOOL_VERBS,
+  ENTRY_VERBS,
   EFFECT_BY_VERB,
   verbForTool,
   effectForVerb,

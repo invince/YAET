@@ -7,14 +7,15 @@
  * subcommand writes an ingress entry before it runs and a result entry when it
  * returns or throws — same shape as IPC and the agent trail, `caller: 'cli'`.
  *
+ * The wrapper delegates to `humanExecution.run()`; verb/effect (and therefore
+ * privilege fail-closed) come from the entry table in `runtime/policy/action.js`,
+ * not from a list in this file.
+ *
  * `mcp` / `acp` are servers, not one-shot commands: their tool calls are
  * audited per request by the policy layer, so they are not wrapped.
  */
-const { newRequestId, recordIngress, recordResult } = require('./auditLog');
-
-// Commands that change keys or the trust store: refuse to run when the audit
-// entry cannot be written.
-const PRIVILEGE_COMMANDS = new Set(['masterkey', 'known-hosts']);
+const { recordResult } = require('./auditLog');
+const { humanExecution, createContext } = require('../execution');
 
 // Some subcommands call process.exit() themselves (doctor does, on the first
 // failed check). Without this hook the trail would end with an ingress and no
@@ -27,8 +28,8 @@ function installExitHook() {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
   process.on('exit', (code) => {
-    if (!inflight) return;
     const record = inflight;
+    if (!record || record.settled) return;
     inflight = null;
     recordResult({
       requestId: record.requestId,
@@ -56,53 +57,44 @@ function auditArgs(argv) {
  * caller keeps its own error formatting.
  */
 async function runAuditedCommand(name, argv, fn, { clock = () => Date.now() } = {}) {
-  const requestId = newRequestId();
   const tool = `cli:${name}`;
-  const startedAt = clock();
-
-  const ingressOk = recordIngress({
-    requestId,
-    caller: 'cli',
-    tool,
-    args: auditArgs(argv),
-    target: 'local',
+  const context = createContext({
+    source: 'cli',
+    actor: { kind: 'user' },
+    toolName: tool,
   });
-
-  if (!ingressOk && PRIVILEGE_COMMANDS.has(name)) {
-    const error = new Error(`refusing to run '${name}': the audit log could not be written`);
-    error.code = 'AUDIT_UNAVAILABLE';
-    error.exitCode = 78; // EX_CONFIG
-    throw error;
-  }
+  context.args = auditArgs(argv);
 
   installExitHook();
-  inflight = { requestId, tool, startedAt };
+  const record = { requestId: context.requestId, tool, startedAt: clock(), settled: false };
+  inflight = record;
 
   try {
-    const result = await fn();
-    inflight = null;
-    recordResult({
-      requestId,
-      caller: 'cli',
-      tool,
-      ok: true,
-      exitCode: typeof result === 'number' ? result : null,
-      durationMs: clock() - startedAt,
+    let returned;
+    await humanExecution.run({
+      action: { tool },
+      context,
+      execute: async () => {
+        returned = await fn();
+        // CLI commands resolve to a numeric exit code; the shared runner only
+        // reads `exitCode` off an object, so adapt for the audit record while
+        // still returning the caller's original value.
+        return typeof returned === 'number' ? { exitCode: returned } : returned;
+      },
     });
-    return result;
+    record.settled = true;
+    if (inflight === record) inflight = null;
+    return returned;
   } catch (error) {
-    inflight = null;
-    recordResult({
-      requestId,
-      caller: 'cli',
-      tool,
-      ok: false,
-      exitCode: error && typeof error.exitCode === 'number' ? error.exitCode : null,
-      errorCode: (error && (error.code || error.name)) || 'ERROR',
-      durationMs: clock() - startedAt,
-    });
+    record.settled = true;
+    if (inflight === record) inflight = null;
+    // Preserve the CLI's documented config-error exit code; the shared runner
+    // only knows the audit failure itself.
+    if (error && error.code === 'AUDIT_UNAVAILABLE' && error.exitCode == null) {
+      error.exitCode = 78; // EX_CONFIG
+    }
     throw error;
   }
 }
 
-module.exports = { runAuditedCommand, PRIVILEGE_COMMANDS };
+module.exports = { runAuditedCommand };
