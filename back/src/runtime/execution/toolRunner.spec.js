@@ -11,6 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runTool, recordUnknownTool, recordParseError } = require('./toolRunner');
+const humanExecution = require('./human');
+const { createContext } = require('./context');
 
 let tmpDir;
 let prevPath;
@@ -150,5 +152,49 @@ describe('toolRunner: protocol-boundary records', () => {
     assert.deepEqual(entries.map((e) => e.phase), ['ingress']);
     assert.equal(entries[0].caller, 'acp');
     assert.equal(entries[0].args.parseError, 'bad json');
+  });
+});
+
+describe('toolRunner: cross-layer correlation', () => {
+  it('leaves parentRequestId out of a top-level call', async () => {
+    await runTool({ name: 'yaet_profiles', args: {}, source: 'mcp', execute: async () => ({}) });
+    for (const entry of readEntries()) {
+      assert.equal('parentRequestId' in entry, false, entry.phase);
+    }
+  });
+
+  it('links an agent call to the human action that triggered it', async () => {
+    const outer = createContext({ source: 'ipc', actor: { kind: 'user' }, toolName: 'ai.send-chat' });
+    outer.args = { messages: [] };
+
+    await humanExecution.run({
+      action: { tool: 'ai.send-chat' },
+      context: outer,
+      execute: async () => {
+        // What the AI dispatch does inside the same async scope.
+        await runTool({
+          name: 'local_execute',
+          args: { command: 'echo hi' },
+          source: 'ai',
+          agent: 'ai',
+          execute: async () => ({ ok: true, exitCode: 0 }),
+        });
+      },
+    });
+
+    const entries = readEntries();
+    const outerEntries = entries.filter((e) => e.requestId === outer.requestId);
+    const innerEntries = entries.filter((e) => e.requestId !== outer.requestId);
+
+    assert.ok(outerEntries.length >= 2, 'outer chain must be recorded');
+    for (const entry of outerEntries) {
+      assert.equal('parentRequestId' in entry, false, 'the root has no parent');
+    }
+
+    assert.equal(innerEntries.length, 3, 'inner chain: ingress + decision + result');
+    assert.deepEqual(innerEntries.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    for (const entry of innerEntries) {
+      assert.equal(entry.parentRequestId, outer.requestId, entry.phase);
+    }
   });
 });

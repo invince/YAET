@@ -26,6 +26,7 @@ const AgentExecution = {
 
       const ingressOk = recordIngress({
         requestId,
+        parentRequestId: context.parentRequestId || undefined,
         caller,
         agent,
         tool: derived.tool,
@@ -45,6 +46,7 @@ const AgentExecution = {
 
       const decisionOk = recordDecision({
         requestId,
+        parentRequestId: context.parentRequestId || undefined,
         caller,
         agent,
         tool: decided.tool,
@@ -85,6 +87,7 @@ const AgentExecution = {
         const s = succeeded(result);
         recordResult({
           requestId,
+          parentRequestId: context.parentRequestId || undefined,
           caller,
           agent,
           tool: action.tool,
@@ -97,6 +100,7 @@ const AgentExecution = {
         const f = failed(error);
         recordResult({
           requestId,
+          parentRequestId: context.parentRequestId || undefined,
           caller,
           agent,
           tool: action.tool,

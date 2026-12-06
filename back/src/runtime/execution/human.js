@@ -24,6 +24,7 @@ const HumanExecution = {
 
       const ingressOk = recordIngress({
         requestId,
+        parentRequestId: context.parentRequestId || undefined,
         caller,
         agent,
         tool: derived.tool,
@@ -45,6 +46,7 @@ const HumanExecution = {
         const s = succeeded(result);
         recordResult({
           requestId,
+          parentRequestId: context.parentRequestId || undefined,
           caller,
           agent,
           tool: action.tool,
@@ -57,6 +59,7 @@ const HumanExecution = {
         const f = failed(error);
         recordResult({
           requestId,
+          parentRequestId: context.parentRequestId || undefined,
           caller,
           agent,
           tool: action.tool,

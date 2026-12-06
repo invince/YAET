@@ -198,10 +198,11 @@ function baseEntry(phase, fields) {
   return entry;
 }
 
-function recordIngress({ requestId, caller, agent, tool, args, target, verb, effect, ts } = {}) {
+function recordIngress({ requestId, caller, agent, tool, args, target, verb, effect, ts, parentRequestId } = {}) {
   const prepared = prepareArgs(args);
   const entry = baseEntry('ingress', {
     requestId,
+    parentRequestId,
     caller,
     agent,
     tool: tool == null ? null : String(tool),
@@ -217,9 +218,10 @@ function recordIngress({ requestId, caller, agent, tool, args, target, verb, eff
   return writeEntry(entry);
 }
 
-function recordDecision({ requestId, caller, agent, tool, decision, policyId, reason, verb, effect, target, args } = {}) {
+function recordDecision({ requestId, parentRequestId, caller, agent, tool, decision, policyId, reason, verb, effect, target, args } = {}) {
   const entry = baseEntry('decision', {
     requestId,
+    parentRequestId,
     caller,
     agent,
     tool,
@@ -234,9 +236,10 @@ function recordDecision({ requestId, caller, agent, tool, decision, policyId, re
   return writeEntry(entry);
 }
 
-function recordResult({ requestId, caller, agent, tool, ok, exitCode, errorCode, durationMs } = {}) {
+function recordResult({ requestId, parentRequestId, caller, agent, tool, ok, exitCode, errorCode, durationMs } = {}) {
   return writeEntry(baseEntry('result', {
     requestId,
+    parentRequestId,
     caller,
     agent,
     tool,
