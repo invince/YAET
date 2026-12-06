@@ -113,7 +113,9 @@
     "PLUGIN_TOGGLE_FAIL": "更新插件状态失败。",
     "PLUGIN_BUNDLED_CANNOT": "内置插件无法禁用。",
     "PLUGIN_UNKNOWN": "未知插件。",
-    "PLUGIN_OP_FAIL": "操作失败。"
+    "PLUGIN_OP_FAIL": "操作失败。",
+    "PLUGIN_TRUST_WARNING": "外部插件的权限等于本应用：它的后端在应用进程内加载，可以读写文件、启动进程。前端已沙箱化，后端没有。只安装你信任的插件。",
+    "PLUGIN_ENABLED_TRUST": "{name} 已启用 —— 其后端现在拥有与应用相同的权限。"
   },
   "LANGUAGES": {
     "EN": "English",

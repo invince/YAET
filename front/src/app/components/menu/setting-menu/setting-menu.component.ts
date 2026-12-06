@@ -499,8 +499,17 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         this.notification.error(reason);
         return;
       }
-      const msgKey = plugin.enabled ? 'SETTINGS.PLUGIN_DISABLED' : 'SETTINGS.PLUGIN_ENABLED';
-      this.notification.success(this.translate.instant(msgKey, { name: plugin.name }));
+      if (plugin.enabled) {
+        this.notification.success(this.translate.instant('SETTINGS.PLUGIN_DISABLED', { name: plugin.name }));
+      } else {
+        // Enabling is the moment trust is granted: say what is being trusted.
+        this.notification.warn(
+          this.translate.instant('SETTINGS.PLUGIN_ENABLED_TRUST', { name: plugin.name }),
+          'OK',
+          () => {},
+          8000,
+        );
+      }
       // Re-read the merged manifest and reload external plugin frontends into the
       // PluginRegistryService, so newly-enabled plugins become selectable as profile
       // types immediately (not only after an app restart).

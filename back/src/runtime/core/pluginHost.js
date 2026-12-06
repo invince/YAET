@@ -457,7 +457,7 @@ class PluginManager {
     const allowedChannels = this._getAllowedChannels(plugin);
     const restrictedIpc = this._createRestrictedIpc(allowedChannels);
     const restrictedSecrets = this._createRestrictedSecrets(context.secretService, plugin.manifest);
-    const restrictedRequire = this._createRestrictedRequire(projectRequire, plugin.manifest);
+    const restrictedRequire = this._createRestrictedRequire(projectRequire, plugin.manifest, plugin.source);
     const restrictedRuntime = this._createRestrictedRuntime(context.runtimeAPI, plugin.manifest);
 
     const pluginContext = {
@@ -591,21 +591,43 @@ class PluginManager {
    * Create a restricted require function that only allows modules
    * declared in the plugin's manifest (dependencies field) + Node.js built-ins.
    */
-  _createRestrictedRequire(baseRequire, manifest) {
+  _createRestrictedRequire(baseRequire, manifest, source = 'bundled') {
     const allowedDeps = new Set(manifest.dependencies || []);
     const self = this;
 
-    // Node.js built-in modules that are always allowed
+    // Plumbing: every plugin gets these. None of them can start a process, open a
+    // socket, or reach outside the plugin's own work.
     const builtins = new Set([
       'path', 'fs', 'fs/promises', 'os', 'crypto', 'events', 'stream',
-      'url', 'util', 'child_process', 'net', 'http', 'https', 'tls',
-      'zlib', 'buffer', 'string_decoder', 'timers', 'assert', 'querystring',
+      'url', 'util', 'zlib', 'buffer', 'string_decoder', 'timers', 'assert',
+      'querystring',
     ]);
 
+    // Process and network primitives. A bundled plugin is app code and gets them;
+    // an external plugin has to declare them, so "the manifest lists what this
+    // plugin can do" stops being decorative. Not a sandbox (the backend still
+    // runs in-process — see #289 follow-up), but it makes escalation visible.
+    const privileged = new Set([
+      'child_process', 'net', 'http', 'https', 'tls', 'dns', 'dgram', 'worker_threads',
+    ]);
+
+    const normalize = (name) => (typeof name === 'string' && name.startsWith('node:'))
+      ? name.slice('node:'.length)
+      : name;
+
     return function restrictedRequire(moduleName) {
-      if (builtins.has(moduleName) || allowedDeps.has(moduleName)) {
-        return baseRequire(moduleName);
+      const name = normalize(moduleName);
+      if (builtins.has(name)) return baseRequire(moduleName);
+
+      if (privileged.has(name)) {
+        if (source === 'bundled' || allowedDeps.has(name)) return baseRequire(moduleName);
+        self.logger.warn(`[PluginManager] External plugin blocked from privileged builtin: ${name}`);
+        throw new Error(
+          `Module "${name}" is a privileged builtin — declare it in manifest.dependencies to use it`,
+        );
       }
+
+      if (allowedDeps.has(name) || allowedDeps.has(moduleName)) return baseRequire(moduleName);
       self.logger.warn(`[PluginManager] Plugin blocked from requiring undeclared module: ${moduleName}`);
       throw new Error(`Module "${moduleName}" is not allowed — add it to manifest dependencies`);
     };
@@ -701,6 +723,13 @@ class PluginManager {
         source: plugin.source,
         openNewTab: plugin.manifest.openNewTab !== false,
         frontendEntry: frontendEntryPath,
+        // The host mounts external plugin UI from these two names (#289): the
+        // iframe needs the element the plugin defines, not its source path.
+        frontend: {
+          entry: frontend.entry || '',
+          profileFormElement: frontend.profileFormElement || '',
+          sessionElement: frontend.sessionElement || '',
+        },
         ipcChannels: {
           send: ipc.send || [],
           invoke: ipc.invoke || [],
@@ -715,7 +744,8 @@ class PluginManager {
     const bundledPath = path.join(this.bundledDir, 'generated-plugin-manifest.json');
     this._writeIfDirExists(bundledPath, content);
 
-    // Write to external location (served to sandboxed preload via sync IPC)
+    // Write to external location as well; this copy is regenerated on every
+    // start, so a hand-edited one is overwritten before anything reads it.
     const externalDir = getAppConfigPath();
     if (!fs.existsSync(externalDir)) {
       fs.mkdirSync(externalDir, {recursive: true});

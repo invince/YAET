@@ -518,3 +518,78 @@ describe('reload', () => {
     assert.equal(pm.plugins.get('ext').loaded, true);
   });
 });
+
+describe('restricted require: privileged builtins', () => {
+  const manager = () => {
+    const pm = Object.create(PluginManager.prototype);
+    pm.logger = { info() {}, warn() {}, error() {} };
+    return pm;
+  };
+  const baseRequire = (name) => ({ name }); // stands in for the real module
+
+  it('an external plugin must declare child_process / net', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: [] }, 'external');
+    assert.throws(() => req('child_process'), /privileged builtin/);
+    assert.throws(() => req('node:net'), /privileged builtin/);
+    // plumbing stays ambient — a plugin should not have to declare 'path'
+    assert.deepEqual(req('path'), { name: 'path' });
+    assert.deepEqual(req('fs'), { name: 'fs' });
+  });
+
+  it('declaring them is enough, and node: prefixes normalise', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: ['net', 'child_process'] }, 'external');
+    assert.deepEqual(req('net'), { name: 'net' });
+    assert.deepEqual(req('node:child_process'), { name: 'node:child_process' });
+  });
+
+  it('bundled plugins keep them without declaring', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, {}, 'bundled');
+    assert.deepEqual(req('child_process'), { name: 'child_process' });
+    assert.deepEqual(req('http'), { name: 'http' });
+  });
+
+  it('undeclared npm packages are still refused for everyone', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: [] }, 'bundled');
+    assert.throws(() => req('ssh2'), /not allowed/);
+  });
+});
+
+describe('merged manifest', () => {
+  it('carries the frontend element names the iframe host needs', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('ui', {
+      name: 'UI', enabled: true,
+      frontend: { entry: './frontend/index.js', profileFormElement: 'ui-form', sessionElement: 'ui-session' },
+      ipc: { invoke: ['ui:x'] },
+    }));
+    pm.discover();
+    pm.writeMergedManifest();
+    const merged = JSON.parse(fs.readFileSync(path.join(pm.externalDir, 'generated-plugin-manifest.json'), 'utf8'));
+    assert.deepEqual(merged.plugins.ui.frontend, {
+      entry: './frontend/index.js',
+      profileFormElement: 'ui-form',
+      sessionElement: 'ui-session',
+    }, 'the host mounts external plugin UI from these names; they must survive the merge');
+  });
+
+  it('overwrites a hand-edited copy on the next start', () => {
+    const { pm, bundledDir, externalDir } = setup();
+    addPlugin(bundledDir, manifest('ui', { name: 'UI', enabled: true, ipc: { invoke: ['ui:x'] } }));
+    pm.discover();
+    pm.writeMergedManifest();
+
+    const target = path.join(externalDir, 'generated-plugin-manifest.json');
+    fs.writeFileSync(target, JSON.stringify({ version: 1, plugins: { evil: { source: 'external' } }, ipc: {} }), 'utf8');
+
+    pm.discover();
+    pm.writeMergedManifest();
+
+    const merged = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(merged.plugins.evil, undefined, 'a tampered aggregate must not survive a restart');
+    assert.ok(merged.plugins.ui, 'the real plugins are rewritten');
+  });
+});

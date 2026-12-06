@@ -9,9 +9,15 @@
   "defaultPort": 5985,
   "icon": "terminal",
   "enabled": true,
-  "dependencies": ["node-pty"],
+  "dependencies": [
+    "node-pty",
+    "child_process"
+  ],
   "ipc": {
-    "send": ["session.open.terminal.winrm", "session.close.terminal.winrm"],
+    "send": [
+      "session.open.terminal.winrm",
+      "session.close.terminal.winrm"
+    ],
     "invoke": [],
     "on": []
   },
@@ -19,6 +25,12 @@
   "frontend": {
     "plugin": "./frontend/winrm.plugin.ts"
   },
-  "secretTypes": ["LOGIN_PASSWORD"],
-  "supportedAuthTypes": ["N/A", "login", "secret"]
+  "secretTypes": [
+    "LOGIN_PASSWORD"
+  ],
+  "supportedAuthTypes": [
+    "N/A",
+    "login",
+    "secret"
+  ]
 }

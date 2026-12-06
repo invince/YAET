@@ -113,7 +113,9 @@
     "PLUGIN_TOGGLE_FAIL": "Failed to update plugin state.",
     "PLUGIN_BUNDLED_CANNOT": "Bundled plugins cannot be disabled.",
     "PLUGIN_UNKNOWN": "Unknown plugin.",
-    "PLUGIN_OP_FAIL": "Operation failed."
+    "PLUGIN_OP_FAIL": "Operation failed.",
+    "PLUGIN_TRUST_WARNING": "External plugins run with the same privileges as this app: their backend is loaded inside the app process, so it can read files and start processes. Frontend code is sandboxed, the backend is not. Only install plugins you trust.",
+    "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
     "EN": "English",

@@ -113,7 +113,9 @@
     "PLUGIN_TOGGLE_FAIL": "Échec de la mise à jour de l'état du plugin.",
     "PLUGIN_BUNDLED_CANNOT": "Les plugins intégrés ne peuvent pas être désactivés.",
     "PLUGIN_UNKNOWN": "Plugin inconnu.",
-    "PLUGIN_OP_FAIL": "Opération échouée."
+    "PLUGIN_OP_FAIL": "Opération échouée.",
+    "PLUGIN_TRUST_WARNING": "External plugins run with the same privileges as this app: their backend is loaded inside the app process, so it can read files and start processes. Frontend code is sandboxed, the backend is not. Only install plugins you trust.",
+    "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
     "EN": "English",
