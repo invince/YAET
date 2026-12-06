@@ -7,7 +7,6 @@ const {
   auditToolCall, auditLogPath, scrubCommand, resolveTarget,
   recordIngress, recordDecision, recordResult, cleanupOldLogs, MAX_ARGS_BYTES,
 } = require('./auditLog');
-const { withPolicy } = require('../policy/withPolicy');
 
 describe('auditLog', () => {
   let tmp;
@@ -136,17 +135,22 @@ describe('auditLog', () => {
   });
 
   it('records three linked phases for an allow and only two for a deny', async () => {
-    const tools = withPolicy({
-      allowed: async () => ({ ok: true, exitCode: 0 }),
-      scp_delete_file: async () => ({ ok: true }),
-    }, { origin: { caller: 'test', uiPresent: false } });
+    const { agentExecution } = require('../execution');
+    const { normalizeAction } = require('../execution/action');
+    const { createContext } = require('../execution/context');
 
-    await tools.allowed({});
-    const denied = await tools.scp_delete_file({ path: '/tmp/x' });
+    const run = (tool, args, execute) => agentExecution.run({
+      action: normalizeAction({ tool, args }),
+      context: { ...createContext({ source: 'test' }), args },
+      execute,
+    });
+
+    await run('local_execute', { command: 'ls' }, async () => ({ ok: true, exitCode: 0 }));
+    const denied = await run('scp_delete_file', { path: '/tmp/x' }, async () => ({ ok: true }));
     assert.equal(denied.code, 'POLICY_DENIED');
 
     const entries = fs.readFileSync(auditLogPath(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    const allow = entries.filter((e) => e.tool === 'allowed');
+    const allow = entries.filter((e) => e.tool === 'local_execute');
     assert.deepEqual(allow.map((e) => e.phase), ['ingress', 'decision', 'result']);
     assert.equal(new Set(allow.map((e) => e.requestId)).size, 1);
 

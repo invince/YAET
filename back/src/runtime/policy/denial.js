@@ -1,6 +1,6 @@
 /**
- * Denial shapes for the tool wrapper (hint + POLICY_DENIED payload).
- * Kept in its own module because index.js and withPolicy.js both need them.
+ * Denial shapes shared by the policy decision point and the execution runners
+ * (hint + POLICY_DENIED payload).
  */
 
 function hintFor(action) {

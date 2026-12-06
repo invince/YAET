@@ -2,8 +2,8 @@ const { VERB, EFFECT, TOOL_VERBS, EFFECT_BY_VERB, createAction, verbForTool, eff
 const { matches, isInsideRoots } = require('./matcher');
 const { decide } = require('./decide');
 const { DEFAULT_RULES } = require('./rules');
-const { withPolicy, checkPolicy, policyDenialResult, createPolicyEnv, POLICY_WRAPPED } = require('./withPolicy');
-const { hintFor } = require('./denial');
+const { checkPolicy, createPolicyEnv, DEFAULT_LOCAL_WRITE_ROOT } = require('./check');
+const { policyDenialResult, hintFor } = require('./denial');
 const { isDangerousCommand, sanitizeCommandRules, DEFAULT_COMMAND_RULES } = require('./command');
 
 module.exports = {
@@ -19,12 +19,11 @@ module.exports = {
   isInsideRoots,
   decide,
   DEFAULT_RULES,
-  withPolicy,
   hintFor,
   checkPolicy,
   policyDenialResult,
   createPolicyEnv,
-  POLICY_WRAPPED,
+  DEFAULT_LOCAL_WRITE_ROOT,
   isDangerousCommand,
   sanitizeCommandRules,
   DEFAULT_COMMAND_RULES,

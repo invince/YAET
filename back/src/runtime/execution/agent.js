@@ -4,7 +4,7 @@
  * phase writers from auditLog.
  */
 const { recordIngress, recordDecision, recordResult } = require('../audit/auditLog');
-const { checkPolicy } = require('../policy/withPolicy');
+const { checkPolicy } = require('../policy/check');
 const { createAction } = require('../policy/action');
 const { withExecutionContext } = require('./context');
 const { denied, succeeded, failed } = require('./result');

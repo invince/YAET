@@ -1,6 +1,6 @@
 /**
  * Execution policy core: verb/effect derivation, the migrated dangerous-command
- * cases, the default deny table, the withPolicy contract and the bypass matrix.
+ * cases, the default deny table, the checkPolicy contract and the bypass matrix.
  * Run: node --test back/src/runtime/policy/policy.spec.js
  */
 const { describe, it } = require('node:test');
@@ -12,8 +12,7 @@ const path = require('node:path');
 const {
   VERB, EFFECT, TOOL_VERBS, EFFECT_BY_VERB,
   createAction, effectForVerb, decide, DEFAULT_RULES,
-  withPolicy, checkPolicy, policyDenialResult, createPolicyEnv,
-  DEFAULT_COMMAND_RULES,
+  checkPolicy, policyDenialResult, createPolicyEnv, DEFAULT_COMMAND_RULES,
 } = require('./index');
 const { createSharedTools } = require('../tools/shared');
 const { runTool } = require('../execution/toolRunner');
@@ -291,24 +290,25 @@ describe('policy: default deny table', () => {
   });
 });
 
-describe('policy: withPolicy contract', () => {
-  it('throws at construction when origin is missing', () => {
-    assert.throws(() => withPolicy([], {}), /origin is required/);
-    assert.throws(() => withPolicy([], { origin: { uiPresent: false } }), /origin\.caller/);
+describe('policy: checkPolicy contract', () => {
+  it('throws when origin is missing or malformed', () => {
+    assert.throws(() => checkPolicy('local_execute', {}, {}), /origin is required/);
+    assert.throws(() => checkPolicy('local_execute', {}, { origin: { uiPresent: false } }), /origin\.caller/);
   });
 
-  it('keeps the tool shape and wraps handlers', () => {
-    const input = [{ name: 'x', description: 'd', inputSchema: { type: 'object' }, handler: async () => 'ok' }];
-    const [wrapped] = withPolicy(input, { origin: ORIGIN });
-    assert.equal(wrapped.name, 'x');
-    assert.equal(wrapped.description, 'd');
-    assert.deepEqual(wrapped.inputSchema, { type: 'object' });
-    assert.notEqual(wrapped.handler, input[0].handler);
+  it('derives the action and the verdict in one call', () => {
+    const v = verdictFor('scp_read_file', { path: '/x' });
+    assert.equal(v.action.tool, 'scp_read_file');
+    assert.equal(v.action.verb, 'files.read');
+    assert.equal(v.action.effect, 'read');
+    assert.equal(v.decision, 'allow');
   });
 
-  it('wraps object maps too', async () => {
-    const wrapped = withPolicy({ y: async () => 'ok' }, { origin: ORIGIN });
-    assert.equal(await wrapped.y({}), 'ok');
+  it('denies a destructive tool with the rule id', () => {
+    const v = verdictFor('scp_delete_file', { path: '/x' });
+    assert.equal(v.decision, 'deny');
+    assert.equal(v.policyId, 'deny-files-delete');
+    assert.equal(v.action.effect, 'destructive');
   });
 
   it('returns a denial object with the policy id', () => {

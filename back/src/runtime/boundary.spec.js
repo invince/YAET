@@ -91,6 +91,27 @@ describe('layer guards', () => {
     assert.equal(hits, '', `adapter transport must go through ops:\n${hits}`);
   });
 
+  it('runtime/ops never depends on execution, policy or audit', () => {
+    // Auditing must live at the dispatch point (runtime/execution). If ops
+    // starts recording ingress/decisions itself, the lifecycle has leaked down
+    // into the operation layer again.
+    const OPS_DEP = /require\(\s*['"][^'"]*\/(?:execution|policy|audit)(?:[/'"])/;
+    const hits = grep("require\\(['\"][^'\"]*/(execution|policy|audit)([/'\"])", 'back/src/runtime/ops');
+    assert.equal(hits, '', `runtime/ops must stay below the execution lifecycle:\n${hits}`);
+    assert.ok(OPS_DEP.test("require('../execution')"), 'guard must catch a forbidden ops dependency');
+  });
+
+  it('adapter only touches the audit layer through its entry wrappers', () => {
+    // Adapters dispatch into the lifecycle; they must not hand-write audit
+    // lines. The IPC/CLI coverage wrappers themselves are the only allowed
+    // audit imports, and they live in the audit layer.
+    const hits = grep("require\\(['\"][^'\"]*runtime/audit/", 'back/src/adapter')
+      .split('\n')
+      .filter(Boolean)
+      .filter((line) => !/runtime\/audit\/(?:ipcAudit|cliAudit)/.test(line));
+    assert.deepEqual(hits, [], `adapter must not write audit entries itself:\n${hits.join('\n')}`);
+  });
+
   it('plugins only depend on the public runtime contract (interfaces/)', () => {
     // Allowed: runtime/interfaces/* (the declared plugin contract).
     // Everything else under runtime/** is internal implementation.

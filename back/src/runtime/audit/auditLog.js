@@ -25,8 +25,6 @@ const { getAppConfigPath } = require('../services/envConfig');
 const MAX_ARGS_BYTES = 8 * 1024;
 const DEFAULT_RETENTION_DAYS = 14;
 const SENSITIVE_KEY = /password|passphrase|privatekey|secret|token|masterkey|credential|apikey|api_key|sudo_password|auth/i;
-const REQUEST_CONTEXT = Symbol.for('yaet.audit.requestContext');
-const requestContexts = new WeakMap();
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 let consecutiveFailures = 0;
@@ -192,30 +190,6 @@ function newRequestId() {
   return `req_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
 
-function createRequestContext({ requestId, caller, agent } = {}) {
-  return {
-    requestId: requestId || newRequestId(),
-    caller: caller || null,
-    agent: agent || null,
-    ingressWritten: false,
-    decisionWritten: false,
-    resultWritten: false,
-  };
-}
-
-function attachRequestContext(args, context) {
-  if (args && (typeof args === 'object' || typeof args === 'function')) {
-    requestContexts.set(args, context);
-    try { args[REQUEST_CONTEXT] = context; } catch { /* frozen: the WeakMap still carries it */ }
-  }
-  return context;
-}
-
-function getRequestContext(args) {
-  if (!args || (typeof args !== 'object' && typeof args !== 'function')) return null;
-  return args[REQUEST_CONTEXT] || requestContexts.get(args) || null;
-}
-
 function baseEntry(phase, fields) {
   const entry = { ts: new Date().toISOString(), phase };
   for (const [k, v] of Object.entries(fields || {})) {
@@ -313,9 +287,6 @@ module.exports = {
   cleanupOldLogs,
   writeEntry,
   newRequestId,
-  createRequestContext,
-  attachRequestContext,
-  getRequestContext,
   recordIngress,
   recordDecision,
   recordResult,
