@@ -53,7 +53,7 @@ describe('execution: HumanExecution', () => {
   it('success writes ingress + result with no decision', async () => {
     const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
     const context = humanContext('ipc', { command: 'ls' });
-    const res = await humanExecution.run({ action, context, execute: async () => ({ ok: true }) });
+    const res = await humanExecution.run({ action, args: context.args, context, execute: async () => ({ ok: true }) });
     assert.deepEqual(res, { ok: true });
     assert.deepEqual(readEntries().map((e) => e.phase), ['ingress', 'result']);
   });
@@ -64,7 +64,7 @@ describe('execution: HumanExecution', () => {
     const boom = new Error('boom');
     boom.code = 'EHUMAN';
     await assert.rejects(
-      humanExecution.run({ action, context, execute: async () => { throw boom; } }),
+      humanExecution.run({ action, args: context.args, context, execute: async () => { throw boom; } }),
       (err) => err === boom,
     );
     const result = readEntries().find((e) => e.phase === 'result');
@@ -81,7 +81,7 @@ describe('execution: HumanExecution', () => {
     const context = humanContext('ipc', { command: 'id' });
     let called = false;
     await assert.rejects(
-      humanExecution.run({ action, context, execute: async () => { called = true; return {}; } }),
+      humanExecution.run({ action, args: context.args, context, execute: async () => { called = true; return {}; } }),
       (err) => err.code === 'AUDIT_UNAVAILABLE',
     );
     assert.equal(called, false);
@@ -97,6 +97,7 @@ describe('execution: HumanExecution', () => {
     let called = false;
     const res = await humanExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return { ok: true }; },
     });
@@ -107,7 +108,7 @@ describe('execution: HumanExecution', () => {
   it('writes caller = "cli" when source is cli', async () => {
     const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
     const context = humanContext('cli', { command: 'ls' });
-    await humanExecution.run({ action, context, execute: async () => ({ ok: true }) });
+    await humanExecution.run({ action, args: context.args, context, execute: async () => ({ ok: true }) });
     const ingress = readEntries().find((e) => e.phase === 'ingress');
     assert.equal(ingress.caller, 'cli');
   });

@@ -63,7 +63,6 @@ async function runAuditedCommand(name, argv, fn, { clock = () => Date.now() } = 
     actor: { kind: 'user' },
     toolName: tool,
   });
-  context.args = auditArgs(argv);
 
   installExitHook();
   const record = { requestId: context.requestId, tool, startedAt: clock(), settled: false };
@@ -73,6 +72,7 @@ async function runAuditedCommand(name, argv, fn, { clock = () => Date.now() } = 
     let returned;
     await humanExecution.run({
       action: { tool },
+      args: auditArgs(argv),
       context,
       execute: async () => {
         returned = await fn();

@@ -34,11 +34,10 @@ function runTool({ name, args, source, agent, rules, env, approval, execute }) {
   const actor = { kind: 'agent' };
   if (agent) actor.id = agent;
   const context = createContext({ source, actor, toolName: name });
-  context.args = args || {};
   if (rules !== undefined) context.rules = rules;
   if (env !== undefined) context.env = env;
   if (typeof approval === 'function') context.approval = approval;
-  return agentExecution.run({ action: { tool: name }, context, execute });
+  return agentExecution.run({ action: { tool: name }, args: args || {}, context, execute });
 }
 
 /** Unknown tool name: ingress + failed result, no decision (nothing decided). */

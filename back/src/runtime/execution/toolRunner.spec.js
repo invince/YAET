@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runTool, recordUnknownTool, recordParseError } = require('./toolRunner');
-const humanExecution = require('./human');
+const { humanExecution } = require('./index');
 const { createContext } = require('./context');
 
 let tmpDir;

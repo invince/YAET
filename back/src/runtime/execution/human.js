@@ -3,38 +3,27 @@
  * policy decision and no approval channel — only ingress + result. Privilege
  * actions still fail closed when the audit trail cannot be written.
  */
-const { recordIngress, recordResult } = require('../audit/auditLog');
-const { createAction } = require('../policy/action');
+const { deriveAction } = require('./decision');
+const { ingress, result } = require('./audit');
 const { withExecutionContext } = require('./context');
 const { succeeded, failed } = require('./result');
 
 const HumanExecution = {
-  async run({ action, context, execute }) {
+  async run({ action, args, context, execute }) {
     return withExecutionContext(context, async () => {
-      const requestId = context.requestId;
-      const caller = context.source;
-      const agent = context.actor && context.actor.id;
-      const args = context.args;
-
       // Same rule as the agent runner: verb/effect come from the policy tables,
       // never from whatever the caller labelled the action.
-      const derived = createAction(action.tool, args || {}, {
-        caller: context.source || 'unknown',
-      });
+      const decided = deriveAction({ action, args, source: context.source });
 
-      const ingressOk = recordIngress({
-        requestId,
-        parentRequestId: context.parentRequestId || undefined,
-        caller,
-        agent,
-        tool: derived.tool,
+      const ingressOk = ingress(context, {
+        tool: decided.tool,
         args,
-        target: derived.target,
-        verb: derived.verb,
-        effect: derived.effect,
+        target: decided.target,
+        verb: decided.verb,
+        effect: decided.effect,
       });
 
-      if (!ingressOk && derived.effect === 'privilege') {
+      if (!ingressOk && decided.effect === 'privilege') {
         const error = new Error('The audit log could not be written for a privilege action.');
         error.code = 'AUDIT_UNAVAILABLE';
         throw error;
@@ -42,27 +31,19 @@ const HumanExecution = {
 
       const startedAt = Date.now();
       try {
-        const result = await execute();
-        const s = succeeded(result);
-        recordResult({
-          requestId,
-          parentRequestId: context.parentRequestId || undefined,
-          caller,
-          agent,
-          tool: action.tool,
+        const value = await execute();
+        const s = succeeded(value);
+        result(context, {
+          tool: decided.tool,
           ok: s.ok,
           exitCode: s.exitCode,
           durationMs: Date.now() - startedAt,
         });
-        return result;
+        return value;
       } catch (error) {
         const f = failed(error);
-        recordResult({
-          requestId,
-          parentRequestId: context.parentRequestId || undefined,
-          caller,
-          agent,
-          tool: action.tool,
+        result(context, {
+          tool: decided.tool,
           ok: f.ok,
           exitCode: f.exitCode,
           errorCode: f.errorCode,

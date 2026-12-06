@@ -2,6 +2,11 @@
  * AgentExecution lifecycle: ingress -> decision -> result, deny stops at
  * decision, privilege fails closed, approval fail-closed, and the fresh-chain
  * guarantee when the same args object is reused.
+ *
+ * Extensibility contract (#297): a new lifecycle step (e.g. a grants check)
+ * is added in runtime/execution/* only. The four dispatch points
+ * (adapter/mcp/server.js, adapter/acp/server.js x2, adapter/ai/toolDefinitions.js)
+ * keep calling runTool() with no changes.
  * Run: node --test back/src/runtime/execution/agent.spec.js
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
@@ -68,7 +73,7 @@ describe('execution: AgentExecution', () => {
   it('allow writes ingress/decision/result with one requestId and caller = source', async () => {
     const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
     const context = agentContext('mcp', { command: 'ls' });
-    const res = await agentExecution.run({ action, context, execute: async () => ({ ok: true }) });
+    const res = await agentExecution.run({ action, args: context.args, context, execute: async () => ({ ok: true }) });
     assert.deepEqual(res, { ok: true });
 
     const entries = readEntries();
@@ -83,6 +88,7 @@ describe('execution: AgentExecution', () => {
     let called = false;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return {}; },
     });
@@ -102,6 +108,7 @@ describe('execution: AgentExecution', () => {
     let calls = 0;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { calls += 1; return { ok: true }; },
     });
@@ -118,6 +125,7 @@ describe('execution: AgentExecution', () => {
     let called = false;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return {}; },
     });
@@ -135,6 +143,7 @@ describe('execution: AgentExecution', () => {
     let called = false;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return {}; },
     });
@@ -149,7 +158,7 @@ describe('execution: AgentExecution', () => {
     const boom = new Error('boom');
     boom.code = 'EBOOM';
     await assert.rejects(
-      agentExecution.run({ action, context, execute: async () => { throw boom; } }),
+      agentExecution.run({ action, args: context.args, context, execute: async () => { throw boom; } }),
       (err) => err === boom,
     );
     const result = readEntries().find((e) => e.phase === 'result');
@@ -167,6 +176,7 @@ describe('execution: AgentExecution', () => {
     let called = false;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return {}; },
     });
@@ -180,6 +190,7 @@ describe('execution: AgentExecution', () => {
     const action = normalizeAction({ tool: 'local_execute', args });
     const run = () => agentExecution.run({
       action,
+      args,
       context: agentContext('mcp', args),
       execute: async () => ({ ok: true }),
     });
@@ -201,6 +212,7 @@ describe('execution: AgentExecution', () => {
     let seen = null;
     await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { seen = currentRequestId(); return { ok: true }; },
     });
@@ -220,6 +232,7 @@ describe('execution: caller cannot relabel an action', () => {
     let called = false;
     const res = await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => { called = true; return { ok: true }; },
     });
@@ -234,6 +247,7 @@ describe('execution: caller cannot relabel an action', () => {
     const context = agentContext('mcp', { command: 'false' });
     await agentExecution.run({
       action,
+      args: context.args,
       context,
       execute: async () => ({ ok: false, exitCode: 1 }),
     });

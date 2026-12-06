@@ -2,18 +2,12 @@ const { createContext } = require('./context');
 const agentExecution = require('./agent');
 const humanExecution = require('./human');
 
-function runAgent(options) {
-  return agentExecution.run(options);
-}
-
-function runHuman(options) {
-  return humanExecution.run(options);
-}
-
+// Two explicit entries, no boolean flags: the security difference between an
+// agent call and a human action stays visible at the call site.
 module.exports = {
   agentExecution,
   humanExecution,
   createContext,
-  runAgent,
-  runHuman,
+  runAgent: (options) => agentExecution.run(options),
+  runHuman: (options) => humanExecution.run(options),
 };

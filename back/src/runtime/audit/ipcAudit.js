@@ -77,11 +77,11 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
         actor: { kind: 'user' },
         toolName: channel,
       });
-      context.args = argsFor(channel, payload);
 
       try {
         return await humanExecution.run({
           action: { tool: channel },
+          args: argsFor(channel, payload),
           context,
           execute: () => listener(event, ...rest),
         });
