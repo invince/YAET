@@ -123,6 +123,11 @@ applied to human routes by design.
 - **`settings.json` is rewritten wholesale by the renderer.** Security config
   lives in `policy.json` for that reason; never move rules back.
 - **`YAET_AUDIT_RETENTION_DAYS=0` deletes today's log too** (`age >= retention`).
+- **Never call `CryptoJS` (or a cipher) directly.** `runtime/services/cipherFormat.js`
+  is the only entry point: `encryptString` / `decryptString` / `rewrapString`.
+  New ciphertext is v2 (AES-256-GCM with a wrapped data key); v0 and v1 stay
+  readable; an unknown `vN:` prefix must raise `CIPHER_VERSION_UNSUPPORTED`.
+  Rotating the master key re-wraps the data key — it must not rewrite payloads.
 - **The policy files are machine-local and never synced.** `policy.json` can lower
   the floor and `policy.grants.json` holds approvals given on *this* machine;
   cloud sync has a fixed five-item list and neither is on it
