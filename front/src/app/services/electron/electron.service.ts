@@ -582,6 +582,45 @@ export class ElectronService extends AbstractElectronService {
    * Which ciphertext envelope each encrypted store is in. Reading always works;
    * this only tells the UI whether an upgrade would still buy authentication.
    */
+  // ── External plugin RPC (#289) ────────────────────────────────────────────
+  // A plugin lives in a sandboxed iframe with no bridge of its own; these are
+  // the host-side calls its frame is allowed to cause. The channel decision is
+  // made in the main process — see adapter/ipc/pluginRpc.js.
+
+  get pluginPlatform(): string {
+    return (this.ipc as any)?.platform || 'unknown';
+  }
+
+  async readPluginFrontend(pluginId: string): Promise<string | null> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke('plugins.readFrontend', pluginId);
+  }
+
+  async getPluginsManifest(): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke('plugins.getMergedManifest');
+  }
+
+  async pluginRpc(request: { pluginId: string; kind: string; channel: string; data?: unknown }): Promise<any> {
+    if (!this.ipc) return { ok: false, error: { code: 'NO_BRIDGE', message: 'IPC unavailable' } };
+    return this.ipc.invoke('plugins.rpc', request);
+  }
+
+  pluginRpcSend(request: { pluginId: string; kind: string; channel: string; data?: unknown }): void {
+    if (!this.ipc) return;
+    this.ipc.send('plugins.rpcSend', request);
+  }
+
+  onPluginChannel(channel: string, cb: (data: unknown) => void): void {
+    if (!this.ipc) return;
+    this.ipc.on(channel, (_event: any, data: any) => cb(data));
+  }
+
+  offPluginChannel(channel: string): void {
+    if (!this.ipc) return;
+    this.ipc.removeAllListeners(channel);
+  }
+
   async getCipherStatus(): Promise<{ current: number; files: { file: string; version: number }[]; legacy: { file: string; version: number }[] } | null> {
     if (!this.ipc) return null;
     try {

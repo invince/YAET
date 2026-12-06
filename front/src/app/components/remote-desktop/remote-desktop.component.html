@@ -1,6 +1,7 @@
 <div class="remote-desktop-container">
   @if (useExternalPlugin) {
-    <app-external-plugin-session [session]="session" [sessionElement]="externalSessionElement"></app-external-plugin-session>
+    <app-external-plugin-session [session]="session" [pluginId]="externalPluginId"
+                                 [sessionElement]="externalSessionElement"></app-external-plugin-session>
   } @else {
     <ng-container *ngComponentOutlet="componentType; inputs: componentInputs"></ng-container>
   }

@@ -133,7 +133,7 @@
         </app-remote-terminal-profile-form>
       } @else if (getExternalPluginFormElement()) {
         <div class="external-plugin-badge">External Plugin</div>
-        <app-external-plugin-form formControlName="externalPluginForm" [pluginFormElement]="getExternalPluginFormElement()" [profileType]="$safeNavigationMigration(form.get('profileType')?.value)">
+        <app-external-plugin-form formControlName="externalPluginForm" [pluginId]="getExternalPluginId()" [pluginFormElement]="getExternalPluginFormElement()" [profileType]="$safeNavigationMigration(form.get('profileType')?.value)">
         </app-external-plugin-form>
         @if (hasExternalPluginAuth()) {
           <div style="margin-top:12px">

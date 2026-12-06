@@ -76,10 +76,6 @@ function initPluginHandler(log, platform) {
   // writeMergedManifest completes) before any renderer navigation commits,
   // so the file is fresh here; read from disk on every call to stay correct
   // across enable/disable hot-reloads.
-  ipcMain.on('plugins.getMergedManifestSync', (event) => {
-    const merged = readMergedManifest();
-    event.returnValue = (merged && merged.ipc) || { send: [], invoke: [], on: [] };
-  });
 
   ipcMain.handle('plugins.reloadExternal', () => {
     pluginManager.reloadExternal();

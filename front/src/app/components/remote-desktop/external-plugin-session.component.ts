@@ -1,47 +1,35 @@
-import {AfterViewInit, Component, ElementRef, Input, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
+import {Component, Input, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../domain/session/Session';
+import {ExternalPluginFrameComponent} from './external-plugin-frame.component';
 
-declare const window: any;
-
+/**
+ * External plugin UI lives in a sandboxed iframe (#289) — it used to be a custom
+ * element created in the app document, with the app's whole IPC bridge in reach.
+ *
+ * The plugin keeps its contract (`setSession({ id, profile.getProfile(type) })`),
+ * so existing external plugins work unchanged; what changed is that the frame has
+ * no `window.electronAPI` and can only ask for the channels its manifest declares.
+ */
 @Component({
   selector: 'app-external-plugin-session',
   standalone: true,
+  imports: [ExternalPluginFrameComponent],
   template: `
-    <div #sessionContainer class="external-session-container"></div>
+    <app-external-plugin-frame
+      [pluginId]="pluginId"
+      [element]="sessionElement"
+      mode="session"
+      [profileType]="session?.profileType || ''"
+      [session]="session">
+    </app-external-plugin-frame>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
-    .external-session-container { width: 100%; height: 100%; }
+    :host { display: block; width: 100%; height: 100%; }
   `],
 })
-export class ExternalPluginSessionComponent implements OnInit, AfterViewInit, OnDestroy {
+export class ExternalPluginSessionComponent {
   @Input() session!: Session;
   @Input() sessionElement = '';
-  @ViewChild('sessionContainer', {static: true}) sessionContainer!: ElementRef;
-
-  private _el: HTMLElement | null = null;
-
-  ngOnInit(): void {
-    if (!this.sessionElement) return;
-    const el = document.createElement(this.sessionElement);
-    this.sessionContainer.nativeElement.appendChild(el);
-    this._el = el;
-  }
-
-  ngAfterViewInit(): void {
-    if (this._el && typeof (this._el as any).setSession === 'function') {
-      (this._el as any).setSession(this.session);
-    }
-  }
-
-  ngOnDestroy(): void {
-    if (this._el) {
-      if (typeof (this._el as any).disconnect === 'function') {
-        (this._el as any).disconnect();
-      }
-      if (this._el.parentNode) {
-        this._el.parentNode.removeChild(this._el);
-      }
-    }
-  }
+  @Input() pluginId = '';
 }

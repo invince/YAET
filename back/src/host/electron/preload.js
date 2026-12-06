@@ -131,27 +131,14 @@ const CORE_ON_CHANNELS = [
   'tunnels.status-changed',
 ];
 
-// ── Plugin IPC channels (loaded from merged manifest) ───────────────────────
-// Sandbox has no fs: ask the main process (which owns the manifest files)
-// via a synchronous channel. Fail closed — core channels only — if the main
-// side isn't ready yet.
-function loadPluginChannels() {
-  try {
-    const ipc = ipcRenderer.sendSync('plugins.getMergedManifestSync');
-    if (ipc && Array.isArray(ipc.send) && Array.isArray(ipc.invoke) && Array.isArray(ipc.on)) {
-      return ipc;
-    }
-  } catch {
-    // main handler not registered yet — core channels only
-  }
-  return { send: [], invoke: [], on: [] };
-}
-
-const pluginIpc = loadPluginChannels();
-
-const ALLOWED_SEND_CHANNELS = [...CORE_SEND_CHANNELS, ...pluginIpc.send];
-const ALLOWED_INVOKE_CHANNELS = [...CORE_INVOKE_CHANNELS, ...pluginIpc.invoke];
-const ALLOWED_ON_CHANNELS = [...CORE_ON_CHANNELS, ...pluginIpc.on];
+// #289: plugin channels are no longer part of this bridge. An external plugin
+// runs in a sandboxed iframe with no preload and reaches main only through
+// `plugins.rpc`, where the plugin id, its manifest and the crown-jewel rules are
+// checked. Keeping the union here meant installed plugin code in the app document
+// could use every core channel, which is the hole this closes.
+const ALLOWED_SEND_CHANNELS = CORE_SEND_CHANNELS;
+const ALLOWED_INVOKE_CHANNELS = CORE_INVOKE_CHANNELS;
+const ALLOWED_ON_CHANNELS = CORE_ON_CHANNELS;
 
 // ── Context Bridge ──────────────────────────────────────────────────────────
 

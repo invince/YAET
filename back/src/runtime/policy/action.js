@@ -158,7 +158,6 @@ const ENTRY_VERBS = Object.freeze({
   'plugins.listExamples': VERB.FILES_READ,
   'plugins.getExternalDir': VERB.FILES_READ,
   'plugins.getMergedManifest': VERB.FILES_READ,
-  'plugins.getMergedManifestSync': VERB.FILES_READ,
   'plugins.readFrontend': VERB.FILES_READ,
   'plugins.reloadExternal': VERB.FILES_WRITE,
   'plugins.installExamples': VERB.FILES_WRITE,

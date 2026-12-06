@@ -365,6 +365,12 @@ export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements
     return ext?.profileFormElement || '';
   }
 
+  /** Plugin id for the iframe host (#289). */
+  getExternalPluginId(): string {
+    const profileType = this.form?.get('profileType')?.value;
+    return this.registry.getExternalPlugin(profileType)?.id || '';
+  }
+
   getExternalPluginAuthTypes(): string[] {
     const profileType = this.form?.get('profileType')?.value;
     const ext = this.registry.getExternalPlugin(profileType);

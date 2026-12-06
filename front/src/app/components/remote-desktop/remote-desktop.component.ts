@@ -19,6 +19,7 @@ export class RemoteDesktopComponent implements OnInit {
   componentType: any;
   componentInputs: any;
   externalSessionElement = '';
+  externalPluginId = '';
   useExternalPlugin = false;
 
   constructor(private registry: PluginRegistryService) {}
@@ -32,6 +33,7 @@ export class RemoteDesktopComponent implements OnInit {
       if (ext?.sessionElement) {
         this.useExternalPlugin = true;
         this.externalSessionElement = ext.sessionElement;
+        this.externalPluginId = ext.id;
       }
     }
   }
