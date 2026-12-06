@@ -1,56 +1,36 @@
 /**
- * HumanExecution: the audit-only lifecycle for human (IPC/CLI) actions. No
- * policy decision and no approval channel — only ingress + result. Privilege
- * actions still fail closed when the audit trail cannot be written.
+ * Human lifecycle: ingress -> result. No policy, no approval — the person is
+ * the principal. Privilege actions still refuse to run unaudited.
  */
-const { deriveAction } = require('./decision');
-const { ingress, result } = require('./audit');
 const { withExecutionContext } = require('./context');
-const { succeeded, failed } = require('./result');
+const { deriveAction, AUDIT_UNAVAILABLE } = require('./decision');
+const trail = require('./audit');
+const { finish } = require('./result');
 
 const HumanExecution = {
   async run({ action, args, context, execute }) {
+    const toolArgs = args || {};
+
     return withExecutionContext(context, async () => {
       // Same rule as the agent runner: verb/effect come from the policy tables,
       // never from whatever the caller labelled the action.
-      const decided = deriveAction({ action, args, source: context.source });
+      const named = deriveAction({ tool: action.tool, args: toolArgs, source: context.source });
 
-      const ingressOk = ingress(context, {
-        tool: decided.tool,
-        args,
-        target: decided.target,
-        verb: decided.verb,
-        effect: decided.effect,
+      const ingressOk = trail.ingress(context, {
+        tool: named.tool,
+        args: toolArgs,
+        target: named.target,
+        verb: named.verb,
+        effect: named.effect,
       });
 
-      if (!ingressOk && decided.effect === 'privilege') {
-        const error = new Error('The audit log could not be written for a privilege action.');
+      if (!ingressOk && named.effect === 'privilege') {
+        const error = new Error(AUDIT_UNAVAILABLE.reason);
         error.code = 'AUDIT_UNAVAILABLE';
         throw error;
       }
 
-      const startedAt = Date.now();
-      try {
-        const value = await execute();
-        const s = succeeded(value);
-        result(context, {
-          tool: decided.tool,
-          ok: s.ok,
-          exitCode: s.exitCode,
-          durationMs: Date.now() - startedAt,
-        });
-        return value;
-      } catch (error) {
-        const f = failed(error);
-        result(context, {
-          tool: decided.tool,
-          ok: f.ok,
-          exitCode: f.exitCode,
-          errorCode: f.errorCode,
-          durationMs: Date.now() - startedAt,
-        });
-        throw error;
-      }
+      return finish({ context, action: named, execute });
     });
   },
 };

@@ -1,7 +1,13 @@
 /**
- * Result shapes shared by the agent and human runners.
+ * Result shapes and the "run the work, then record how it ended" step shared by
+ * both runners.
+ *
+ * The shared `finish()` is the point: if a result field is ever added, it is
+ * added once here instead of in two near-identical try/catch blocks that will
+ * drift apart.
  */
 const { policyDenialResult } = require('../policy/denial');
+const trail = require('./audit');
 
 function denied(action, verdict) {
   return policyDenialResult(action, verdict);
@@ -29,4 +35,33 @@ function failed(error) {
   };
 }
 
-module.exports = { denied, succeeded, failed };
+/**
+ * Execute the work and write exactly one result entry, whatever happens.
+ * Re-throws on failure so the caller keeps its own error handling.
+ */
+async function finish({ context, action, execute }) {
+  const startedAt = Date.now();
+  try {
+    const value = await execute();
+    const outcome = succeeded(value);
+    trail.result(context, {
+      tool: action.tool,
+      ok: outcome.ok,
+      exitCode: outcome.exitCode,
+      durationMs: Date.now() - startedAt,
+    });
+    return value;
+  } catch (error) {
+    const outcome = failed(error);
+    trail.result(context, {
+      tool: action.tool,
+      ok: outcome.ok,
+      exitCode: outcome.exitCode,
+      errorCode: outcome.errorCode,
+      durationMs: Date.now() - startedAt,
+    });
+    throw error;
+  }
+}
+
+module.exports = { denied, succeeded, failed, finish };

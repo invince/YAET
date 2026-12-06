@@ -198,3 +198,23 @@ describe('toolRunner: cross-layer correlation', () => {
     }
   });
 });
+
+describe('result entries do not drift between the two runners', () => {
+  it('agent and human result entries carry the same field set', async () => {
+    await runTool({ name: 'yaet_profiles', args: {}, source: 'mcp', execute: async () => ({ ok: true }) });
+
+    const humanContext = createContext({ source: 'ipc', actor: { kind: 'user' }, toolName: 'known-hosts.list' });
+    await humanExecution.run({
+      action: { tool: 'known-hosts.list' },
+      args: {},
+      context: humanContext,
+      execute: async () => ({ ok: true }),
+    });
+
+    const results = readEntries().filter((e) => e.phase === 'result');
+    assert.equal(results.length, 2);
+    const keys = (entry) => Object.keys(entry).sort();
+    assert.deepEqual(keys(results[0]), keys(results[1]));
+    for (const entry of results) assert.equal(entry.ok, true);
+  });
+});
