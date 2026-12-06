@@ -3,10 +3,18 @@ services:
   # so the containers must publish their ports on loopback.
   #
   #   docker compose -f test/integration/docker-compose.yml \
-  #                  -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp
-  #   npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts
+  #                  -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp sshd
+  #   npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts test/e2e/_18_ssh_tab.spec.ts
   #   docker compose -f test/integration/docker-compose.yml \
   #                  -f test/integration/docker-compose.e2e.yml down -v
+  #
+  # sshd is published for _18_ssh_tab.spec.ts: the Electron app dials it from
+  # the host. Loopback only — a bare 2222:22 would expose a password-auth test
+  # box to the LAN.
+  sshd:
+    ports:
+      - "127.0.0.1:2222:22"
+
   vnc:
     ports:
       - "127.0.0.1:15900:5900"

@@ -16,7 +16,7 @@ green suite mean nothing.
 | File | Role |
 | --- | --- |
 | `test/integration/docker-compose.yml` | base stack: `sshd`, `ftp`, `samba`, `telnetd`, `vnc`, `rdp`, `test`; named volumes `ssh-keys`, `ssh-authkeys`, `fe-data` |
-| `test/integration/docker-compose.e2e.yml` | overlay for the manual desktop e2e: publishes `vnc` 15900 and `rdp` 13389 on loopback |
+| `test/integration/docker-compose.e2e.yml` | overlay for the manual desktop e2e: publishes `vnc` 15900, `rdp` 13389 and `sshd` 2222 on loopback |
 | `test/integration/docker-compose.host.yml` | overlay for `test:integration:host`: publishes `127.0.0.1:2222:22` and swaps the two SSH volumes for bind mounts |
 | `test/integration/docker/sshd.Dockerfile` | `alpine:3.20` + `openssh` (OpenSSH 9.7p1). One user: `tester`, uid 1000 |
 | `test/integration/docker/sshd-entrypoint.sh` | generates the ed25519 host key once into `/keys`, writes `sshd_config.integration` at start-up, then `exec /usr/sbin/sshd -D -e` |
@@ -58,6 +58,11 @@ npm run test:integration:down     # down -v (named volumes only)
 npm run test:e2e:desktop:up       # vnc (x11vnc) + rdp (xrdp, real PAM login)
 npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts
 npm run test:e2e:desktop:down
+
+# SSH tab e2e (real sshd on 127.0.0.1:2222, tester/tester):
+npm run test:e2e:ssh:up
+YAET_E2E_SSH_CONTAINER=1 xvfb-run npx playwright test test/e2e/_18_ssh_tab.spec.ts
+npm run test:e2e:ssh:down
 ```
 
 Expected, from the last verified runs on this machine (arm64, Docker 29.6.2,

@@ -7,7 +7,7 @@
 **Runs on every push / PR to `master`** (`.github/workflows/e2e.yml`) and by hand
 (`workflow_dispatch`, any ref that carries the workflow file). Locally: `npm run test:e2e`.
 
-Current scale — **173 cases in 20 spec files** (`npx playwright test --list`). Last full
+Current scale — **175 cases in 21 spec files** (`npx playwright test --list`). Last full
 run on `master-2027` (`03337a1`): **170 passed · 1 flaky · 2 skipped · 0 failed**.
 
 ---
@@ -36,6 +36,7 @@ run on `master-2027` (`03337a1`): **170 passed · 1 flaky · 2 skipped · 0 fail
 | `_15_profile_form_refactor.spec.ts` | 3 | Profile form after the refactor (fields, validation) |
 | `_16_plugin_terminal.spec.ts` | 1 | External plugin terminal tab and its error surface |
 | `_17_remote_desktop.spec.ts` | 2 | VNC via x11vnc and RDP via xrdp — **needs containers, gated** (see §2) |
+| `_18_ssh_tab.spec.ts` | 2 | SSH tab against real sshd: prompt renders, random marker round-trips, 4–8 KiB paste is byte-identical — **needs container, gated** (see §2) |
 
 ## 2. Gating rule: anything that needs a real server
 
@@ -54,6 +55,19 @@ docker compose -f test/integration/docker-compose.yml \
 
 Without the flag the two cases report `skipped`, not `failed`. Verify the gate itself
 when you touch it: no flag → `2 skipped`; flag on with no containers → `2 failed`.
+
+The SSH tab spec (`_18`) follows the same rule with its own flag and container:
+
+```bash
+npm run test:e2e:ssh:up   # sshd published on 127.0.0.1:2222
+YAET_E2E_SSH_CONTAINER=1 xvfb-run npx playwright test test/e2e/_18_ssh_tab.spec.ts
+npm run test:e2e:ssh:down
+```
+
+It reads the container host key and pins it through `known-hosts.add`, so the
+connection exercises the real fail-closed host-key path instead of trusting on
+first use. Mutation check (DoD of #284): revert the pluginHost `createRoutes`
+fix and both cases must go red (the tab renders but never shows output).
 
 ## 3. Known flaky cases (retry-covered, tracked, not ignored)
 
