@@ -162,7 +162,7 @@ const { initConfigFilesIpcHandler } = require('../../adapter/ipc/configFiles');
 const { initTerminalIpcHandler } = require('../../adapter/ipc/terminal/terminalHandler');
 const { initCloudIpcHandler } = require('../../adapter/ipc/cloud');
 const { initSettingBackupIpcHandler } = require('../../adapter/ipc/settingBackup');
-const { initSecurityIpcHandler, decrypt } = require('../../adapter/ipc/security');
+const { initSecurityIpcHandler, decrypt, encrypt } = require('../../adapter/ipc/security');
 const { initClipboard } = require('../../adapter/ipc/clipboard');
 const { initCustomSessionHandler } = require("../../adapter/ipc/customSession");
 
@@ -220,6 +220,7 @@ const { ApprovalQueue } = require("../../runtime/policy/approvalQueue");
 const { GrantStore } = require("../../runtime/policy/grants");
 const { PolicyStore } = require("../../runtime/policy/policyConfig");
 const { getAppConfigPath, getKeytarIdentity } = require("../../runtime/services/envConfig");
+const { loadMigrated } = require("../../runtime/ops/config");
 const { createElectronPlatform } = require("./platform/electron");
 
 const logPath = path.join(app.getPath('userData'), 'logs/main.log');
@@ -341,7 +342,11 @@ app.on('ready', () => {
   });
 
   // Ensure `load` runs on every page reload
-  mainWindow.webContents.on('did-finish-load', () => {
+  mainWindow.webContents.on('did-finish-load', async () => {
+    // Upgrade on-disk schemas before anything reads them. Idempotent: a file
+    // already at CONFIG_SCHEMA_VERSION is left untouched.
+    await migrateConfigsOnStartup();
+
     configService.load(PROFILES_JSON, true)
       .then(r => { mainWindow.webContents.send("profiles.loaded", r); log.info(PROFILES_JSON + " loaded, event sent"); })
       .catch(log.error);
@@ -559,6 +564,35 @@ process.on('uncaughtException', (error) => {
 
 
 
+
+/**
+ * Bring every config file up to the current schema version before the first
+ * read of this launch (§4). Plaintext stores migrate in place; encrypted ones
+ * are decrypted, migrated and re-encrypted through the same master key.
+ * Failures are logged and skipped — a broken file must not stop the app from
+ * booting, and a file that cannot be decrypted is left byte-for-byte alone.
+ */
+async function migrateConfigsOnStartup() {
+  try {
+    await loadMigrated(configService, SETTINGS_JSON, { log });
+  } catch (err) {
+    log.warn(`settings.json: schema migration skipped (${err.message})`);
+  }
+
+  const keyring = platform ? platform.keyring : undefined;
+  for (const file of [PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON]) {
+    try {
+      await loadMigrated(configService, file, {
+        encrypted: true,
+        decrypt: (ciphertext) => decrypt(ciphertext, keyring),
+        encrypt: (plaintext) => encrypt(plaintext, keyring),
+        log,
+      });
+    } catch (err) {
+      log.warn(`${file}: schema migration skipped (${err.message})`);
+    }
+  }
+}
 
 function reloadSecrets() {
   return configService.load(SECRETS_JSON, true)

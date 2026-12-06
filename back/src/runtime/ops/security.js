@@ -2,7 +2,7 @@
  * Security ops — master-key lifecycle and re-encryption, shared by IPC and CLI.
  * The key never leaves this layer; callers only get boolean/structured results.
  */
-const CryptoJS = require('crypto-js');
+const { encryptString, decryptString } = require('../services/cipherFormat');
 const {
   PROFILES_JSON,
   SECRETS_JSON,
@@ -81,8 +81,7 @@ function createSecurityOps({ log, securityService, configService }) {
       try {
         const ct = await configService.load(file, true);
         if (ct === undefined) continue;
-        const bytes = CryptoJS.AES.decrypt(ct, oldKey);
-        const json = bytes.toString(CryptoJS.enc.Utf8);
+        const json = decryptString(ct, oldKey);
         if (!json) {
           log.error(`masterkey.change: ${file} failed to decrypt with old key; aborting.`);
           return { ok: false, reason: 'decrypt-failed', file };
@@ -98,7 +97,7 @@ function createSecurityOps({ log, securityService, configService }) {
     for (const file of ENCRYPTED_FILES) {
       const json = plain[file];
       if (json === undefined) continue;
-      const reEncrypted = CryptoJS.AES.encrypt(json, newPassword).toString();
+      const reEncrypted = encryptString(json, newPassword);
       await configService.save(file, reEncrypted, true);
     }
 
@@ -112,14 +111,13 @@ function createSecurityOps({ log, securityService, configService }) {
     const json = typeof plaintext === 'string'
       ? plaintext
       : JSON.stringify(serializeForEncrypt(plaintext), null, 2);
-    return CryptoJS.AES.encrypt(json, key).toString();
+    return encryptString(json, key);
   }
 
   async function decrypt(ciphertext) {
     const key = await securityService.get();
     if (!key) throw new Error('Master key not set');
-    const bytes = CryptoJS.AES.decrypt(ciphertext, key);
-    return bytes.toString(CryptoJS.enc.Utf8);
+    return decryptString(ciphertext, key);
   }
 
   return { save, exists, remove, match, change, encrypt, decrypt };

@@ -7,8 +7,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const CryptoJS = require('crypto-js');
 const { getAppConfigPath } = require('../services/envConfig');
+const { decryptString } = require('../services/cipherFormat');
 
 const PLAINTEXT_PASSWORD_ENV = 'YAET_MCP_ALLOW_PLAINTEXT';
 
@@ -23,7 +23,7 @@ async function decryptFile(filename, getMasterKey) {
   const file = path.join(getAppConfigPath(), filename);
   const raw = fs.readFileSync(file, 'utf8');
   const masterKey = await getMasterKey();
-  const dec = CryptoJS.AES.decrypt(raw, masterKey).toString(CryptoJS.enc.Utf8);
+  const dec = decryptString(raw, masterKey);
   if (!dec) throw new Error(`Failed to decrypt ${filename} (wrong master key?)`);
   return JSON.parse(dec);
 }

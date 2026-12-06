@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { ConfigService, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../runtime/services/configService");
+const { stampSchemaVersion } = require("../../runtime/ops/config");
 
 function initConfigFilesIpcHandler(log, mainWindow, reloadProxies, reloadSecrets, onSettingsSaved) {
   const configService = new ConfigService(log);
@@ -16,9 +17,10 @@ function initConfigFilesIpcHandler(log, mainWindow, reloadProxies, reloadSecrets
   });
 
   ipcMain.on('settings.save', (event, obj) => {
-    configService.save(SETTINGS_JSON, obj.data, false)
+    const stamped = stampSchemaVersion(obj.data);
+    configService.save(SETTINGS_JSON, stamped, false)
       .then(() => {
-        if (onSettingsSaved) onSettingsSaved(obj.data);
+        if (onSettingsSaved) onSettingsSaved(stamped);
       })
       .then(() => {
         log.info('Setting saved successfully!');

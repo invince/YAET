@@ -1,7 +1,8 @@
 const { ipcMain } = require('electron');
-const { SecurityService, decrypt } = require('../../runtime/services/secretService');
+const { SecurityService, decrypt, encrypt } = require('../../runtime/services/secretService');
 const { ConfigService } = require('../../runtime/services/configService');
 const { createSecurityOps } = require('../../runtime/ops/security');
+const { stampEncryptedPayload } = require('../../runtime/ops/config');
 
 function initSecurityIpcHandler(log, platform) {
   const securityService = new SecurityService(log, platform ? platform.keyring : undefined);
@@ -36,9 +37,9 @@ function initSecurityIpcHandler(log, platform) {
 
   // ── Crypto operations (key never leaves main process) ────────────────────
 
-  ipcMain.handle('crypto.encrypt', async (_event, plaintext) => ops.encrypt(plaintext));
+  ipcMain.handle('crypto.encrypt', async (_event, plaintext) => ops.encrypt(stampEncryptedPayload(plaintext)));
 
   ipcMain.handle('crypto.decrypt', async (_event, ciphertext) => ops.decrypt(ciphertext));
 }
 
-module.exports = { initSecurityIpcHandler, decrypt };
+module.exports = { initSecurityIpcHandler, decrypt, encrypt };

@@ -95,6 +95,23 @@ class ConfigService {
     this.log.info(`JSON ${jsonFileName} written successfully.`);
   }
 
+  /**
+   * Keep a copy of a file right before a schema migration overwrites it:
+   * `<file>.bak-schema-<fromVersion>`. Unlike `.bak` (one generation, rotated
+   * by every save) this survives the write-back and is named for the shape it
+   * holds, so a bad migration can be diagnosed or rolled back by hand.
+   */
+  async backupBeforeMigration(jsonFileName, fromVersion) {
+    const target = path.join(this.configPath, jsonFileName);
+    const bak = `${target}.bak-schema-${fromVersion}`;
+    try {
+      if (fs.existsSync(target)) await fs.promises.copyFile(target, bak);
+    } catch (err) {
+      this.log.warn(`Could not write schema backup ${path.basename(bak)}: ${err.message}`);
+    }
+    return bak;
+  }
+
   updateManifest(newConfigSaved) {
     if (!newConfigSaved) {
       this.log.warn('Empty name to update into manifest');

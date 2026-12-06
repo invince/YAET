@@ -10,8 +10,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const CryptoJS = require('crypto-js');
 const { getAppConfigPath } = require('../../../runtime/services/envConfig');
+const { decryptString } = require('../../../runtime/services/cipherFormat');
 const { resolveMasterKeyWithSource } = require('../../../runtime/credentials/masterKey');
 
 function defaultKeyFile() {
@@ -74,7 +74,7 @@ function promptLine(query, hidden) {
 /** Decrypt probe: returns parsed JSON or throws. */
 function tryDecryptFile(jsonPath, key) {
   const raw = fs.readFileSync(jsonPath, 'utf8');
-  const dec = CryptoJS.AES.decrypt(raw, key).toString(CryptoJS.enc.Utf8);
+  const dec = decryptString(raw, key);
   if (!dec) throw new Error(`decrypt failed (wrong key?)`);
   return JSON.parse(dec);
 }

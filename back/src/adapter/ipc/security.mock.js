@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron');
-const CryptoJS = require("crypto-js");
+const { encryptString, decryptString } = require("../../runtime/services/cipherFormat");
 const { ConfigService, PROFILES_JSON, SECRETS_JSON, PROXIES_JSON, CLOUD_JSON } = require("../../runtime/services/configService");
 
 const mockStore = new Map();
@@ -76,8 +76,7 @@ function initSecurityIpcHandler(log) {
       try {
         const ct = await configService.load(file, true);
         if (ct === undefined) continue;
-        const bytes = CryptoJS.AES.decrypt(ct, oldKey);
-        const json = bytes.toString(CryptoJS.enc.Utf8);
+        const json = decryptString(ct, oldKey);
         if (!json) {
           log.error(`masterkey.change (mock): ${file} failed to decrypt; aborting.`);
           return { ok: false, reason: 'decrypt-failed', file };
@@ -93,7 +92,7 @@ function initSecurityIpcHandler(log) {
     for (const file of encryptedFiles) {
       const json = plain[file];
       if (json === undefined) continue;
-      await configService.save(file, CryptoJS.AES.encrypt(json, newPassword).toString(), true);
+      await configService.save(file, encryptString(json, newPassword), true);
     }
     _event.sender.send('masterkey-changed');
     return { ok: true };
@@ -103,14 +102,13 @@ function initSecurityIpcHandler(log) {
     const key = mockStore.get('masterkey');
     if (!key) throw new Error('Master key not set');
     const json = typeof plaintext === 'string' ? plaintext : JSON.stringify(serializeForEncrypt(plaintext), null, 2);
-    return CryptoJS.AES.encrypt(json, key).toString();
+    return encryptString(json, key);
   });
 
   ipcMain.handle('crypto.decrypt', async (_event, ciphertext) => {
     const key = mockStore.get('masterkey');
     if (!key) throw new Error('Master key not set');
-    const bytes = CryptoJS.AES.decrypt(ciphertext, key);
-    return bytes.toString(CryptoJS.enc.Utf8);
+    return decryptString(ciphertext, key);
   });
 }
 
@@ -119,8 +117,7 @@ function decrypt(data) {
   if (!password) {
     return Promise.reject(new Error('Master key not found'));
   }
-  const bytes = CryptoJS.AES.decrypt(data, password);
-  return Promise.resolve(bytes.toString(CryptoJS.enc.Utf8));
+  return Promise.resolve(decryptString(data, password));
 }
 
 module.exports = { initSecurityIpcHandler, decrypt };

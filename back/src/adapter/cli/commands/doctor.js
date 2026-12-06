@@ -19,7 +19,6 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const CryptoJS = require('crypto-js');
 const { getAppConfigPath } = require('../../../runtime/services/envConfig');
 const { resolveMasterKeyWithSource } = require('../../../runtime/credentials/masterKey');
 
@@ -111,7 +110,7 @@ async function runDoctor(argv) {
     if (!fs.existsSync(p)) { warn(`${f} missing`); continue; }
     try {
       const raw = fs.readFileSync(p, 'utf8');
-      const dec = CryptoJS.AES.decrypt(raw, key).toString(CryptoJS.enc.Utf8);
+      const dec = decryptString(raw, key);
       if (!dec) throw new Error('decrypt failed (wrong master key?)');
       JSON.parse(dec);
       ok(`${f} decrypts`);
@@ -124,7 +123,7 @@ async function runDoctor(argv) {
   if (fs.existsSync(cloudPath)) {
     try {
       const raw = fs.readFileSync(cloudPath, 'utf8');
-      const dec = CryptoJS.AES.decrypt(raw, key).toString(CryptoJS.enc.Utf8);
+      const dec = decryptString(raw, key);
       const cloud = JSON.parse(dec);
       if (cloud && cloud.url) ok('cloud.json holds a sync URL');
       else fail('cloud.json has no url — configure cloud sync in the GUI');
