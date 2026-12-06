@@ -31,6 +31,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Privilege classification is single-sourced in `runtime/policy/action.js`
   (`TOOL_VERBS` + `ENTRY_VERBS`); trusting a host key is now `privilege`.
 - `withPolicy` removed.
+- **One approval queue for every surface.** `runtime/policy/approvalQueue.js`
+  holds the only pending table, the only timeout and the only event model; the
+  AI chat's `ApprovalManager` pending map, `tunnelService`'s trusted-source
+  table and `adapter/ipc/tunnels`' local map are gone. `ask` with no UI, a
+  backgrounded window, a full queue or an aborted request denies immediately
+  (fail-closed) instead of waiting on a timer nobody can answer.
+- **BREAKING — the agent surface no longer accepts manual credentials.** The
+  shared MCP/ACP tools (`ssh_execute`, `ssh_sudo_execute`, `scp_*`,
+  `session_attach`, `yaet_known_hosts`) take `profileId` / `profileName` only;
+  `host`, `port`, `username`, `password`, `privateKey` are gone from their
+  schemas *and* rejected at runtime with `MANUAL_CREDENTIALS_FORBIDDEN`. An
+  external MCP client that still passes manual connection fields must be pointed
+  at a YAET profile instead. The human side (GUI, `known-hosts probe/pin`) keeps
+  its manual path — the rule is about who is calling, not about the fields.
+
+### Fixed
+
+- **Host-key failures no longer leak the address.** `SSH host key for
+  203.0.113.9 has changed` handed an agent the remote address it is otherwise
+  never told; both host-key errors now name the profile (with the hop number for
+  jumper legs). The fingerprint stays, `err.details` keeps host/port for the GUI
+  approval modal, and the manual `known-hosts` CLI path is unaffected.
 
 
 ## [8.0.3] - 2026-12-04

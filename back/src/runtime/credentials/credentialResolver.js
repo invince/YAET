@@ -124,6 +124,26 @@ async function findProfileByRef(ref, getMasterKey, options = {}) {
   );
 }
 
+function assertProfileConnectionArgs(args) {
+  for (const field of ['host', 'port', 'username', 'password', 'privateKey']) {
+    if (Object.hasOwn(args, field)) {
+      const error = new Error('Manual SSH connection fields are not allowed; use profileId or profileName.');
+      error.code = 'MANUAL_CREDENTIALS_FORBIDDEN';
+      throw error;
+    }
+  }
+}
+
+async function resolveAgentProfileConfig(args, getMasterKey) {
+  assertProfileConnectionArgs(args);
+  if (!args.profileId && !args.profileName) {
+    const error = new Error('Provide profileId or profileName.');
+    error.code = 'PROFILE_REQUIRED';
+    throw error;
+  }
+  return resolveConfig(args, getMasterKey);
+}
+
 async function resolveConfig(args, getMasterKey) {
   const profileRef = args.profileId || args.profileName;
   if (profileRef) {
@@ -197,4 +217,4 @@ async function listSSHProfiles(getMasterKey) {
     }));
 }
 
-module.exports = { resolveConfig, listSSHProfiles, findProfileByRef, findProfileByName, isSSHProfile };
+module.exports = { resolveConfig, resolveAgentProfileConfig, assertProfileConnectionArgs, listSSHProfiles, findProfileByRef, findProfileByName, isSSHProfile };

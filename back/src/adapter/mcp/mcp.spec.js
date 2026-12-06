@@ -355,6 +355,10 @@ describe('MCP exec tool contract', () => {
 });
 
 describe('MCP session_attach tool contract', () => {
+  // Session semantics, not credential resolution: the tools take a profile and
+  // the resolver is injected (same seam as getExplorer in the SCP suite).
+  const ptyProfile = async () => ({ profileId: 'p-pty', host: '127.0.0.1', port: 22, username: 'root' });
+
   function fakeTerminal(initialOutput = 'remote $ ', responses = {}) {
     const session = new EventEmitter();
     session._connected = true;
@@ -406,9 +410,10 @@ describe('MCP session_attach tool contract', () => {
     const h = handlers(createSessionAttachTools({
       createSshSession: () => pty,
       createLocalSession: () => pty,
+      resolveSshConfig: ptyProfile,
     }));
 
-    const started = await h.session_attach({ host: '127.0.0.1', username: 'root', waitSeconds: 0.2, idleMs: 10 });
+    const started = await h.session_attach({ profileId: 'p-pty', waitSeconds: 0.2, idleMs: 10 });
     assert.equal(started.ok, true);
     assert.match(started.sessionId, /^ssh-/);
     assert.equal(started.running, true);
@@ -487,9 +492,9 @@ describe('MCP session_attach tool contract', () => {
       },
       close: async () => {},
     };
-    const h = handlers(createSessionAttachTools({ createSshSession: () => session }));
+    const h = handlers(createSessionAttachTools({ createSshSession: () => session, resolveSshConfig: ptyProfile }));
 
-    const failed = await h.session_attach({ host: '127.0.0.1', username: 'root' });
+    const failed = await h.session_attach({ profileId: 'p-pty' });
     assert.equal(failed.ok, false);
     assert.equal(failed.code, 'HOST_KEY_UNKNOWN');
     assert.match(failed.error, /host key/i);
@@ -498,7 +503,7 @@ describe('MCP session_attach tool contract', () => {
 
   it('rejects unsupported session targets', async () => {
     const h = handlers(createSessionAttachTools());
-    const failed = await h.session_attach({ target: 'ftp', host: '127.0.0.1', username: 'root' });
+    const failed = await h.session_attach({ target: 'ftp', profileId: 'p-pty' });
     assert.equal(failed.ok, false);
     assert.equal(failed.code, 'TARGET_INVALID');
   });
@@ -684,7 +689,7 @@ describe('MCP SSH profile resolution', () => {
     }
   });
 
-  it('ssh_execute rejects manual plaintext password as a tool error', async () => {
+  it('ssh_execute rejects manual connection fields as a tool error', async () => {
     const res = await makeServer(fakeSessionWithSudo({
       stdout: '', stderr: '', exitCode: 0,
     })).handleRequest({
@@ -693,8 +698,10 @@ describe('MCP SSH profile resolution', () => {
       params: { name: 'ssh_execute', arguments: { host: '10.0.0.9', username: 'root', password: 'secret', command: 'ls' } },
     });
     assert.equal(res.result.isError, true);
-    assert.equal(res.result.structuredContent.code, 'PLAINTEXT_PASSWORD_FORBIDDEN');
-    assert.match(res.result.content[0].text, /profileName/);
+    assert.equal(res.result.structuredContent.code, 'MANUAL_CREDENTIALS_FORBIDDEN');
+    assert.match(res.result.content[0].text, /profileId|profileName/);
+    // #274: the rejection must not hand the caller back the address it passed in
+    assert.doesNotMatch(res.result.content[0].text, /10\.0\.0\.9/);
   });
 });
 
@@ -818,7 +825,14 @@ describe('MCP known_hosts tool', () => {
 
 describe('MCP SCP tool contract', () => {
   let prevHome;
-  const manual = { host: 'example.com', username: 'tester' };
+  const profile = { profileId: 'p-scp' };
+  // Explorer is injected, so these cases exercise transfer semantics rather than
+  // credential resolution; the profile rule itself is asserted below.
+  const scpTools = (factory = () => fakeExplorer()) => createSCPTools(
+    async () => MASTER_KEY,
+    undefined,
+    { getExplorer: async () => factory() },
+  );
 
   beforeEach(() => {
     prevHome = process.env.YAET_HOME;
@@ -974,7 +988,7 @@ describe('MCP SCP tool contract', () => {
   }
 
   it('SCP tools expose profileId', () => {
-    const tools = createSCPTools(async () => MASTER_KEY, () => fakeExplorer());
+    const tools = scpTools(() => fakeExplorer());
     for (const entry of tools) {
       assert.equal(entry.inputSchema.properties.profileId.type, 'string');
       assert.match(entry.description, /profileId/);
@@ -1001,6 +1015,8 @@ describe('MCP SCP tool contract', () => {
   it('default wiring (no injected factory) does not throw on construction', async () => {
     // Guards the same regression end-to-end: the tool must fail with a transport
     // error, never a TypeError from `new`-less class invocation.
+    // Must use the real factory chain: injecting getExplorer would skip the
+    // ScpFileExplorer construction this regression guard is about.
     const entry = tool(createSCPTools(async () => MASTER_KEY), 'scp_list_files');
     const result = await entry.handler({ profileName: 'nope-does-not-exist', path: '/' }).catch((e) => ({ ok: false, error: e.message }));
     assert.equal(result.ok, false);
@@ -1009,8 +1025,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_list_files defaults to / and returns ok envelope', async () => {
     const explorer = fakeExplorer({ dirs: ['/'], files: { '/hello.txt': 'hi' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_list_files');
-    const result = await entry.handler({ ...manual });
+    const entry = tool(scpTools(() => explorer), 'scp_list_files');
+    const result = await entry.handler({ ...profile });
     assert.equal(result.ok, true);
     assert.equal(result.path, '/');
     assert.equal(result.total, 1);
@@ -1019,8 +1035,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file rejects non-absolute remote paths', async () => {
     const explorer = fakeExplorer();
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: 'tmp/a.txt', content: 'abc' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: 'tmp/a.txt', content: 'abc' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'PATH_NOT_ABSOLUTE');
     assert.match(result.error, /must start with \//);
@@ -1028,8 +1044,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file rejects missing parents before writing', async () => {
     const explorer = fakeExplorer();
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/a.txt', content: 'abc' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/a.txt', content: 'abc' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'PARENT_NOT_FOUND');
     assert.equal(explorer.files.has('/tmp/a.txt'), false);
@@ -1037,8 +1053,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file fails for existing files unless overwrite is true', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/a.txt', content: 'new' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/a.txt', content: 'new' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'FILE_EXISTS');
     assert.equal(result.path, '/tmp/a.txt');
@@ -1051,8 +1067,8 @@ describe('MCP SCP tool contract', () => {
       dirs: ['/', '/tmp'],
       exclusiveRace: ['/tmp/race.txt'],
     });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/race.txt', content: 'new' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/race.txt', content: 'new' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'FILE_EXISTS');
     assert.equal(result.path, '/tmp/race.txt');
@@ -1061,8 +1077,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file overwrites when overwrite is true', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/a.txt', content: 'new', overwrite: true });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/a.txt', content: 'new', overwrite: true });
     assert.deepEqual(result, {
       ok: true,
       path: '/tmp/a.txt',
@@ -1076,8 +1092,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file creates new files and reports bytesWritten', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/新.txt', content: '中文' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/新.txt', content: '中文' });
     assert.equal(result.ok, true);
     assert.equal(result.bytesWritten, 6);
     assert.equal(result.overwritten, false);
@@ -1086,16 +1102,16 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_write_file requires content', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_write_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/a.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_write_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/a.txt' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'CONTENT_REQUIRED');
   });
 
   it('scp_read_file returns byte ranges with ok envelope', async () => {
     const explorer = fakeExplorer({ dirs: ['/'], files: { '/a.txt': 'line-1' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
-    const result = await entry.handler({ ...manual, path: '/a.txt', offset: 0, limit: 3 });
+    const entry = tool(scpTools(() => explorer), 'scp_read_file');
+    const result = await entry.handler({ ...profile, path: '/a.txt', offset: 0, limit: 3 });
     assert.equal(result.ok, true);
     assert.equal(result.content, 'lin');
     assert.equal(result.bytesRead, 3);
@@ -1106,8 +1122,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_read_file detects a NUL byte before the requested offset', async () => {
     const explorer = fakeExplorer({ dirs: ['/'], files: { '/b.bin': '\0abcdef' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
-    const result = await entry.handler({ ...manual, path: '/b.bin', offset: 1, limit: 3 });
+    const entry = tool(scpTools(() => explorer), 'scp_read_file');
+    const result = await entry.handler({ ...profile, path: '/b.bin', offset: 1, limit: 3 });
     assert.equal(result.ok, true);
     assert.equal(result.binary, true);
     assert.equal(result.content, undefined);
@@ -1115,20 +1131,20 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_read_file rejects missing files and directories with structured failures', async () => {
     const explorer = fakeExplorer({ dirs: ['/tmp'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_read_file');
-    const missing = await entry.handler({ ...manual, path: '/tmp/a.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_read_file');
+    const missing = await entry.handler({ ...profile, path: '/tmp/a.txt' });
     assert.equal(missing.ok, false);
     assert.equal(missing.code, 'PATH_NOT_FOUND');
 
-    const directory = await entry.handler({ ...manual, path: '/tmp' });
+    const directory = await entry.handler({ ...profile, path: '/tmp' });
     assert.equal(directory.ok, false);
     assert.equal(directory.code, 'PATH_IS_DIRECTORY');
   });
 
   it('scp_delete_file deletes full remote paths and returns metadata', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
-    const result = await entry.handler({ ...manual, path: '/tmp/a.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_delete_file');
+    const result = await entry.handler({ ...profile, path: '/tmp/a.txt' });
     assert.deepEqual(result, {
       ok: true,
       deleted: { path: '/tmp/a.txt', parent: '/tmp', name: 'a.txt' },
@@ -1138,8 +1154,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_delete_file supports legacy directory plus name calls', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
-    const result = await entry.handler({ ...manual, path: '/tmp', name: 'a.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_delete_file');
+    const result = await entry.handler({ ...profile, path: '/tmp', name: 'a.txt' });
     assert.equal(result.ok, true);
     assert.equal(result.deleted.path, '/tmp/a.txt');
     assert.equal(explorer.files.has('/tmp/a.txt'), false);
@@ -1147,9 +1163,9 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_delete_file rejects traversal in the legacy name field', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
+    const entry = tool(scpTools(() => explorer), 'scp_delete_file');
     for (const name of ['../etc/passwd', '..', '.', 'a/b', 'a\\b']) {
-      const result = await entry.handler({ ...manual, path: '/tmp', name });
+      const result = await entry.handler({ ...profile, path: '/tmp', name });
       assert.equal(result.ok, false, `name ${JSON.stringify(name)} must be rejected`);
       assert.equal(result.code, 'NAME_INVALID');
     }
@@ -1158,20 +1174,20 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_delete_file rejects missing files and directories', async () => {
     const explorer = fakeExplorer({ dirs: ['/tmp'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_delete_file');
-    const missing = await entry.handler({ ...manual, path: '/tmp/a.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_delete_file');
+    const missing = await entry.handler({ ...profile, path: '/tmp/a.txt' });
     assert.equal(missing.ok, false);
     assert.equal(missing.code, 'PATH_NOT_FOUND');
 
-    const directory = await entry.handler({ ...manual, path: '/tmp' });
+    const directory = await entry.handler({ ...profile, path: '/tmp' });
     assert.equal(directory.ok, false);
     assert.equal(directory.code, 'PATH_IS_DIRECTORY');
   });
 
   it('scp_stat returns structured file metadata', async () => {
     const explorer = fakeExplorer({ dirs: ['/'], files: { '/hello.txt': 'hi' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_stat');
-    const result = await entry.handler({ ...manual, path: '/hello.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_stat');
+    const result = await entry.handler({ ...profile, path: '/hello.txt' });
     assert.equal(result.ok, true);
     assert.equal(result.file.path, '/hello.txt');
     assert.equal(result.file.type, 'file');
@@ -1183,8 +1199,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_stat rejects missing paths with PATH_NOT_FOUND', async () => {
     const explorer = fakeExplorer();
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_stat');
-    const result = await entry.handler({ ...manual, path: '/missing.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_stat');
+    const result = await entry.handler({ ...profile, path: '/missing.txt' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'PATH_NOT_FOUND');
     assert.equal(result.path, '/missing.txt');
@@ -1192,8 +1208,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_rename moves files and directories with newName or target', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp', '/etc'], files: { '/tmp/a.txt': 'old' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_rename');
-    const result = await entry.handler({ ...manual, source: '/tmp/a.txt', newName: 'b.txt' });
+    const entry = tool(scpTools(() => explorer), 'scp_rename');
+    const result = await entry.handler({ ...profile, source: '/tmp/a.txt', newName: 'b.txt' });
     assert.deepEqual(result, {
       ok: true,
       source: '/tmp/a.txt',
@@ -1205,7 +1221,7 @@ describe('MCP SCP tool contract', () => {
     assert.equal(explorer.files.get('/tmp/b.txt'), 'old');
     assert.equal(explorer.files.has('/tmp/a.txt'), false);
 
-    const moved = await entry.handler({ ...manual, source: '/tmp/b.txt', target: '/etc/c.txt' });
+    const moved = await entry.handler({ ...profile, source: '/tmp/b.txt', target: '/etc/c.txt' });
     assert.equal(moved.ok, true);
     assert.equal(moved.target, '/etc/c.txt');
     assert.equal(moved.movedAcrossDirectories, true);
@@ -1214,17 +1230,17 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_rename rejects invalid target inputs and existing targets', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/a.txt': 'old', '/tmp/b.txt': 'target' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_rename');
+    const entry = tool(scpTools(() => explorer), 'scp_rename');
 
-    const same = await entry.handler({ ...manual, source: '/tmp/a.txt', target: '/tmp/a.txt' });
+    const same = await entry.handler({ ...profile, source: '/tmp/a.txt', target: '/tmp/a.txt' });
     assert.equal(same.ok, false);
     assert.equal(same.code, 'TARGET_SAME_AS_SOURCE');
 
-    const invalidName = await entry.handler({ ...manual, source: '/tmp/a.txt', newName: 'nested/b.txt' });
+    const invalidName = await entry.handler({ ...profile, source: '/tmp/a.txt', newName: 'nested/b.txt' });
     assert.equal(invalidName.ok, false);
     assert.equal(invalidName.code, 'NAME_INVALID');
 
-    const targetExists = await entry.handler({ ...manual, source: '/tmp/a.txt', newName: 'b.txt' });
+    const targetExists = await entry.handler({ ...profile, source: '/tmp/a.txt', newName: 'b.txt' });
     assert.equal(targetExists.ok, false);
     assert.equal(targetExists.code, 'TARGET_EXISTS');
     assert.match(targetExists.hint, /does not overwrite/);
@@ -1232,8 +1248,8 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_mkdir creates nested directories and is idempotent', async () => {
     const explorer = fakeExplorer({ dirs: ['/'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_mkdir');
-    const created = await entry.handler({ ...manual, path: '/tmp/deep/dir' });
+    const entry = tool(scpTools(() => explorer), 'scp_mkdir');
+    const created = await entry.handler({ ...profile, path: '/tmp/deep/dir' });
     assert.deepEqual(created, {
       ok: true,
       path: '/tmp/deep/dir',
@@ -1244,20 +1260,20 @@ describe('MCP SCP tool contract', () => {
     assert.ok(explorer.dirs.has('/tmp'));
     assert.ok(explorer.dirs.has('/tmp/deep'));
 
-    const again = await entry.handler({ ...manual, path: '/tmp/deep/dir' });
+    const again = await entry.handler({ ...profile, path: '/tmp/deep/dir' });
     assert.equal(again.ok, true);
     assert.equal(again.created, false);
   });
 
   it('scp_mkdir rejects root and reports mkdir failures structurally', async () => {
     const explorer = fakeExplorer({ dirs: ['/'], files: { '/tmp': 'blocker' } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_mkdir');
+    const entry = tool(scpTools(() => explorer), 'scp_mkdir');
 
-    const root = await entry.handler({ ...manual, path: '/' });
+    const root = await entry.handler({ ...profile, path: '/' });
     assert.equal(root.ok, false);
     assert.equal(root.code, 'PATH_IS_ROOT');
 
-    const blocked = await entry.handler({ ...manual, path: '/tmp/deep' });
+    const blocked = await entry.handler({ ...profile, path: '/tmp/deep' });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.code, 'MKDIR_FAILED');
     assert.match(blocked.hint, /not a directory/);
@@ -1265,15 +1281,15 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_chmod applies whitelisted modes and rejects unsafe modes', async () => {
     const explorer = fakeExplorer({ dirs: ['/', '/tmp'], files: { '/tmp/script.sh': 'run' }, modes: { '/tmp/script.sh': 0o755 } });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_chmod');
+    const entry = tool(scpTools(() => explorer), 'scp_chmod');
 
-    const applied = await entry.handler({ ...manual, path: '/tmp/script.sh', mode: '0600' });
+    const applied = await entry.handler({ ...profile, path: '/tmp/script.sh', mode: '0600' });
     assert.equal(applied.ok, true);
     assert.equal(applied.mode, '600');
     assert.equal(explorer.modes.get('/tmp/script.sh'), 0o600);
     assert.equal(applied.file.mode, 0o600);
 
-    const unsafe = await entry.handler({ ...manual, path: '/tmp/script.sh', mode: '777' });
+    const unsafe = await entry.handler({ ...profile, path: '/tmp/script.sh', mode: '777' });
     assert.equal(unsafe.ok, false);
     assert.equal(unsafe.code, 'CHMOD_MODE_NOT_ALLOWED');
     assert.deepEqual(unsafe.allowed, [
@@ -1285,17 +1301,17 @@ describe('MCP SCP tool contract', () => {
 
   it('scp_chmod rejects invalid, missing, and missing-mode inputs', async () => {
     const explorer = fakeExplorer({ dirs: ['/'] });
-    const entry = tool(createSCPTools(async () => MASTER_KEY, () => explorer), 'scp_chmod');
+    const entry = tool(scpTools(() => explorer), 'scp_chmod');
 
-    const invalid = await entry.handler({ ...manual, path: '/tmp/a.txt', mode: '888' });
+    const invalid = await entry.handler({ ...profile, path: '/tmp/a.txt', mode: '888' });
     assert.equal(invalid.ok, false);
     assert.equal(invalid.code, 'CHMOD_MODE_INVALID');
 
-    const missingMode = await entry.handler({ ...manual, path: '/tmp/a.txt' });
+    const missingMode = await entry.handler({ ...profile, path: '/tmp/a.txt' });
     assert.equal(missingMode.ok, false);
     assert.equal(missingMode.code, 'MODE_REQUIRED');
 
-    const missingPath = await entry.handler({ ...manual, path: '/missing.txt', mode: '644' });
+    const missingPath = await entry.handler({ ...profile, path: '/missing.txt', mode: '644' });
     assert.equal(missingPath.ok, false);
     assert.equal(missingPath.code, 'PATH_NOT_FOUND');
   });

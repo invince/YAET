@@ -118,17 +118,13 @@ describe('session_attach', () => {
     assert.equal(notDir.code, 'CWD_NOT_DIRECTORY');
   });
 
-  it('infers ssh for manual credentials and returns resolved fields', async () => {
+  it('rejects manual credentials before creating a session', async () => {
     const { by, sessions } = tools({ behavior: { initialOutput: '' } });
     const res = await by.session_attach({
       host: 'h', username: 'u', port: 2222, waitSeconds: 0,
     });
-    assert.equal(res.target, 'ssh');
-    assert.equal(res.host, 'h');
-    assert.equal(res.username, 'u');
-    assert.equal(res.port, 2222);
-    assert.equal(sessions[0].config.host, 'h');
-    assert.equal(sessions[0].config.username, 'u');
+    assert.equal(res.code, 'MANUAL_CREDENTIALS_FORBIDDEN');
+    assert.equal(sessions.length, 0);
   });
 
   it('defaults to local when no ssh fields are present', async () => {
