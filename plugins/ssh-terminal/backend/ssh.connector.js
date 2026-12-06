@@ -138,17 +138,33 @@ function buildSudoCommand(command, sudoPassword) {
     : `sudo -n ${inner}`;
 }
 
-function hostKeyError(status, leg, host, port, keyType, base64, cause) {
+/**
+ * Agent-visible name for one leg of a connection.
+ *
+ * The MCP/ACP contract is "the agent may use the remote but never sees its
+ * host/user/password", so error messages must identify the profile, not the
+ * address. A jumper connection has two legs, so the hop number disambiguates
+ * which one presented the key. Falls back to a generic name when the caller
+ * never supplied a profile (manual config).
+ */
+function legLabel(config, hop) {
+  const name = config && (config.profileName || config.profileId);
+  const base = name ? `profile ${name}` : 'the selected profile';
+  return hop ? `${base} (hop ${hop})` : base;
+}
+
+function hostKeyError(status, leg, host, port, keyType, base64, cause, label) {
   const info = keyInfo(keyType, base64);
   // Headless protocol-server (MCP/ACP) callers only ever see err.message, so
   // carry the fingerprint in it — the key is pinned out of band via
   // `yaet known-hosts pin --fingerprint <this sha256>`.
   const hint = `; keyType=${keyType} sha256=${info.sha256}`
     + ` (approve via GUI modal or 'yaet known-hosts pin --fingerprint <sha256>')`;
+  const who = label || 'the selected profile';
   const err = new Error(
     (status === 'CHANGED'
-      ? `SSH host key for ${host} has changed — possible man-in-the-middle attack`
-      : `Unknown SSH host key for ${host} (not in known_hosts)`) + hint,
+      ? `SSH host key for ${who} has changed — possible man-in-the-middle attack`
+      : `Unknown SSH host key for ${who} (not in known_hosts)`) + hint,
   );
   err.code = status === 'CHANGED' ? 'HOST_KEY_CHANGED' : 'HOST_KEY_UNKNOWN';
   err.details = { status, leg, host, port, ...info };
@@ -316,7 +332,8 @@ class SshTerminalSession extends TerminalRuntimeApi {
     // Bastion/jumper host: connect to the jump host first, then open a
     // direct-tcpip channel (forwardOut) to the final target and dial through it.
     // The jumper leg is host-key verified against known_hosts like any other.
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    if (usingJumper) {
       try {
         this.log.info(`SSH session: Using jumper ${jumper.host}:${jumper.port || 22}`);
         const sock = await this._openJumperChannel(jumper, sshConfig.host, sshConfig.port || 22, hostKey);
@@ -334,10 +351,14 @@ class SshTerminalSession extends TerminalRuntimeApi {
       sshConfig.hostVerifier = this._buildVerifier(sshConfig.host, sshConfig.port || 22, 'target', hostKey, trustOnce);
     }
 
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+
     const failHostKey = (err) => {
       if (hostKey.failure) {
         const f = hostKey.failure;
-        return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+        return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
       }
       return classifyHandshakeError(err);
     };
@@ -483,7 +504,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     } catch (err) {
       if (collector.failure) {
         const f = collector.failure;
-        throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+        throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, legLabel(jumperConfig, 1));
       }
       throw err;
     }
@@ -511,7 +532,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
     // Non-interactive: no approval modal is possible here, so unknown/changed
     // keys fail closed — the user approves them once via a terminal session.
     const hostKey = {};
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+    if (usingJumper) {
       const { proxy: _p, secretRepo: _s, initPath: _a, initCmd: _b, rows: _c, cols: _d, id: _e, jumper: _f, trustOnce: _t, knownHostsSvc: _k, ...clean } = jumper;
       let jumperConn;
       try {
@@ -519,7 +544,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
       } catch (err) {
         if (hostKey.failure) {
           const f = hostKey.failure;
-          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
         }
         throw err;
       }
@@ -584,7 +609,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
           if (hostKey.failure) {
             const f = hostKey.failure;
             cleanup();
-            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err));
+            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg)));
             return;
           }
           cleanup();
@@ -605,7 +630,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
     const { proxy, secretRepo, jumper, trustOnce, knownHostsSvc, ...sshConfig } = merged;
     if (knownHostsSvc) this._knownHosts = knownHostsSvc;
     const hostKey = {};
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+    if (usingJumper) {
       const { proxy: _p2, secretRepo: _s2, initPath: _a2, initCmd: _b2, rows: _c2, cols: _d2, id: _e2, jumper: _f2, trustOnce: _t2, knownHostsSvc: _k2, ...clean2 } = jumper;
       let jumperConn2;
       try {
@@ -613,7 +642,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
       } catch (err) {
         if (hostKey.failure) {
           const f = hostKey.failure;
-          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
         }
         throw err;
       }
@@ -674,7 +703,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
           if (hostKey.failure) {
             const f = hostKey.failure;
             cleanup();
-            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err));
+            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg)));
             return;
           }
           cleanup();
