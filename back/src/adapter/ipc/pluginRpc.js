@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getAppConfigPath } = require('../../runtime/services/envConfig');
 const { checkChannel } = require('../../runtime/core/pluginChannels');
+const { ENTRY_VERBS, TOOL_VERBS, effectForVerb } = require('../../runtime/policy/action');
 const { getRegisteredHandler } = require('../../runtime/execution/entries/ipc');
 
 const PLUGIN_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -69,6 +70,17 @@ function createPluginRpc({ getManifest = readExternalManifest, getHandler, log =
       const manifest = getManifest(pluginId);
       const verdict = checkChannel({ pluginId, manifest, kind, channel });
       if (!verdict.ok) return refuse(pluginId, kind, channel, verdict);
+
+      // Second net, by *effect* rather than by name: a channel whose verb is
+      // classified privilege is refused even if the crown-jewel table has never
+      // heard of it (a channel added later inherits the rule for free).
+      const verb = ENTRY_VERBS[channel] || TOOL_VERBS[channel];
+      if (verb && effectForVerb(verb) === 'privilege') {
+        return refuse(pluginId, kind, channel, {
+          code: 'PLUGIN_CHANNEL_FORBIDDEN',
+          message: `Plugin '${pluginId}' may not use '${channel}': it is classified as a privilege action.`,
+        });
+      }
 
       const isInvoke = kind === 'invoke';
       const handler = getHandler(isInvoke ? 'handle' : 'on', channel);

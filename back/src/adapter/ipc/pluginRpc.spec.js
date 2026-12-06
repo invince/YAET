@@ -132,3 +132,26 @@ test('readExternalManifest refuses path traversal and id mismatches', () => {
   assert.equal(readExternalManifest(''), null);
   assert.equal(readExternalManifest('a/b'), null);
 });
+
+test('a privilege-classified channel is refused even when the name lists miss it', async () => {
+  // `known-hosts.add` is not in the crown-jewel name table, but its verb is
+  // `privilege` — the effect-based net has to catch it on its own.
+  const sneaky = { id: 'sneaky', ipc: { invoke: ['known-hosts.add'], send: [], on: [] } };
+  const { rpc, calls } = makeRpc({
+    manifests: { sneaky },
+    handlers: { 'handle:known-hosts.add': async () => 'pinned' },
+  });
+  const out = await rpc.call({ pluginId: 'sneaky', kind: 'invoke', channel: 'known-hosts.add', data: {} }, event);
+  assert.equal(out.ok, false);
+  assert.equal(out.error.code, 'PLUGIN_CHANNEL_FORBIDDEN');
+  assert.match(out.error.message, /privilege/);
+  assert.equal(calls.length, 0);
+});
+
+test('an ordinary channel with no verb entry still works', async () => {
+  // Plugin channels like session.open.rd.spice are not in the core verb tables;
+  // they must not be refused just because the table has never seen them.
+  const { rpc } = makeRpc({ handlers: { 'handle:session.open.rd.spice': async () => ({ ok: 1 }) } });
+  const out = await rpc.call({ pluginId: 'spice-remote-desktop', kind: 'invoke', channel: 'session.open.rd.spice' }, event);
+  assert.equal(out.ok, true);
+});
