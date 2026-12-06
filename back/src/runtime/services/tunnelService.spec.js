@@ -428,7 +428,7 @@ describe('TunnelService', () => {
 
     it('trusted sources skip the dialog for 10 minutes', async () => {
       const { svc, approvals } = publicService(async () => ({ approved: true, trustSource: true }));
-      svc.service.trustTtlMs = 60 * 1000;
+      svc.service.grantTtlMs = 60 * 1000;
       await svc.service.start('t-pub');
 
       // first connection asks and grants trust
@@ -451,8 +451,8 @@ describe('TunnelService', () => {
     });
 
     it('trust expires and stop clears it', async () => {
-      const { svc, approvals } = publicService(async () => ({ approved: true, trustSource: true }));
-      svc.service.trustTtlMs = 30;
+      const { svc, approvals, queue } = publicService(async () => ({ approved: true, trustSource: true }));
+      svc.service.grantTtlMs = 30;
       await svc.service.start('t-pub');
 
       inbound(svc.conns[0]);
@@ -463,10 +463,10 @@ describe('TunnelService', () => {
       await waitFor(() => approvals.length === 2);
       // let the second grant land before stopping (grant runs a microtask
       // after the approval resolves; stop() must clear a settled map)
-      await waitFor(() => svc.service.trustedSources.size === 1);
+      await waitFor(() => queue.grants.size === 1);
 
       // stop clears trust: next start asks even within TTL
-      svc.service.trustTtlMs = 60 * 1000;
+      svc.service.grantTtlMs = 60 * 1000;
       await svc.service.stop('t-pub');
       await svc.service.start('t-pub');
       const fresh = svc.conns[svc.conns.length - 1];

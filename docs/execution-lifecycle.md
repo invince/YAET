@@ -12,31 +12,30 @@ This is the reference for `runtime/execution/`. It describes the code as it is o
 > **Adapters declare intent. Execution owns the lifecycle. Policy decides.
 > Approval authorizes. Audit records. Ops performs.**
 
-Four entry points turn a name plus arguments into work. All four call the same
+Five entry points turn a name plus arguments into work. All five call the same
 lifecycle; none of them writes policy or audit code of its own.
 
-```
-        agent routes                            human routes
-  ┌──────────┬──────────┬──────────┐      ┌──────────┬──────────┐
-  │   MCP    │   ACP    │    AI    │      │   IPC    │   CLI    │
-  │ stdio    │ 2 sites  │  chat    │      │ 74 regs  │ 5 cmds   │
-  └────┬─────┴────┬─────┴────┬─────┘      └────┬─────┴────┬─────┘
-       │          │          │                 │          │
-       └──────────┴──────────┘                 └──────────┴─────┐
-                  │                                            │
-        execution/toolRunner.runTool()              execution/entries · ipc · cli
-                  │                                            │
-        ┌─────────▼──────────┐                        ┌────────▼─────────┐
-        │   AgentExecution   │                        │  HumanExecution  │
-        │  ingress           │                        │  ingress         │
-        │  decision (policy) │                        │  (no policy)     │
-        │  approval (ask)    │                        │  (no approval)   │
-        │  result            │                        │  result          │
-        └─────────┬──────────┘                        └────────┬─────────┘
-                  │                                            │
-                  └──────────────► runtime/ops ◄───────────────┘
-                                       │
-                                  connectors (plugins)
+```mermaid
+flowchart TB
+    subgraph agent["Agent routes"]
+        MCP["MCP · stdio"]
+        ACP["ACP · 2 dispatch sites"]
+        AI["AI · chat"]
+    end
+    subgraph human["Human routes"]
+        IPC["IPC · 48 static handlers + plugin routes"]
+        CLI["CLI · 5 commands"]
+    end
+    MCP --> RUN["execution/toolRunner · runTool()"]
+    ACP --> RUN
+    AI --> RUN
+    RUN --> AGENT["AgentExecution\ningress → policy decision\napproval on ask → result"]
+    IPC --> HUMAN["execution/entries · ipc / cli"]
+    CLI --> HUMAN
+    HUMAN --> HUMANN["HumanExecution\ningress → result\n(no policy, no approval)"]
+    AGENT --> OPS["runtime/ops"]
+    HUMANN --> OPS
+    OPS --> CONN["connectors · plugins"]
 ```
 
 ---
@@ -306,8 +305,8 @@ tool = 2 lines ending in `UNKNOWN_TOOL`.
 
 ## 9. Known gaps (tracked)
 
-- **#280 / #279** — persistent grants (scope + TTL, revocable) and the UI to
-  review them.
+- **#279** — UI to review and revoke the persistent grants written to
+  `~/.yaet/policy.grants.json`.
 - **#278** — user-configurable rules in `~/.yaet/policy.json`.
 - **#289** — plugin frontend code runs in the app document and inherits the whole
   IPC bridge; the audit trail cannot tell a plugin action from a core one beyond

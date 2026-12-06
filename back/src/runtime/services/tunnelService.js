@@ -17,13 +17,12 @@
 const net = require('net');
 const { PUBLIC_BINDS } = require('./tunnelRules');
 const { createSocksServer } = require('./socksServer');
+const { DEFAULT_GRANT_TTL_MS } = require('../policy/grants');
 
 const CONNECT_TIMEOUT_MS = 15000;
 /** Reconnect backoff between attempts. Overridable for tests. */
 const DEFAULT_RECONNECT_DELAYS = [5000, 15000, 30000];
 const MAX_RECONNECT_ATTEMPTS = 10;
-/** How long "trust this source IP" lasts. Overridable for tests. */
-const DEFAULT_TRUST_TTL_MS = 10 * 60 * 1000;
 
 function defaultCreateConnection(sshConfig) {
   // Lazy require so unit tests never touch the native ssh2 stack.
@@ -70,7 +69,7 @@ class TunnelService {
      * Absent queue = deny (fail closed; loopback-only tunnels never ask).
      */
     this.approvalQueue = options.approvalQueue || (this.runtime && this.runtime.approvalQueue) || null;
-    this.trustTtlMs = options.trustTtlMs || DEFAULT_TRUST_TTL_MS;
+    this.grantTtlMs = options.grantTtlMs || DEFAULT_GRANT_TTL_MS;
     /** Grants live in the approval queue (persistence is #280). */
     /** tunnelId -> entry */
     this.tunnels = new Map();
@@ -265,8 +264,8 @@ class TunnelService {
               srcPort: (info && info.srcPort) || 0,
               dstPort: rule.remotePort,
             },
-            grantKey: srcIP ? this._trustKey(entry.tunnelId, srcIP) : undefined,
-            grantTtlMs: this.trustTtlMs,
+            grantScope: srcIP ? this._trustKey(entry.tunnelId, srcIP) : undefined,
+            grantTtlMs: this.grantTtlMs,
           });
         } catch (err) {
           this.log.warn(`Tunnel '${rule.name}': approval failed: ${err.message}`);
@@ -308,18 +307,13 @@ class TunnelService {
   }
 
   _trustKey(tunnelId, srcIP) {
-    return `${tunnelId} ${srcIP}`;
-  }
-
-  /** Backwards-compatible view of the queue's in-memory grants. */
-  get trustedSources() {
-    return this.approvalQueue ? this.approvalQueue.grants : new Map();
+    return `tunnel:${tunnelId}@${srcIP}`;
   }
 
   /** Explicit user stop ends trust — a restart asks again from scratch. */
   _clearTrust(tunnelId) {
     if (this.approvalQueue && typeof this.approvalQueue.clearGrants === 'function') {
-      this.approvalQueue.clearGrants(`${tunnelId} `);
+      this.approvalQueue.clearGrants(`tunnel:${tunnelId}@`);
     }
   }
 
@@ -472,4 +466,4 @@ class TunnelService {
   }
 }
 
-module.exports = { TunnelService, CONNECT_TIMEOUT_MS, MAX_RECONNECT_ATTEMPTS, DEFAULT_TRUST_TTL_MS };
+module.exports = { TunnelService, CONNECT_TIMEOUT_MS, MAX_RECONNECT_ATTEMPTS };

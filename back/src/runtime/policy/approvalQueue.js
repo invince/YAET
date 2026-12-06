@@ -29,8 +29,9 @@ class ApprovalQueue extends EventEmitter {
     const isLogger = logOrOptions && typeof logOrOptions === 'object'
       && (typeof logOrOptions.info === 'function' || typeof logOrOptions.warn === 'function');
     const options = isLogger ? { ...maybeOptions, log: logOrOptions } : (logOrOptions || {});
-    const { log, timeoutMs = DEFAULT_TIMEOUT_MS, maxPending = DEFAULT_MAX_PENDING, now = Date.now } = options;
+    const { log, timeoutMs = DEFAULT_TIMEOUT_MS, maxPending = DEFAULT_MAX_PENDING, now = Date.now, grantStore } = options;
     this.log = log || console;
+    this.grantStore = grantStore || null;
     this.timeoutMs = timeoutMs;
     this.maxPending = maxPending;
     this.now = now;
@@ -63,20 +64,24 @@ class ApprovalQueue extends EventEmitter {
    * @param {number}   [options.timeoutMs] override the queue timeout (0 = none)
    * @param {AbortSignal} [options.signal] cancel when the run is stopped
    * @param {object}   [options.meta]     extra fields for the presenter
-   * @param {string}   [options.grantKey] reuse one approval for this key
+   * @param {string}   [options.grantScope] reuse one approval for this scope
    * @param {number}   [options.grantTtlMs] how long an approved grant lasts
    */
   request({
     action, policyId, uiPresent = true, foreground = true,
-    timeoutMs = this.timeoutMs, signal, meta, grantKey, grantTtlMs,
+    timeoutMs = this.timeoutMs, signal, meta, grantScope, grantKey, grantTtlMs,
   } = {}) {
+    const scope = grantScope || grantKey;
     if (uiPresent !== true) {
       return Promise.resolve(this._immediateDeny('No UI is available to approve this action.'));
     }
     if (foreground !== true) {
       return Promise.resolve(this._immediateDeny('The requesting view is not in the foreground.'));
     }
-    if (grantKey && this._isGranted(grantKey)) {
+    if (scope && this.grantStore && this.grantStore.find(scope)) {
+      return Promise.resolve({ approved: true, reason: null, trustSource: true, granted: true });
+    }
+    if (scope && this._isGranted(scope)) {
       return Promise.resolve({ approved: true, reason: null, trustSource: true, granted: true });
     }
     if (this._pending.size >= this.maxPending) {
@@ -98,7 +103,7 @@ class ApprovalQueue extends EventEmitter {
         meta: meta || null,
         signal: signal || null,
         onAbort: null,
-        grantKey: grantKey || null,
+        grantScope: scope || null,
         grantTtlMs: grantTtlMs || 0,
       };
       this._pending.set(requestId, entry);
@@ -143,6 +148,12 @@ class ApprovalQueue extends EventEmitter {
 
   /** Drop every grant whose key starts with `prefix`. */
   clearGrants(prefix = '') {
+    if (this.grantStore) {
+      // Memory is updated synchronously; the file write settles after.
+      Promise.resolve(this.grantStore.revokeScopePrefix(prefix)).catch((err) => {
+        this.log.warn?.(`Approval grants: revoke failed: ${err.message}`);
+      });
+    }
     let cleared = 0;
     for (const key of Array.from(this._grants.keys())) {
       if (key.startsWith(prefix)) {
@@ -168,8 +179,17 @@ class ApprovalQueue extends EventEmitter {
     if (!entry) return false;
     this._pending.delete(requestId);
     this._cleanup(entry);
-    if (outcome.approved && outcome.trustSource && entry.grantKey && entry.grantTtlMs > 0) {
-      this._grants.set(entry.grantKey, this.now() + entry.grantTtlMs);
+    if (outcome.approved && outcome.trustSource && entry.grantScope && entry.grantTtlMs > 0) {
+      if (this.grantStore) {
+        Promise.resolve(this.grantStore.issue({
+          scope: entry.grantScope,
+          policyId: entry.policyId,
+          ttlMs: entry.grantTtlMs,
+          requestId: entry.requestId,
+        })).catch((err) => this.log.warn?.(`Approval grants: persist failed: ${err.message}`));
+      } else {
+        this._grants.set(entry.grantScope, this.now() + entry.grantTtlMs);
+      }
     }
     const event = { ...this._public(entry), ...outcome };
     this.emit(outcome.approved ? 'approved' : 'rejected', event);

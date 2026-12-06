@@ -585,6 +585,7 @@ async function executeTool(runtime, toolName, args, sessionContext = {}) {
   const policyEnv = createPolicyEnv({
     downloadDir: sessionContext.downloadDir,
     commandRules,
+    grants: runtime?.grantStore || null,
   });
   const rules = buildApprovalRules(commandRules.mode);
   const handlers = createBuiltinAiHandlers({ runtime, sessionContext });

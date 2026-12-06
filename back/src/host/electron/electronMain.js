@@ -216,6 +216,7 @@ const { initLocalTerminalIpcHandler } = require("../../adapter/ipc/terminal/loca
 const { RuntimeAPI } = require("../../runtime/core/runtimeAPI");
 const { SessionRegistry } = require("../../runtime/core/sessionRegistry");
 const { ApprovalQueue } = require("../../runtime/policy/approvalQueue");
+const { GrantStore } = require("../../runtime/policy/grants");
 const { getAppConfigPath, getKeytarIdentity } = require("../../runtime/services/envConfig");
 const { createElectronPlatform } = require("./platform/electron");
 
@@ -407,7 +408,10 @@ function initHandlerBeforeSettingLoad() {
   runtime.sessionRegistry = sessionRegistry;
 
   // One queue for every approval (AI tools + public tunnel connections).
-  runtime.approvalQueue = new ApprovalQueue({ log });
+  // Grants persist across restarts in policy.grants.json.
+  runtime.grantStore = new GrantStore({ configService, log });
+  runtime.grantStore.load().catch((err) => log.warn(`Grants load failed: ${err.message}`));
+  runtime.approvalQueue = new ApprovalQueue({ log, grantStore: runtime.grantStore });
   const sendApproval = (channel, payload) => {
     try {
       if (mainWindow && !mainWindow.isDestroyed()) {
