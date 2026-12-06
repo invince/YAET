@@ -46,10 +46,14 @@ describe('ElectronService (tunnels + common IPC, fake window.electronAPI)', () =
     expect(await service.startTunnel('t1')).toEqual({ tunnelId: 't1', status: 'active' });
     expect(await service.stopTunnel('t1')).toBeTrue();
     await service.stopAllTunnels();
-    expect(ipc.invoked.map(s => s.channel)).toEqual([
+    // initCommonListener() pulls a possibly-missed startup error on a microtask,
+    // so the absolute call list depends on when that flush lands. Assert the
+    // tunnel traffic, which is what this case is about.
+    const tunnelCalls = ipc.invoked.filter(c => c.channel.startsWith('tunnels.'));
+    expect(tunnelCalls.map(c => c.channel)).toEqual([
       'tunnels.list', 'tunnels.start', 'tunnels.stop', 'tunnels.stop-all',
     ]);
-    expect(ipc.invoked[1]).toEqual({ channel: 'tunnels.start', data: { tunnelId: 't1' } });
+    expect(tunnelCalls[1]).toEqual({ channel: 'tunnels.start', data: { tunnelId: 't1' } });
   });
 
   it('listTunnels tolerates non-array payloads', async () => {
