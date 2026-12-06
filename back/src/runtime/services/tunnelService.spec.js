@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const net = require('net');
 const { EventEmitter, Duplex } = require('node:stream');
 const { TunnelService } = require('./tunnelService');
+const { ApprovalQueue } = require('../policy/approvalQueue');
 
 const RULES = {
   local: {
@@ -287,8 +288,21 @@ describe('TunnelService', () => {
   describe('public (-R 0.0.0.0) approval gate', () => {
     function publicService(approve) {
       const approvals = [];
+      const queue = new ApprovalQueue({ timeoutMs: 0 });
+      queue.on('pending', (event) => {
+        approvals.push({ info: event, requestId: event.requestId });
+        if (!approve) return;
+        Promise.resolve(approve(event)).then((result) => {
+          const outcome = result && typeof result === 'object'
+            ? result
+            : { approved: !!result };
+          if (outcome.approved) queue.approve(event.requestId, { trustSource: !!outcome.trustSource });
+          else queue.reject(event.requestId);
+        });
+      });
       return {
         approvals,
+        queue,
         svc: makeService({
           runtime: {
             resolveTunnel: async () => ({
@@ -300,12 +314,7 @@ describe('TunnelService', () => {
               sshConfig: { host: 'example.com' },
             }),
           },
-          service: {
-            requestApproval: async (info, { signal } = {}) => {
-              approvals.push({ info, signal });
-              return approve(info, { signal });
-            },
-          },
+          service: { approvalQueue: queue },
         }),
       };
     }
@@ -406,18 +415,14 @@ describe('TunnelService', () => {
       await quiet.service.stopAll();
     });
 
-    it('stopping aborts a pending approval (fail closed)', async () => {
-      let abortSeen = false;
-      const { svc, approvals } = publicService((info, { signal } = {}) => new Promise((resolve) => {
-        if (signal) {
-          signal.addEventListener('abort', () => { abortSeen = true; resolve(false); }, { once: true });
-        }
-      }));
+    it('stopping cancels a pending approval (fail closed)', async () => {
+      const { svc, approvals, queue } = publicService();
       await svc.service.start('t-pub');
       const call = inbound(svc.conns[0]);
       await waitFor(() => approvals.length === 1);
+      assert.equal(queue.size, 1);
       await svc.service.stop('t-pub');
-      assert.equal(abortSeen, true);
+      assert.equal(queue.size, 0);
       await waitFor(() => call.rejected === true);
     });
 

@@ -64,15 +64,14 @@ class TunnelService {
     this.createConnection = options.createConnection || defaultCreateConnection;
     this.reconnectDelays = options.reconnectDelays || DEFAULT_RECONNECT_DELAYS;
     /**
-     * Approval gate for incoming connections on publicly-bound (-R 0.0.0.0)
-     * tunnels: `requestApproval(info, { signal }) => Promise<boolean>`.
-     * The IPC layer implements it with a user dialog + timeout; tests inject
-     * fakes. Defaults to allow (loopback-only tunnels never call it).
+     * Shared approval queue for incoming connections on publicly-bound
+     * (-R 0.0.0.0) tunnels. The queue owns the pending table and the timeout;
+     * this service only supplies the request and reacts to the outcome.
+     * Absent queue = deny (fail closed; loopback-only tunnels never ask).
      */
-    this.requestApproval = options.requestApproval || (async () => true);
+    this.approvalQueue = options.approvalQueue || (this.runtime && this.runtime.approvalQueue) || null;
     this.trustTtlMs = options.trustTtlMs || DEFAULT_TRUST_TTL_MS;
-    /** "tunnelId\0srcIP" -> expiresAt. User-granted, memory only. */
-    this.trustedSources = new Map();
+    /** Grants live in the approval queue (persistence is #280). */
     /** tunnelId -> entry */
     this.tunnels = new Map();
   }
@@ -155,7 +154,6 @@ class TunnelService {
       reconnectAttempt: 0,
       stoppedByUser: false,
       reconnectTimer: null,
-      pendingApprovals: new Set(),
     };
     this.tunnels.set(tunnelId, entry);
     this._setStatus(entry, 'starting');
@@ -248,36 +246,39 @@ class TunnelService {
     const { rule } = entry;
     if (PUBLIC_BINDS.has(rule.remoteBind)) {
       const srcIP = (info && info.srcIP) || '';
-      if (srcIP && this._isTrusted(entry.tunnelId, srcIP)) {
-        this.log.info(`Tunnel '${rule.name}': auto-approved trusted source ${srcIP}`);
-      } else {
-        const controller = new AbortController();
-        entry.pendingApprovals.add(controller);
-        let result = false;
+      let result = { approved: false, reason: 'No approval channel is available.' };
+      if (this.approvalQueue) {
         try {
-          result = await this.requestApproval({
-            tunnelId: entry.tunnelId,
-            tunnelName: entry.tunnelName || rule.name,
-            srcIP,
-            srcPort: (info && info.srcPort) || 0,
-            dstPort: rule.remotePort,
-          }, { signal: controller.signal });
-        } catch (_) {
-          result = false;
-        } finally {
-          entry.pendingApprovals.delete(controller);
+          result = await this.approvalQueue.request({
+            action: {
+              tool: 'tunnels.inbound',
+              verb: 'tunnel.inbound',
+              target: entry.tunnelId,
+              resource: srcIP,
+            },
+            policyId: 'ask-tunnel-inbound',
+            meta: {
+              kind: 'tunnel',
+              tunnelId: entry.tunnelId,
+              tunnelName: entry.tunnelName || rule.name,
+              srcIP,
+              srcPort: (info && info.srcPort) || 0,
+              dstPort: rule.remotePort,
+            },
+            grantKey: srcIP ? this._trustKey(entry.tunnelId, srcIP) : undefined,
+            grantTtlMs: this.trustTtlMs,
+          });
+        } catch (err) {
+          this.log.warn(`Tunnel '${rule.name}': approval failed: ${err.message}`);
         }
-        const { approved, trustSource } = TunnelService._approvalResult(result);
-        // Grant trust only while the tunnel is still ours: stop() clears
-        // trust, and a grant landing after that must not resurrect it.
-        // (Single-threaded: check + write below run atomically.)
-        if (approved && trustSource && srcIP && !entry.stoppedByUser) {
-          this._trustSource(entry.tunnelId, srcIP);
-        }
-        if (!approved || entry.stoppedByUser || !entry.conn) {
-          try { reject(); } catch (_) { /* already settled */ }
-          return;
-        }
+      }
+      const { approved } = TunnelService._approvalResult(result);
+      if (result && result.granted) {
+        this.log.info(`Tunnel '${rule.name}': auto-approved trusted source ${srcIP}`);
+      }
+      if (!approved || entry.stoppedByUser || !entry.conn) {
+        try { reject(); } catch (_) { /* already settled */ }
+        return;
       }
     }
     let stream;
@@ -310,27 +311,15 @@ class TunnelService {
     return `${tunnelId} ${srcIP}`;
   }
 
-  _trustSource(tunnelId, srcIP) {
-    this.trustedSources.set(this._trustKey(tunnelId, srcIP), Date.now() + this.trustTtlMs);
-    this.log.info(`Tunnel '${tunnelId}': trusted source ${srcIP} for ${Math.round(this.trustTtlMs / 60000)} min`);
-  }
-
-  _isTrusted(tunnelId, srcIP) {
-    if (!srcIP) return false;
-    const expiresAt = this.trustedSources.get(this._trustKey(tunnelId, srcIP));
-    if (expiresAt === undefined) return false;
-    if (expiresAt <= Date.now()) {
-      this.trustedSources.delete(this._trustKey(tunnelId, srcIP));
-      return false;
-    }
-    return true;
+  /** Backwards-compatible view of the queue's in-memory grants. */
+  get trustedSources() {
+    return this.approvalQueue ? this.approvalQueue.grants : new Map();
   }
 
   /** Explicit user stop ends trust — a restart asks again from scratch. */
   _clearTrust(tunnelId) {
-    const prefix = `${tunnelId} `;
-    for (const key of Array.from(this.trustedSources.keys())) {
-      if (key.startsWith(prefix)) this.trustedSources.delete(key);
+    if (this.approvalQueue && typeof this.approvalQueue.clearGrants === 'function') {
+      this.approvalQueue.clearGrants(`${tunnelId} `);
     }
   }
 
@@ -458,11 +447,11 @@ class TunnelService {
   _teardown(entry, keepConnHandlers) {
     // Waiting approvals die with the tunnel — fail closed, never leave a
     // channel hanging because the user stopped while a dialog was open.
-    if (entry.pendingApprovals) {
-      for (const controller of entry.pendingApprovals) {
-        try { controller.abort(); } catch (_) { /* ignore */ }
-      }
-      entry.pendingApprovals.clear();
+    if (this.approvalQueue && typeof this.approvalQueue.cancelWhere === 'function') {
+      this.approvalQueue.cancelWhere(
+        (pending) => pending && pending.meta && pending.meta.tunnelId === entry.tunnelId,
+        'The tunnel was stopped before approval.',
+      );
     }
     for (const server of entry.servers) {
       try { server.close(); } catch (_) { /* ignore */ }

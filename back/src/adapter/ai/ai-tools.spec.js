@@ -113,26 +113,30 @@ test('ai: executeTool audits local_execute and the builtin-ai ftp path', async (
   }
 });
 
-test('ai: a rejected approval still returns the chat-shaped error and audits APPROVAL_DENIED', async () => {
+test('ai: a rejected queue approval denies before the handler runs', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-ai-approval-'));
   const prevLog = process.env.YAET_AUDIT_LOG_PATH;
   const prevDisable = process.env.YAET_AUDIT_LOG_DISABLE;
   process.env.YAET_AUDIT_LOG_PATH = path.join(tmp, 'audit.log');
   delete process.env.YAET_AUDIT_LOG_DISABLE;
   try {
+    let asked = 0;
     const runtime = {
       ...fakeRuntime({}),
-      approvalManager: { request: async () => ({ approved: false, reason: 'user said no' }) },
+      approvalQueue: {
+        request: async () => { asked += 1; return { approved: false, reason: 'user said no' }; },
+      },
     };
-    const res = await executeTool(runtime, 'local_execute', { command: 'echo hi' }, {});
+    const res = await executeTool(runtime, 'local_execute', { command: 'rm -rf /' }, {});
 
-    // The chat loop keeps getting the same shape it always did.
-    assert.deepEqual(res, { error: 'Command rejected: user said no' });
+    assert.equal(asked, 1);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'POLICY_DENIED');
+    assert.equal(res.policyId, 'ask-dangerous-command');
 
+    // Deny stops at the decision line: no result, no handler.
     const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
-    assert.equal(entries[2].ok, false);
-    assert.equal(entries[2].errorCode, 'APPROVAL_DENIED');
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision']);
   } finally {
     if (prevLog === undefined) delete process.env.YAET_AUDIT_LOG_PATH; else process.env.YAET_AUDIT_LOG_PATH = prevLog;
     if (prevDisable === undefined) delete process.env.YAET_AUDIT_LOG_DISABLE; else process.env.YAET_AUDIT_LOG_DISABLE = prevDisable;

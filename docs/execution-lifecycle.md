@@ -285,7 +285,7 @@ Layering guards enforced by `boundary.spec.js`:
 ```
 runtime/**         no electron / host / adapter / plugins imports
 runtime/ops/**     no execution / policy / audit imports
-adapter/**         no runtime/audit imports (the IPC/CLI wrappers live in audit)
+adapter/**         no runtime/audit imports (IPC/CLI entry helpers live in runtime/execution/entries)
 ```
 
 End-to-end probes (no Electron needed):
@@ -306,10 +306,6 @@ tool = 2 lines ending in `UNKNOWN_TOOL`.
 
 ## 9. Known gaps (tracked)
 
-- **#277** — two approval implementations still exist
-  (`runtime/core/approvalManager.js` for the AI chat, `tunnelService` for
-  tunnels). The execution layer already has the injection point
-  (`context.approval`); the queue needs to become its implementation.
 - **#280 / #279** — persistent grants (scope + TTL, revocable) and the UI to
   review them.
 - **#278** — user-configurable rules in `~/.yaet/policy.json`.

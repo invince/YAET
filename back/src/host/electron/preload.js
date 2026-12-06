@@ -33,11 +33,12 @@ const CORE_SEND_CHANNELS = [
   'proxies.reload',
   'tunnels.save',
   'tunnels.reload',
-  'tunnels.approval-resolve',
   'trigger-native-clipboard-paste',
   'check-for-updates',
   'ai.command-approved',
   'ai.command-rejected',
+  'policy.approval-approved',
+  'policy.approval-rejected',
   'ai.cancel-chat',
   'session.close.fe.webdav',
 ];
@@ -115,9 +116,11 @@ const CORE_ON_CHANNELS = [
   'acp.chunk',
   'ai.tool-progress',
   'ai.command-pending',
+  'policy.approval-pending',
+  'policy.approval-approved',
+  'policy.approval-rejected',
   'ai.web-chunk',
   'tunnels.status-changed',
-  'tunnels.approval-request',
 ];
 
 // ── Plugin IPC channels (loaded from merged manifest) ───────────────────────

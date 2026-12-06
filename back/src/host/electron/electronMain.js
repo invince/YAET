@@ -215,7 +215,7 @@ const { initLocalTerminalIpcHandler } = require("../../adapter/ipc/terminal/loca
 
 const { RuntimeAPI } = require("../../runtime/core/runtimeAPI");
 const { SessionRegistry } = require("../../runtime/core/sessionRegistry");
-const { ApprovalManager } = require("../../runtime/core/approvalManager");
+const { ApprovalQueue } = require("../../runtime/policy/approvalQueue");
 const { getAppConfigPath, getKeytarIdentity } = require("../../runtime/services/envConfig");
 const { createElectronPlatform } = require("./platform/electron");
 
@@ -406,20 +406,46 @@ function initHandlerBeforeSettingLoad() {
   sessionRegistry = new SessionRegistry({ maxBufferLines: 50 });
   runtime.sessionRegistry = sessionRegistry;
 
-  runtime.approvalManager = new ApprovalManager(log, () => lastSettings);
-  runtime.approvalManager.setBroadcast((requestId, toolName, args) => {
-    const preview = _getApprovalPreview(toolName, args);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('ai.command-pending', { requestId, toolName, args, preview });
+  // One queue for every approval (AI tools + public tunnel connections).
+  runtime.approvalQueue = new ApprovalQueue({ log });
+  const sendApproval = (channel, payload) => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    } catch (err) {
+      log.warn(`approval ${channel} send failed: ${err.message}`);
     }
+  };
+  runtime.approvalQueue.on('pending', (event) => {
+    const payload = event.kind === 'tool'
+      ? { ...event, preview: _getApprovalPreview(event.toolName, event.args) }
+      : event;
+    // ai.command-pending is a one-release compatibility alias.
+    if (event.kind === 'tool') sendApproval('ai.command-pending', payload);
+    sendApproval('policy.approval-pending', payload);
+  });
+  runtime.approvalQueue.on('approved', (event) => {
+    sendApproval('policy.approval-approved', event);
+    if (event.kind === 'tool') sendApproval('ai.command-approved', event);
+  });
+  runtime.approvalQueue.on('rejected', (event) => {
+    sendApproval('policy.approval-rejected', event);
+    if (event.kind === 'tool') sendApproval('ai.command-rejected', event);
   });
 
-  ipcMain.on('ai.command-approved', (_event, { requestId }) => {
-    runtime.approvalManager?.resolve(requestId, true);
+  ipcMain.on('policy.approval-approved', (_event, data = {}) => {
+    runtime.approvalQueue?.approve(data.requestId, { trustSource: !!data.trustSource });
   });
-
-  ipcMain.on('ai.command-rejected', (_event, { requestId }) => {
-    runtime.approvalManager?.resolve(requestId, false);
+  ipcMain.on('policy.approval-rejected', (_event, data = {}) => {
+    runtime.approvalQueue?.reject(data.requestId, data.reason);
+  });
+  // One-release aliases for renderers that still speak the old channels.
+  ipcMain.on('ai.command-approved', (_event, { requestId } = {}) => {
+    runtime.approvalQueue?.approve(requestId);
+  });
+  ipcMain.on('ai.command-rejected', (_event, { requestId } = {}) => {
+    runtime.approvalQueue?.reject(requestId);
   });
 
   initAiToolsIpcHandler(log, runtime, () => lastSettings);

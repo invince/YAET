@@ -57,7 +57,7 @@ async function functionCallLoop(log, runtime, apiUrl, token, model, messages, to
     try {
       const args = JSON.parse(tc.function.arguments);
       log.info(`AI tool call: ${tc.function.name}(${JSON.stringify(args)})`);
-      const result = await executeTool(runtime, tc.function.name, args, sessionContext);
+      const result = await executeTool(runtime, tc.function.name, args, { ...sessionContext, signal });
       if (sendEvent) {
         try { sendEvent({ toolName: tc.function.name, args, result, error: null, ts: Date.now() }); } catch (_) {}
       }

@@ -8,9 +8,6 @@ import {
   ACP_CLOSE,
   ACP_FETCH_MODELS,
   ACP_SEND,
-  AI_COMMAND_APPROVED,
-  AI_COMMAND_PENDING,
-  AI_COMMAND_REJECTED,
   AI_CANCEL_CHAT,
   AI_FETCH_MODELS,
   AI_READ_CONTEXT_FILE,
@@ -35,6 +32,9 @@ import {
   MASTERKEY_CHANGE,
   MASTER_KEY_CHANGED,
   OPEN_URL,
+  POLICY_APPROVAL_APPROVED,
+  POLICY_APPROVAL_PENDING,
+  POLICY_APPROVAL_REJECTED,
   PROFILES_RELOAD,
   PROFILES_SAVE,
   PROXIES_RELOAD,
@@ -54,8 +54,6 @@ import {
   TUNNELS_LOADED,
   TUNNELS_RELOAD,
   TUNNELS_SAVE,
-  TUNNELS_APPROVAL_REQUEST,
-  TUNNELS_APPROVAL_RESOLVE,
   KNOWN_HOSTS_LIST,
   KNOWN_HOSTS_ADD,
   KNOWN_HOSTS_REMOVE,
@@ -103,6 +101,26 @@ export class AbstractElectronService {
   providedIn: 'root',
 })
 export class ElectronService extends AbstractElectronService {
+
+  // One IPC listener per channel: policy approvals are shared by the AI chat
+  // (kind 'tool') and the tunnel dialog (kind 'tunnel'). Each consumer removes
+  // only its own callbacks instead of stripping the other's.
+  private toolApprovalListeners = new Set<(data: any) => void>();
+  private tunnelApprovalListeners = new Set<(data: any) => void>();
+  private policyApprovalDispatchReady = false;
+
+  private ensurePolicyApprovalDispatch() {
+    if (!this.ipc || this.policyApprovalDispatchReady) return;
+    this.policyApprovalDispatchReady = true;
+    this.ipc.on(POLICY_APPROVAL_PENDING, (_event: any, data: any) => {
+      const listeners = data && data.kind === 'tunnel'
+        ? this.tunnelApprovalListeners
+        : this.toolApprovalListeners;
+      for (const listener of Array.from(listeners)) {
+        try { listener(data); } catch (_) { /* one consumer must not break the rest */ }
+      }
+    });
+  }
 
   constructor(
     private secretStorage: SecretStorageService,
@@ -459,25 +477,24 @@ export class ElectronService extends AbstractElectronService {
   //#region "Command Approval"
   onCommandPending(callback: (data: any) => void) {
     if (this.ipc) {
-      this.ipc.on(AI_COMMAND_PENDING, (event: any, data: any) => callback(data));
+      this.ensurePolicyApprovalDispatch();
+      this.toolApprovalListeners.add(callback);
     }
   }
 
   removeCommandPendingListeners() {
-    if (this.ipc) {
-      this.ipc.removeAllListeners(AI_COMMAND_PENDING);
-    }
+    this.toolApprovalListeners.clear();
   }
 
   approveCommand(requestId: string) {
     if (this.ipc) {
-      this.ipc.send(AI_COMMAND_APPROVED, { requestId });
+      this.ipc.send(POLICY_APPROVAL_APPROVED, { requestId });
     }
   }
 
   rejectCommand(requestId: string) {
     if (this.ipc) {
-      this.ipc.send(AI_COMMAND_REJECTED, { requestId });
+      this.ipc.send(POLICY_APPROVAL_REJECTED, { requestId });
     }
   }
 
@@ -540,19 +557,18 @@ export class ElectronService extends AbstractElectronService {
     srcIP: string; srcPort: number; dstPort: number;
   }) => void) {
     if (this.ipc) {
-      this.ipc.on(TUNNELS_APPROVAL_REQUEST, (event: any, data: any) => callback(data));
+      this.ensurePolicyApprovalDispatch();
+      this.tunnelApprovalListeners.add(callback);
     }
   }
 
   removeTunnelApprovalRequestListeners() {
-    if (this.ipc) {
-      this.ipc.removeAllListeners(TUNNELS_APPROVAL_REQUEST);
-    }
+    this.tunnelApprovalListeners.clear();
   }
 
   resolveTunnelApproval(requestId: string, approved: boolean, trustSource = false) {
     if (this.ipc) {
-      this.ipc.send(TUNNELS_APPROVAL_RESOLVE, { requestId, approved, trustSource });
+      this.ipc.send(approved ? POLICY_APPROVAL_APPROVED : POLICY_APPROVAL_REJECTED, { requestId, trustSource });
     }
   }
 

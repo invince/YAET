@@ -139,6 +139,8 @@ export class SessionService {
     const jumperConfig: any = {
       host: jd.host,
       port: jd.port || 22,
+      profileId: found.id,
+      profileName: found.name,
       readyTimeout: 30000,
       keepaliveInterval: 15000,
       keepaliveCountMax: 5,
