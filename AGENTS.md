@@ -123,6 +123,10 @@ applied to human routes by design.
 - **`settings.json` is rewritten wholesale by the renderer.** Security config
   lives in `policy.json` for that reason; never move rules back.
 - **`YAET_AUDIT_RETENTION_DAYS=0` deletes today's log too** (`age >= retention`).
+- **The policy files are machine-local and never synced.** `policy.json` can lower
+  the floor and `policy.grants.json` holds approvals given on *this* machine;
+  cloud sync has a fixed five-item list and neither is on it
+  (`cloudService.spec.js` pins that). Do not "helpfully" add them.
 - **`src-protocol/` is legacy naming**; the code is `back/src/`.
 
 ---
