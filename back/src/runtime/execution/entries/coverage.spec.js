@@ -16,10 +16,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { installIpcAudit, NOISY_ON_CHANNELS } = require('./ipcAudit');
-const { ENTRY_VERBS } = require('../policy/action');
+const { installIpcAudit, NOISY_ON_CHANNELS } = require('./ipc');
+const { ENTRY_VERBS } = require('../../policy/action');
 
-const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..');
+const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..', '..');
 const IPC_DIR = path.join(REPO_ROOT, 'back', 'src', 'adapter', 'ipc');
 const PLUGINS_DIR = path.join(REPO_ROOT, 'plugins');
 
@@ -119,7 +119,7 @@ function registerAdapterChannels(ipcMain) {
   // test never scans/writes plugin manifests; the dynamic plugin channels are
   // enumerated from the same manifests below.
   {
-    const { PluginManager } = require('../core/pluginHost');
+    const { PluginManager } = require('../../core/pluginHost');
     PluginManager.prototype.discover = function discoverStub() {};
     PluginManager.prototype.writeMergedManifest = function writeStub() {};
     load('pluginHandler').initPluginHandler(log, {});

@@ -3,13 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runAuditedCommand } = require('./cliAudit');
+const { runAuditedCommand } = require('./cli');
 
 function lines(file) {
   return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-describe('cliAudit', () => {
+describe('execution entry: cli', () => {
   let tmp;
   let prevLog;
   let prevDisable;
@@ -75,7 +75,7 @@ describe('cliAudit', () => {
     const logFile = path.join(tmp, 'exit.log');
     const script = `
       process.env.YAET_AUDIT_LOG_PATH = ${JSON.stringify(logFile)};
-      const { runAuditedCommand } = require(${JSON.stringify(require.resolve('./cliAudit'))});
+      const { runAuditedCommand } = require(${JSON.stringify(require.resolve('./cli'))});
       runAuditedCommand('doctor', [], async () => { process.exit(1); });
     `;
     const child = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });

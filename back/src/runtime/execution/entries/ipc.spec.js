@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { installIpcAudit, callerFor } = require('./ipcAudit');
+const { installIpcAudit, callerFor } = require('./ipc');
 
 function fakeIpcMain() {
   const handlers = new Map();
@@ -21,7 +21,7 @@ function lines(file) {
   return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-describe('ipcAudit', () => {
+describe('execution entry: ipc', () => {
   let tmp;
   let prevLog;
   let prevDisable;
@@ -158,7 +158,7 @@ describe('ipcAudit', () => {
     // Wrapping only affects handlers registered afterwards; installing it below
     // one registration would silently leave that channel unaudited.
     const source = fs.readFileSync(
-      path.join(__dirname, '../../host/electron/electronMain.js'),
+      path.join(__dirname, '../../../host/electron/electronMain.js'),
       'utf8'
     );
     const installAt = source.indexOf('installIpcAudit({ ipcMain, log })');

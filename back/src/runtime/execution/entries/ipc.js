@@ -23,7 +23,7 @@
  * it, so CREDENTIAL_CHANNELS stays here. NOISY_ON_CHANNELS likewise answers
  * "should this be audited at all", not "what does it do".
  */
-const { humanExecution, createContext } = require('../execution');
+const { humanExecution, createContext } = require('..');
 
 // Channels whose arguments are credential material (or a whole settings blob
 // that contains it). `masterkey.save(event, password)` passes the password as a

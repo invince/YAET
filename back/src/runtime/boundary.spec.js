@@ -101,15 +101,31 @@ describe('layer guards', () => {
     assert.ok(OPS_DEP.test("require('../execution')"), 'guard must catch a forbidden ops dependency');
   });
 
-  it('adapter only touches the audit layer through its entry wrappers', () => {
+  it('adapter never touches the audit layer', () => {
     // Adapters dispatch into the lifecycle; they must not hand-write audit
-    // lines. The IPC/CLI coverage wrappers themselves are the only allowed
-    // audit imports, and they live in the audit layer.
-    const hits = grep("require\\(['\"][^'\"]*runtime/audit/", 'back/src/adapter')
-      .split('\n')
-      .filter(Boolean)
-      .filter((line) => !/runtime\/audit\/(?:ipcAudit|cliAudit)/.test(line));
-    assert.deepEqual(hits, [], `adapter must not write audit entries itself:\n${hits.join('\n')}`);
+    // lines, and there is no exception any more: the IPC/CLI entry wrappers
+    // live in runtime/execution/entries/ and hand over through
+    // humanExecution.run().
+    const hits = grep("require\\(['\"][^'\"]*runtime/audit/", 'back/src/adapter');
+    assert.equal(hits, '', `adapter must not import the audit layer:\n${hits}`);
+  });
+
+  it('the human entry wrappers live in the execution layer', () => {
+    // If these drift back under runtime/audit/, the layer is lying about who
+    // owns the lifecycle — and the adapters start importing audit again.
+    const fs = require('node:fs');
+    const path = require('node:path');
+    for (const name of ['ipc.js', 'cli.js']) {
+      assert.ok(
+        fs.existsSync(path.join('back/src/runtime/execution/entries', name)),
+        `runtime/execution/entries/${name} is missing`,
+      );
+    }
+    assert.deepEqual(
+      fs.readdirSync('back/src/runtime/audit').filter((f) => /Audit\.js$/.test(f) && f !== 'auditLog.js'),
+      [],
+      'runtime/audit must contain writers only',
+    );
   });
 
   it('plugins only depend on the public runtime contract (interfaces/)', () => {

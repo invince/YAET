@@ -55,7 +55,7 @@ That split is why the policy is applied by the **Execution Layer** on the agent 
 │   core/        runtimeAPI · pluginHost · sessionRegistry · approvalManager│
 │   services/    config · secret · profile · knownHosts · proxy · socks ·   │
 │                cloud · tunnel · envConfig                                │
-│   connectors/  local + registry     audit/  auditLog · ipcAudit · cliAudit│
+│   connectors/  local + registry     audit/  auditLog (writers only)      │
 │   exec/        toolResult · outputSpill · pathUtil       credentials/    │
 │   session/     sessionAttach · sshPool     platform/  logger · paths     │
 └──────────────────────────────────┬───────────────────────────────────────┘
@@ -72,7 +72,7 @@ That split is why the policy is applied by the **Execution Layer** on the agent 
 > **Two asymmetries the diagram is meant to expose.**
 > 1. **Security:** the built-in AI Chat has an approval gate and (since #276) an audit trail; MCP and ACP are audited but still not approval-gated. #275/#276 landed the shared policy + audit; #277 closes the remaining approval gap.
 >
->    **Entry points are not covered equally on purpose.** The agent paths (MCP / ACP / built-in AI) go through the policy, so each call writes `ingress → decision → result`. IPC and the CLI deliberately bypass the policy — a human clicking a menu item or running `known-hosts pin` is the principal, not a subject of the agent rules — but they are still audited: `runtime/audit/ipcAudit.js` wraps `ipcMain.handle` / `ipcMain.on` once at boot, and `runtime/audit/cliAudit.js` wraps every CLI subcommand, both writing `ingress → result` with `caller: ipc | plugin | cli`. Credential-bearing channels (`masterkey.*`, `crypto.*`, `secrets.*`, …) never record their arguments, and privilege channels refuse to run when the log cannot be written. Privilege classification is not duplicated per entry point: it comes from the single `TOOL_VERBS` / `ENTRY_VERBS` table in `runtime/policy/action.js`, so the agent, IPC, and CLI callers no longer each carry their own list. Skipping the policy is a decision; skipping the trail is not.
+>    **Entry points are not covered equally on purpose.** The agent paths (MCP / ACP / built-in AI) go through the policy, so each call writes `ingress → decision → result`. IPC and the CLI deliberately bypass the policy — a human clicking a menu item or running `known-hosts pin` is the principal, not a subject of the agent rules — but they are still audited: `runtime/execution/entries/ipc.js` wraps `ipcMain.handle` / `ipcMain.on` once at boot, and `runtime/execution/entries/cli.js` wraps every CLI subcommand, both writing `ingress → result` with `caller: ipc | plugin | cli`. Credential-bearing channels (`masterkey.*`, `crypto.*`, `secrets.*`, …) never record their arguments, and privilege channels refuse to run when the log cannot be written. Privilege classification is not duplicated per entry point: it comes from the single `TOOL_VERBS` / `ENTRY_VERBS` table in `runtime/policy/action.js`, so the agent, IPC, and CLI callers no longer each carry their own list. Skipping the policy is a decision; skipping the trail is not.
 >    Full walkthrough (lifecycle, log format, fail-closed rules, how to add a step): **[docs/execution-lifecycle.md](docs/execution-lifecycle.md)**.
 > 2. **Routing:** the agent lifecycle is applied at the **dispatch point** — `adapter/mcp/server.js` (`_handleToolCall`), `adapter/acp/server.js` (`tools/call`, `session/prompt`) and `adapter/ai/toolDefinitions.js` (`executeTool`) each call `runtime/execution/toolRunner.runTool()` — not by wrapping the tool collection, so a tool handler is plain and can only be reached from inside the lifecycle. IPC and CLI skip the Tool Layer entirely, so a decision point placed there governs the agent surface only. The CLI's commands mutate configuration and credentials (`masterkey`, `hostkey`, `cloud setup`), not remote hosts, and the IPC path is driven by the human — but neither is policy-gated today, and that must be stated rather than implied (see #275).
 
@@ -100,9 +100,10 @@ runtime/
 ├── ops/             exec · files · sessions · profiles · config · security · cloud ·
 │                    knownHosts · tunnels  (+ index.js)
 ├── execution/       the lifecycle: decision · audit · agent · human · result ·
-│                    toolRunner (dispatch bridge) — see docs/execution-lifecycle.md
-├── audit/           auditLog.js (the writers) · ipcAudit.js / cliAudit.js
-│                    (human entry points: IPC / CLI)
+│                    toolRunner (dispatch bridge) · entries/ (ipc, cli)
+│                    — see docs/execution-lifecycle.md
+├── audit/           auditLog.js (the writers; nobody else writes rows)
+│                    IPC/CLI entry wrappers live in execution/entries/
 ├── exec/            toolResult.js · outputSpill.js · pathUtil.js (caps + spill-to-disk)
 ├── connectors/      local.js · registry.js
 ├── credentials/     credentialResolver · masterKey
@@ -215,7 +216,7 @@ Infrastructure services — these are NOT protocol-specific:
 
 #### 4a. Electron IPC Adapter (`back/src/adapter/ipc/`)
 
-Handlers that bridge the Electron UI to the runtime. They call **`runtime/ops/*` directly** (`ops/sessions`, `ops/security`, `ops/exec`) — there is no tool wrapper and therefore no schema/envelope/policy in this path. They are **audited**: `runtime/audit/ipcAudit.js` wraps `ipcMain.handle`/`ipcMain.on` once at boot and routes every channel through `humanExecution.run` (`ingress → result`, `caller: ipc | plugin`). Plugin IPC channels arrive the same way: each plugin's `createRoutes()` registers `ipcMain` handlers that call `api.createConnector()` / the session APIs itself.
+Handlers that bridge the Electron UI to the runtime. They call **`runtime/ops/*` directly** (`ops/sessions`, `ops/security`, `ops/exec`) — there is no tool wrapper and therefore no schema/envelope/policy in this path. They are **audited**: `runtime/execution/entries/ipc.js` wraps `ipcMain.handle`/`ipcMain.on` once at boot and routes every channel through `humanExecution.run` (`ingress → result`, `caller: ipc | plugin`). Plugin IPC channels arrive the same way: each plugin's `createRoutes()` registers `ipcMain` handlers that call `api.createConnector()` / the session APIs itself.
 
 ```
 adapter/ipc/
@@ -474,7 +475,7 @@ After configuration, Claude can directly execute commands on your servers:
 | **Ops** | `back/src/runtime/ops/` | `exec`, `files`, `sessions`, `profiles`, `config`, `security`, `cloud`, `knownHosts`, `tunnels` |
 | **Execution** | `back/src/runtime/execution/` | `agent.js`, `human.js`, `decision.js`, `audit.js`, `result.js`, `context.js`, `toolRunner.js` — the policy/approval/audit lifecycle |
 | **Core** | `back/src/runtime/core/` | `runtimeAPI.js`, `pluginHost.js`, `sessionRegistry.js`, `approvalManager.js` |
-| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — ingress/decision/result for MCP, ACP and the AI path; `ipcAudit.js` / `cliAudit.js` — coverage for the human entry points |
+| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — the writers (ingress/decision/result). Entry coverage for IPC/CLI lives in `runtime/execution/entries/` |
 | **Credentials** | `back/src/runtime/credentials/` | `credentialResolver.js`, `masterKey.js`, `sshHandshake.js` |
 | **Services** | `back/src/runtime/services/` | `configService`, `secretService`, `profileService`, `knownHostsService`, `proxyService`, `socksServer`, `cloudService`, `tunnelService`, `envConfig` |
 | **Plugins** | `plugins/` | 10 bundled plugins, each with `backend/`, `frontend/` and `manifest.json` |

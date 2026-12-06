@@ -14,8 +14,8 @@
  * `mcp` / `acp` are servers, not one-shot commands: their tool calls are
  * audited per request by the policy layer, so they are not wrapped.
  */
-const { recordResult } = require('./auditLog');
-const { humanExecution, createContext } = require('../execution');
+const { recordResult } = require('../../audit/auditLog');
+const { humanExecution, createContext } = require('..');
 
 // Some subcommands call process.exit() themselves (doctor does, on the first
 // failed check). Without this hook the trail would end with an ingress and no

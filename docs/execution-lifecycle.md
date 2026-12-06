@@ -24,7 +24,7 @@ lifecycle; none of them writes policy or audit code of its own.
        │          │          │                 │          │
        └──────────┴──────────┘                 └──────────┴─────┐
                   │                                            │
-        execution/toolRunner.runTool()              audit/ipcAudit · cliAudit
+        execution/toolRunner.runTool()              execution/entries · ipc · cli
                   │                                            │
         ┌─────────▼──────────┐                        ┌────────▼─────────┐
         │   AgentExecution   │                        │  HumanExecution  │
@@ -87,12 +87,12 @@ result, and that asymmetry is the point).
 
 | Route | Dispatch site | Hands over with |
 |---|---|---|
-| Electron IPC | `runtime/audit/ipcAudit.js` → `installIpcAudit` wraps `ipcMain.handle` / `ipcMain.on` once at boot (`host/electron/electronMain.js`) | `humanExecution.run({..., source: channel caller})` |
-| CLI | `runtime/audit/cliAudit.js` → `runAuditedCommand` | `humanExecution.run({..., source:'cli'})` |
+| Electron IPC | `runtime/execution/entries/ipc.js` → `installIpcAudit` wraps `ipcMain.handle` / `ipcMain.on` once at boot (`host/electron/electronMain.js`) | `humanExecution.run({..., source: channel caller})` |
+| CLI | `runtime/execution/entries/cli.js` → `runAuditedCommand` | `humanExecution.run({..., source:'cli'})` |
 
 The IPC wrapper is a **registration-layer backstop**, not a policy patch: there
 are ~74 registration sites plus plugin channels, and a per-handler `run()`
-would mean "forget one = no evidence". `entryCoverage.spec.js` boots a fake
+would mean "forget one = no evidence". `entries/coverage.spec.js` boots a fake
 `ipcMain`, requires every `adapter/ipc/**` module, runs its `init*`, and asserts
 that every channel that actually registered is classified in the verb table.
 Exceptions are three hard-coded noisy channels: `terminal.input`,
@@ -228,7 +228,7 @@ runtime/policy/action.js
 
 Consequences worth knowing:
 
-- Adding an IPC channel without a table entry makes `entryCoverage.spec.js` fail
+- Adding an IPC channel without a table entry makes `entries/coverage.spec.js` fail
   and prints the channel name. That is deliberate; do not "fix" it by loosening
   the test.
 - Trusting a host key (`known-hosts.add/import/remove`) and the agent tool
@@ -272,7 +272,8 @@ Rules of the house:
 cd back/..                      # repo root
 
 node --test back/src/runtime/execution/*.spec.js      # lifecycle unit tests
-node --test back/src/runtime/audit/*.spec.js          # audit + entry coverage
+node --test back/src/runtime/audit/*.spec.js          # audit writers
+node --test back/src/runtime/execution/entries/*.spec.js  # IPC/CLI entries + coverage
 node --test back/src/runtime/boundary.spec.js         # layering guards
 
 unset YAET_AUDIT_LOG_PATH YAET_AUDIT_LOG_DIR YAET_HOME

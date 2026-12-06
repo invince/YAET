@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 const path = require('path');
-const { runAuditedCommand } = require('../../runtime/audit/cliAudit');
+const { runAuditedCommand } = require('../../runtime/execution/entries/cli');
 
 function printHelp() {
   console.log(`
