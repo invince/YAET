@@ -276,46 +276,37 @@ See [docs/headless-cli.md](docs/headless-cli.md) for the full flow and command r
 
 ### 🏗️ Architecture
 
-YAET uses a **4-layer architecture** that separates concerns and enables multi-protocol access:
+YAET separates protocol adapters, execution, business operations, and connector plugins:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Interface Layer (Adapters)                    │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
-│  │ Electron  │  │AI Chat   │  │MCP Server│  │ACP Server    │   │
-│  │ IPC Adapter│ │(36 tools)│  │(stdio)   │  │(stdin/stdout)│   │
-│  └─────┬─────┘  └─────┬────┘  └─────┬────┘  └──────┬───────┘   │
-│        └───────────────┴─────────────┴──────────────┘           │
-├─────────────────────────────────────────────────────────────────┤
-│                    Runtime Layer (Logic)                         │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │ Execution (agent/human lifecycle): ingress → decision →   │  │
-│  │ approval → result · policy tables · audit trail           │  │
-│  └──────────────────────────────────────────────────────────┘  │
-│  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
-│  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
-│  │(facade)    │ │(AI context)   │ │(command approval)    │     │
-│  └─────┬──────┘ └───────────────┘ └──────────────────────┘     │
-├─────────────────────────────────────────────────────────────────┤
-│                    Plugin Layer (Connectors)                     │
-│  ┌──────┐┌──────┐┌──────┐┌──────┐┌─────┐┌─────┐┌─────┐       │
-│  │ SSH  ││Telnet││WinRM ││Serial││SCP  ││FTP  ││VNC  │ ...   │
-│  └──────┘└──────┘└──────┘└──────┘└─────┘└─────┘└─────┘       │
-├─────────────────────────────────────────────────────────────────┤
-│                    Services Layer (Infrastructure)               │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐  │
-│  │ConfigService│ │SecuritySvc │ │ProxyService│ │CloudService│  │
-│  │JSON I/O     │ │Encryption  │ │SOCKS/HTTP  │ │Git sync    │  │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Adapters["Adapters"]
+        Agent["MCP · ACP · Built-in AI Chat"]
+        Human["Electron IPC · CLI"]
+    end
+    subgraph Runtime["Runtime"]
+        AE["AgentExecution<br/>Policy · Approval · Audit"]
+        HE["HumanExecution<br/>Audit without Agent Policy"]
+        Tools["Tools"]
+        Ops["Ops"]
+        Core["Core and services<br/>Sessions · Config · Credentials · Proxy · Git sync"]
+        AE --> Tools --> Ops
+        HE --> Ops
+        Ops --> Core
+    end
+    Plugins["Connector plugins<br/>SSH · Telnet · WinRM · Serial<br/>SFTP · FTP · SMB · VNC · RDP"]
+    Agent --> AE
+    Human --> HE
+    Core --> Plugins
 ```
 
-> The `AI Chat (36 tools)` box denotes Electron built-in AI Chat only. MCP and ACP are separate protocol-server adapters, and both expose the same 21 tools.
+> The built-in AI Chat has its own 36 tools; MCP and ACP are separate protocol-server adapters and both expose the same 21 shared tools. Every agent route runs the same lifecycle — `docs/execution-lifecycle.md`.
 
-- **Runtime Layer** has zero Electron dependency — shared by all adapters
-- **Plugin Layer** makes all connection types interchangeable and extensible
-- **Adapter Layer** is a thin protocol bridge — adding a new interface means adding a new adapter
-- **Credentials never exposed to AI** — only profile IDs cross the process boundary
+- **Runtime** has zero Electron dependency — shared by all adapters, and it is the only place policy, approval and audit live
+- **Plugins** make every connection type interchangeable (`bootstrapPlugins()` is the composition root)
+- **Adapters** are thin protocol bridges — a new interface is a new adapter, not a new policy path
+- **Credentials never reach an agent** — the agent surface takes a `profileId`; manual host/username/password is rejected
+- **Human routes are audited, not policy-gated**; agent routes are both, and `ask` fails closed without a UI
 
 ## Prerequisites
 
