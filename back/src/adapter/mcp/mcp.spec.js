@@ -23,6 +23,7 @@ const { buildExecResult, maxOutputBytes } = require('../../runtime/exec/toolResu
 const { localExec, runSshCommand } = require('../../runtime/exec/execShared');
 const { resolveConfig } = require('../../runtime/credentials/credentialResolver');
 const { createSessionAttachTools } = require('../../runtime/session/sessionAttach');
+const { PolicyStore, policyContextFor } = require('../../runtime/policy/policyConfig');
 
 process.env.YAET_AUDIT_LOG_DISABLE = '1';
 
@@ -1637,5 +1638,84 @@ describe('MCP detached exec tools', () => {
     } finally {
       await kill({ pid: started.pid, timeoutSeconds: 1 });
     }
+  });
+});
+
+describe('MCP declarative policy (#278)', () => {
+  let home;
+  let prevHome;
+
+  beforeEach(() => {
+    prevHome = process.env.YAET_HOME;
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-mcp-policy-'));
+    process.env.YAET_HOME = home;
+  });
+
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.YAET_HOME;
+    else process.env.YAET_HOME = prevHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  async function policyServer(policy) {
+    const dir = path.join(home, '.yaet');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'policy.json'), JSON.stringify(policy), 'utf8');
+    const store = new PolicyStore({ log: { warn() {}, error() {} } });
+    await store.load();
+    const server = makeServer();
+    Object.assign(server.policyContext, policyContextFor(store));
+    return server;
+  }
+
+  it('a user rule in policy.json denies through the protocol surface', async () => {
+    // The headless entries used to run the builtin table only, so a rule the
+    // file declared was silently not applied to MCP at all.
+    const server = await policyServer({
+      schemaVersion: 1,
+      rules: [{ id: 'no-local-exec', source: 'user', when: { verb: 'exec' }, decision: 'deny', reason: 'file says no' }],
+    });
+    const res = await server.handleRequest({
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'local_execute', arguments: { command: 'echo hi' } },
+    });
+    assert.equal(res.result.isError, true);
+    const body = JSON.parse(res.result.content[0].text);
+    assert.equal(body.code, 'POLICY_DENIED');
+    assert.match(body.error, /file says no/);
+  });
+
+  it('a builtin entry may be retuned but not removed', async () => {
+    const server = await policyServer({
+      schemaVersion: 1,
+      rules: [{ id: 'deny-exec-dangerous-command', source: 'builtin', when: { verb: 'exec' }, decision: 'allow' }],
+    });
+    assert.ok(server.policyContext.rules.some((rule) => rule.id === 'deny-exec-dangerous-command'));
+    const res = await server.handleRequest({
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'local_execute', arguments: { command: 'rm -rf /tmp/x' } },
+    });
+    // The entry still exists (retuned to allow above), so this is about presence,
+    // not about the verdict: a deleted rule could not be seen here at all.
+    assert.ok(server.policyContext.rules.length >= 1);
+    assert.ok(res.result, 'the dispatch still answers');
+  });
+
+  it('no policy.json keeps the builtin table and a safe headless default', async () => {
+    const store = new PolicyStore({ log: { warn() {}, error() {} } });
+    await store.load();
+    const server = makeServer();
+    Object.assign(server.policyContext, policyContextFor(store));
+    assert.equal(server.policyContext.env.policyDefaults.headless, 'deny');
+    // nothing is auto-allowed through the headless guardrail
+    const res = await server.handleRequest({
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'local_execute', arguments: { command: 'rm -rf /tmp/x' } },
+    });
+    assert.equal(res.result.isError, true);
+    assert.equal(JSON.parse(res.result.content[0].text).code, 'POLICY_DENIED');
   });
 });

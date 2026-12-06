@@ -57,13 +57,34 @@ function matchScope(scope, action, env) {
 
 function matchCommand(command, action, env) {
   if (command == null) return true;
+  const text = String(action.resource || '');
   if (typeof command === 'function') return !!command(action.resource, action, env);
   if (command === 'dangerous') {
     const rules = env.commandRules || DEFAULT_COMMAND_RULES;
-    return isDangerousCommand(action.resource || '', rules, env.log);
+    return isDangerousCommand(text, rules, env.log);
   }
-  if (command instanceof RegExp) return command.test(String(action.resource || ''));
-  return String(action.resource || '') === String(command);
+  if (command instanceof RegExp) return command.test(text);
+  if (command && typeof command === 'object') {
+    // Declarative forms used by policy.json (JSON has no RegExp/functions).
+    if (typeof command.equals === 'string') return text === command.equals;
+    if (typeof command.basename === 'string') {
+      return isDangerousCommand(text, { dangerousCommands: [command.basename], dangerousPatterns: [] }, env.log);
+    }
+    if (typeof command.pattern === 'string') {
+      try {
+        return new RegExp(command.pattern).test(text);
+      } catch (err) {
+        env.log?.warn?.(`Policy: invalid command pattern ${command.pattern}: ${err.message}`);
+        return false;
+      }
+    }
+    if (Array.isArray(command.anyOf)) return command.anyOf.some((value) => matchCommand(value, action, env));
+    if (command.dangerousCommands || command.dangerousPatterns) {
+      return isDangerousCommand(text, command, env.log);
+    }
+    return false;
+  }
+  return text === String(command);
 }
 
 /**

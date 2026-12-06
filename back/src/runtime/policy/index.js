@@ -6,6 +6,7 @@ const { checkPolicy, createPolicyEnv, DEFAULT_LOCAL_WRITE_ROOT } = require('./ch
 const { policyDenialResult, hintFor } = require('./denial');
 const { isDangerousCommand, sanitizeCommandRules, DEFAULT_COMMAND_RULES } = require('./command');
 const { GrantStore, scopeMatches, scopesForAction, POLICY_GRANTS_FILE, DEFAULT_GRANT_TTL_MS } = require('./grants');
+const { PolicyStore, POLICY_FILE, DEFAULT_POLICY, effectiveRules, migrateSafetyRules, normalizePolicy } = require('./policyConfig');
 
 module.exports = {
   VERB,
@@ -33,4 +34,10 @@ module.exports = {
   scopesForAction,
   POLICY_GRANTS_FILE,
   DEFAULT_GRANT_TTL_MS,
+  PolicyStore,
+  POLICY_FILE,
+  DEFAULT_POLICY,
+  effectiveRules,
+  migrateSafetyRules,
+  normalizePolicy,
 };

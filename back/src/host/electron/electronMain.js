@@ -217,6 +217,7 @@ const { RuntimeAPI } = require("../../runtime/core/runtimeAPI");
 const { SessionRegistry } = require("../../runtime/core/sessionRegistry");
 const { ApprovalQueue } = require("../../runtime/policy/approvalQueue");
 const { GrantStore } = require("../../runtime/policy/grants");
+const { PolicyStore } = require("../../runtime/policy/policyConfig");
 const { getAppConfigPath, getKeytarIdentity } = require("../../runtime/services/envConfig");
 const { createElectronPlatform } = require("./platform/electron");
 
@@ -312,6 +313,10 @@ app.on('ready', () => {
   runtime = new RuntimeAPI(log, { platform });
   runtime.setSecretRepo(() => allSecrets);
   runtime.setProxyRepo(() => allProxies);
+  // Declarative policy lives outside settings.json (the renderer rewrites it).
+  // Changes to policy.json take effect on restart.
+  runtime.policyStore = new PolicyStore({ configService, log });
+  runtime.policyStore.load().catch((err) => log.error(`Policy load failed: ${err.message}`));
 
   initHandlerBeforeSettingLoad();
 
@@ -390,7 +395,12 @@ function initHandlerBeforeSettingLoad() {
   expressApp = initBackend(log);
 
   initConfigFilesIpcHandler(log, mainWindow, reloadProxies, reloadSecrets,
-    (settings) => { lastSettings = settings; });
+    (settings) => {
+      lastSettings = settings;
+      // One-way migration of settings.ai.safetyRules into policy.json.
+      runtime.policyStore.load({ safetyRules: settings?.ai?.safetyRules })
+        .catch((err) => log.error(`Policy migration failed: ${err.message}`));
+    });
   initCloudIpcHandler(log, () => allProxies, () => allSecrets);
   initSettingBackupIpcHandler(log, mainWindow);
   initSecurityIpcHandler(log, platform);

@@ -6,10 +6,11 @@ const { createConnector } = require('../../runtime/connectors/registry');
 const { bootstrapPlugins } = require('../../host/plugins/loader');
 const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { createSshPool } = require('../../runtime/session/sshPool');
+const { PolicyStore, policyContextFor } = require('../../runtime/policy/policyConfig');
 
 const log = new Logger('acp-server');
 
-function main() {
+async function main() {
   const getMasterKey = async () => resolveMasterKey();
 
   // Headless entry is the composition root: register the plugin connectors
@@ -35,6 +36,11 @@ function main() {
     createSshSession,
   });
 
+  // Same declarative policy as MCP and the built-in chat (see mcp/index.js).
+  const policyStore = new PolicyStore({ log });
+  await policyStore.load();
+  Object.assign(server.policyContext, policyContextFor(policyStore));
+
   for (const tool of tools) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
   }
@@ -47,4 +53,7 @@ function main() {
   });
 }
 
-main();
+main().catch((err) => {
+  log.error(`ACP server failed to start: ${err.message}`);
+  process.exit(1);
+});

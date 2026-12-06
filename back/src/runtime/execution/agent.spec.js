@@ -135,6 +135,54 @@ describe('execution: AgentExecution', () => {
     assert.equal(res.policyId, 'ask-exec');
   });
 
+  it('headless ask runs only with headless:"allow" AND acknowledgeRisk', async () => {
+    const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
+    const make = (acknowledged) => {
+      const context = agentContext('mcp', { command: 'ls' });
+      context.rules = [{ id: 'ask-exec', decision: 'ask', reason: 'review', match: { verb: 'exec' } }];
+      context.env = { policyDefaults: { headless: 'allow', ui: 'ask' }, policyAcknowledgedRisk: acknowledged };
+      return context;
+    };
+
+    let calls = 0;
+    const ok = await agentExecution.run({
+      action,
+      args: { command: 'ls' },
+      context: make(true),
+      execute: async () => { calls += 1; return { ok: true }; },
+    });
+    assert.deepEqual(ok, { ok: true });
+    assert.equal(calls, 1);
+
+    const denied = await agentExecution.run({
+      action,
+      args: { command: 'ls' },
+      context: make(false),
+      execute: async () => { calls += 1; return { ok: true }; },
+    });
+    assert.equal(denied.ok, false);
+    assert.equal(calls, 1);
+  });
+
+  it('ui:"allow" skips the approval prompt', async () => {
+    const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
+    const context = agentContext('acp', { command: 'ls' });
+    context.rules = [{ id: 'ask-exec', decision: 'ask', reason: 'review', match: { verb: 'exec' } }];
+    context.env = { policyDefaults: { headless: 'deny', ui: 'allow' } };
+    let approvals = 0;
+    context.approval = async () => { approvals += 1; return true; };
+    let calls = 0;
+    const res = await agentExecution.run({
+      action,
+      args: { command: 'ls' },
+      context,
+      execute: async () => { calls += 1; return { ok: true }; },
+    });
+    assert.deepEqual(res, { ok: true });
+    assert.equal(approvals, 0);
+    assert.equal(calls, 1);
+  });
+
   it('ask with a rejecting approval fails closed', async () => {
     const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
     const context = agentContext('mcp', { command: 'ls' });

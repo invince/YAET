@@ -581,13 +581,19 @@ function approvalFor(runtime, sessionContext, args) {
 }
 
 async function executeTool(runtime, toolName, args, sessionContext = {}) {
-  const commandRules = sanitizeCommandRules(sessionContext.safetyRules || null);
+  const policyStore = runtime?.policyStore;
+  const policy = policyStore ? policyStore.get() : null;
+  const commandRules = policyStore
+    ? policyStore.getCommandRules()
+    : sanitizeCommandRules(sessionContext.safetyRules || null);
   const policyEnv = createPolicyEnv({
     downloadDir: sessionContext.downloadDir,
     commandRules,
     grants: runtime?.grantStore || null,
+    policyDefaults: policy ? policy.defaults : null,
+    policyAcknowledgedRisk: policy ? policy.acknowledgeRisk : false,
   });
-  const rules = buildApprovalRules(commandRules.mode);
+  const rules = policyStore ? policyStore.getEffectiveRules() : buildApprovalRules(commandRules.mode);
   const handlers = createBuiltinAiHandlers({ runtime, sessionContext });
   const handler = handlers[toolName];
 

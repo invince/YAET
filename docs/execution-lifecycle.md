@@ -307,7 +307,6 @@ tool = 2 lines ending in `UNKNOWN_TOOL`.
 
 - **#279** — UI to review and revoke the persistent grants written to
   `~/.yaet/policy.grants.json`.
-- **#278** — user-configurable rules in `~/.yaet/policy.json`.
 - **#289** — plugin frontend code runs in the app document and inherits the whole
   IPC bridge; the audit trail cannot tell a plugin action from a core one beyond
   the `caller: plugin` label.

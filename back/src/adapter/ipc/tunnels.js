@@ -25,6 +25,7 @@ function getService(log, runtime) {
     service = new TunnelService(log, {
       runtime,
       approvalQueue: runtime && runtime.approvalQueue,
+      grantTtlMs: runtime?.policyStore?.getDefaults?.().grantTtlMs,
     });
   }
   return service;

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { MCPServer } = require('./server');
 const { registerAll } = require('./setup');
+const { PolicyStore, policyContextFor } = require('../../runtime/policy/policyConfig');
 const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { Logger } = require('../../runtime/platform/logger');
 const { bootstrapPlugins } = require('../../host/plugins/loader');
@@ -11,7 +12,7 @@ function getMasterKey() {
   return resolveMasterKey();
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const transport = args.includes('--transport')
     ? args[args.indexOf('--transport') + 1] || 'stdio'
@@ -29,6 +30,14 @@ function main() {
 
   registerAll(server, getMasterKey, log, undefined);
 
+  // ~/.yaet/policy.json is the declarative policy for every agent surface, not
+  // just the built-in chat: without this the headless protocols silently ran the
+  // builtin table while the file claimed otherwise. A headless:"allow" without
+  // acknowledgeRisk throws here and aborts startup on purpose.
+  const policyStore = new PolicyStore({ log });
+  await policyStore.load();
+  Object.assign(server.policyContext, policyContextFor(policyStore));
+
   if (transport === 'stdio') {
     log.info('Starting MCP server (stdio transport)...');
     server.runStdio().then(() => process.exit(0)).catch((err) => {
@@ -41,4 +50,7 @@ function main() {
   }
 }
 
-main();
+main().catch((err) => {
+  log.error(`MCP server failed to start: ${err.message}`);
+  process.exit(1);
+});

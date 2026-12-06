@@ -52,11 +52,19 @@ const AgentExecution = {
       if (verdict.decision === 'deny') return denied(decided, verdict);
 
       if (verdict.decision === 'ask') {
-        // No approval channel means no UI to ask: fail closed rather than let a
-        // headless caller sit on a timeout.
-        if (typeof context.approval !== 'function') return denied(decided, verdict);
-        const approved = await context.approval(decided, verdict);
-        if (!approved) return denied(decided, verdict);
+        const defaults = context.env && context.env.policyDefaults;
+        const acknowledged = !!(context.env && context.env.policyAcknowledgedRisk);
+        // No approval channel means no UI to ask. headless:"allow" is the
+        // explicit guardrail switch (validated against acknowledgeRisk at
+        // policy load); otherwise fail closed instead of waiting on a timeout.
+        if (typeof context.approval !== 'function') {
+          if (!(defaults && defaults.headless === 'allow' && acknowledged)) {
+            return denied(decided, verdict);
+          }
+        } else if (!(defaults && defaults.ui === 'allow')) {
+          const approved = await context.approval(decided, verdict);
+          if (!approved) return denied(decided, verdict);
+        }
       }
 
       return finish({ context, action: decided, execute });
