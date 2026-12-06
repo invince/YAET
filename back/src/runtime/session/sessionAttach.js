@@ -371,11 +371,6 @@ function outputResult(entry, read, status, waitMs, idleMs, extra = {}) {
 function createSessionAttachTools(options = {}) {
   const log = options.log || new Logger('mcp-session-attach');
   const getMasterKey = options.getMasterKey || (async () => resolveMasterKey());
-  // The agent surface only accepts a profile; the resolver is injectable so the
-  // PTY tests can drive session semantics without a real credential store.
-  // Same seam as `getExplorer` in tools/shared/scp.js — the default is the
-  // enforcing resolver, so production can never reach manual credentials.
-  const resolveSshConfig = options.resolveSshConfig || resolveAgentProfileConfig;
   const registry = options.registry || new Map();
   const createSshSession = options.createSshSession || (() => {
     throw Object.assign(new Error('SSH terminal runtime unavailable: no SSH session factory provided'), {
@@ -493,7 +488,7 @@ function createSessionAttachTools(options = {}) {
             entry.profileId = args.profileId;
             connectOptions = { rows, cols };
           } else if (target === 'ssh') {
-            const sshConfig = await resolveSshConfig(args, getMasterKey);
+            const sshConfig = await resolveAgentProfileConfig(args, getMasterKey);
             entry = makeEntry(sessionId, target, createSshSession(sshConfig), options);
             entry.profileId = sshConfig.profileId || undefined;
             entry.profileName = sshConfig.profileName || undefined;

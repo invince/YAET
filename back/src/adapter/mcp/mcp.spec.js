@@ -34,6 +34,34 @@ function makeServer(createSession) {
   return server;
 }
 
+/**
+ * Real profile fixture: an encrypted profiles.json/secrets.json pair in a temp
+ * YAET_HOME. Suites that used to pass `{host, username, password}` straight to a
+ * tool now pass `profileId` and let the *real* resolver run — the credential rule
+ * is then exercised by every case instead of only by the dedicated ones.
+ */
+function makeProfileHome(profiles, secrets) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-mcp-fixture-'));
+  const dir = path.join(home, '.yaet');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'profiles.json'), CryptoJS.AES.encrypt(JSON.stringify({ profiles }), MASTER_KEY).toString());
+  fs.writeFileSync(path.join(dir, 'secrets.json'), CryptoJS.AES.encrypt(JSON.stringify({ secrets }), MASTER_KEY).toString());
+  return home;
+}
+
+function sshFixture(id, name, { host = '127.0.0.1', login = 'root' } = {}) {
+  return [
+    {
+      id,
+      name,
+      profileType: 'SSH_TERMINAL',
+      category: 'TERMINAL',
+      profileData: { SSH_TERMINAL: { host, login, authType: 'secret', secretId: `s-${id}` } },
+    },
+    { id: `s-${id}`, secretType: 'SSH_KEY', login, key: '[REDACTED PRIVATE KEY]' },
+  ];
+}
+
 function fakeSessionWithSudo(result) {
   return () => ({
     exec: async () => result,
@@ -355,9 +383,23 @@ describe('MCP exec tool contract', () => {
 });
 
 describe('MCP session_attach tool contract', () => {
-  // Session semantics, not credential resolution: the tools take a profile and
-  // the resolver is injected (same seam as getExplorer in the SCP suite).
-  const ptyProfile = async () => ({ profileId: 'p-pty', host: '127.0.0.1', port: 22, username: 'root' });
+  // Real fixture profile: these cases go through resolveAgentProfileConfig, so
+  // every one of them also proves the tool takes a profile and nothing else.
+  let home;
+  let prevHome;
+
+  beforeEach(() => {
+    prevHome = process.env.YAET_HOME;
+    const [profileEntry, secretEntry] = sshFixture('p-pty', 'pty-fixture');
+    home = makeProfileHome([profileEntry], [secretEntry]);
+    process.env.YAET_HOME = home;
+  });
+
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.YAET_HOME;
+    else process.env.YAET_HOME = prevHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
 
   function fakeTerminal(initialOutput = 'remote $ ', responses = {}) {
     const session = new EventEmitter();
@@ -410,7 +452,7 @@ describe('MCP session_attach tool contract', () => {
     const h = handlers(createSessionAttachTools({
       createSshSession: () => pty,
       createLocalSession: () => pty,
-      resolveSshConfig: ptyProfile,
+      getMasterKey: async () => MASTER_KEY,
     }));
 
     const started = await h.session_attach({ profileId: 'p-pty', waitSeconds: 0.2, idleMs: 10 });
@@ -492,7 +534,7 @@ describe('MCP session_attach tool contract', () => {
       },
       close: async () => {},
     };
-    const h = handlers(createSessionAttachTools({ createSshSession: () => session, resolveSshConfig: ptyProfile }));
+    const h = handlers(createSessionAttachTools({ createSshSession: () => session, getMasterKey: async () => MASTER_KEY }));
 
     const failed = await h.session_attach({ profileId: 'p-pty' });
     assert.equal(failed.ok, false);
@@ -824,24 +866,28 @@ describe('MCP known_hosts tool', () => {
 });
 
 describe('MCP SCP tool contract', () => {
+  let home;
   let prevHome;
+  // A real fixture profile, not manual host/username: every case below resolves
+  // credentials through the same path production uses. Only the explorer itself
+  // is faked (that is the transport, not the credential rule).
   const profile = { profileId: 'p-scp' };
-  // Explorer is injected, so these cases exercise transfer semantics rather than
-  // credential resolution; the profile rule itself is asserted below.
   const scpTools = (factory = () => fakeExplorer()) => createSCPTools(
     async () => MASTER_KEY,
-    undefined,
-    { getExplorer: async () => factory() },
+    () => factory(),
   );
 
   beforeEach(() => {
     prevHome = process.env.YAET_HOME;
-    delete process.env.YAET_HOME;
+    const [profileEntry, secretEntry] = sshFixture('p-scp', 'scp-fixture', { host: 'example.com', login: 'tester' });
+    home = makeProfileHome([profileEntry], [secretEntry]);
+    process.env.YAET_HOME = home;
   });
 
   afterEach(() => {
     if (prevHome === undefined) delete process.env.YAET_HOME;
     else process.env.YAET_HOME = prevHome;
+    fs.rmSync(home, { recursive: true, force: true });
   });
 
   function fakeExplorer(initial = {}) {
@@ -1015,12 +1061,38 @@ describe('MCP SCP tool contract', () => {
   it('default wiring (no injected factory) does not throw on construction', async () => {
     // Guards the same regression end-to-end: the tool must fail with a transport
     // error, never a TypeError from `new`-less class invocation.
-    // Must use the real factory chain: injecting getExplorer would skip the
-    // ScpFileExplorer construction this regression guard is about.
+    // No explorer injected here on purpose: this guard is about the real
+    // ScpFileExplorer construction path (the `new`-less class regression).
     const entry = tool(createSCPTools(async () => MASTER_KEY), 'scp_list_files');
     const result = await entry.handler({ profileName: 'nope-does-not-exist', path: '/' }).catch((e) => ({ ok: false, error: e.message }));
     assert.equal(result.ok, false);
     assert.doesNotMatch(result.error || '', /without 'new'/);
+  });
+
+  it('resolves the connection from the profile, not from the arguments', async () => {
+    // The point of #304: the tool must reach the fixture profile's host/login
+    // through the encrypted store. Asserting on the config the explorer receives
+    // is the only way to see that, since the transport itself is faked.
+    const seen = [];
+    // createExplorer is called as (log, config)
+    const tools = createSCPTools(async () => MASTER_KEY, (_log, config) => {
+      seen.push(config);
+      return fakeExplorer({ dirs: ['/'], files: {} });
+    });
+    const result = await tool(tools, 'scp_list_files').handler({ ...profile, path: '/' });
+    assert.equal(result.ok, true);
+    const config = seen.at(-1);
+    assert.ok(config, 'explorer must be constructed with a resolved config');
+    assert.equal(config.host, 'example.com');
+    assert.equal(config.username, 'tester');
+    assert.equal(config.profileId, 'p-scp');
+    // and a host smuggled in next to the profile is refused outright, not ignored
+    const smuggled = await tool(tools, 'scp_list_files')
+      .handler({ ...profile, path: '/', host: 'evil.example' })
+      .catch((err) => ({ ok: false, code: err.code }));
+    assert.equal(smuggled.ok, false);
+    assert.equal(smuggled.code, 'MANUAL_CREDENTIALS_FORBIDDEN');
+    assert.equal(seen.at(-1).host, 'example.com', 'the refused call must not build an explorer');
   });
 
   it('scp_list_files defaults to / and returns ok envelope', async () => {
