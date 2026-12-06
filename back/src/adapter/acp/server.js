@@ -1,8 +1,6 @@
 const readline = require('readline');
 const crypto = require('crypto');
-const {
-  isExecutionWrapped, runTool, recordUnknownTool, recordParseError,
-} = require('../../runtime/execution/toolRunner');
+const { runTool, recordUnknownTool, recordParseError } = require('../../runtime/execution/toolRunner');
 
 // `session/prompt` is a text prompt, not a tool runner. This server has no
 // model, so it historically called every registered tool with
@@ -19,8 +17,9 @@ const PROMPT_EXCLUDED_TOOLS = new Set([
 ]);
 
 class ACPServer {
-  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
+  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }, options = {}) {
     this.serverInfo = serverInfo;
+    this.policyContext = { rules: options.rules, env: options.env };
     this.tools = new Map();
     this.sessions = new Map();
     this._requestId = 0;
@@ -102,9 +101,14 @@ class ACPServer {
       if (PROMPT_EXCLUDED_TOOLS.has(toolName)) continue;
       const args = { prompt: promptText, sessionId, model: model || session.model };
       try {
-        const result = isExecutionWrapped(tool.handler)
-          ? await tool.handler(args)
-          : await runTool({ name: toolName, args, source: 'acp', execute: () => tool.handler(args) });
+        const result = await runTool({
+          name: toolName,
+          args,
+          source: 'acp',
+          rules: this.policyContext?.rules,
+          env: this.policyContext?.env,
+          execute: () => tool.handler(args),
+        });
         const resultStr = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         accumulatedResult += `\n[Tool: ${toolName}]\n${resultStr}\n`;
       } catch (err) {
@@ -153,9 +157,14 @@ class ACPServer {
 
     const tool = this.tools.get(name);
     try {
-      const result = isExecutionWrapped(tool.handler)
-        ? await tool.handler(args || {})
-        : await runTool({ name, args: args || {}, source: 'acp', execute: () => tool.handler(args || {}) });
+      const result = await runTool({
+        name,
+        args: args || {},
+        source: 'acp',
+        rules: this.policyContext?.rules,
+        env: this.policyContext?.env,
+        execute: () => tool.handler(args || {}),
+      });
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: { type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) },

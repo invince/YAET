@@ -1,14 +1,7 @@
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
 const { createSharedTools } = require('../../runtime/tools/shared');
-const { checkPolicy, policyDenialResult, createPolicyEnv } = require('../../runtime/policy');
-const {
-  createRequestContext,
-  attachRequestContext,
-  recordIngress,
-  recordDecision,
-  recordResult,
-  resolveTarget,
-} = require('../../runtime/audit/auditLog');
+const { createPolicyEnv } = require('../../runtime/policy');
+const { runTool } = require('../../runtime/execution/toolRunner');
 
 /**
  * These four names also exist for MCP/ACP, so their schema is taken from the
@@ -575,86 +568,46 @@ function needsApproval(toolName) {
 }
 
 async function executeTool(runtime, toolName, args, sessionContext = {}) {
-  const origin = {
-    caller: 'ai',
-    uiPresent: true,
-    chatSessionId: sessionContext.chatSessionId,
-  };
   const policyEnv = createPolicyEnv({
     downloadDir: sessionContext.downloadDir,
     commandRules: sessionContext.safetyRules,
   });
-
-  // One request context threads ingress/decision/result (and the
-  // withPolicy-wrapped handlers) into a single requestId chain.
-  const ctx = createRequestContext({ caller: 'ai', agent: 'ai' });
-  if (args && typeof args === 'object') attachRequestContext(args, ctx);
-  const ingressOk = recordIngress({
-    requestId: ctx.requestId,
-    caller: 'ai',
-    agent: 'ai',
-    tool: toolName,
-    args,
-    target: resolveTarget(args),
-  });
-  ctx.ingressWritten = true;
-
-  // Phase A2: policy is prepended and can only deny. The legacy ApprovalManager
-  // stays downstream so the UI's "ask the user" semantics are preserved.
-  const verdict = checkPolicy(toolName, args, { origin, env: policyEnv });
-  const decisionOk = recordDecision({
-    requestId: ctx.requestId,
-    caller: 'ai',
-    agent: 'ai',
-    tool: toolName,
-    decision: verdict.decision,
-    policyId: verdict.policyId,
-    reason: verdict.reason,
-    verb: verdict.action.verb,
-    effect: verdict.action.effect,
-    target: verdict.action.target,
-  });
-  ctx.decisionWritten = true;
-  if ((!ingressOk || !decisionOk) && verdict.action.effect === 'privilege') {
-    return policyDenialResult(verdict.action, {
-      policyId: 'audit-unavailable',
-      reason: 'The audit log could not be written for a privilege action.',
-    });
-  }
-  if (verdict.decision === 'deny') {
-    return policyDenialResult(verdict.action, verdict);
-  }
-
-  if (needsApproval(toolName) && runtime?.approvalManager) {
-    const result = await runtime.approvalManager.request(toolName, args);
-    if (!result.approved) {
-      recordResult({ requestId: ctx.requestId, caller: 'ai', agent: 'ai', tool: toolName, ok: false, errorCode: 'APPROVAL_DENIED' });
-      ctx.resultWritten = true;
-      return { error: `Command rejected: ${result.reason}` };
-    }
-  }
-
-  const handlers = createBuiltinAiHandlers({ runtime, sessionContext, origin, policyEnv });
+  const handlers = createBuiltinAiHandlers({ runtime, sessionContext });
   const handler = handlers[toolName];
-  if (!handler) {
-    recordResult({ requestId: ctx.requestId, caller: 'ai', agent: 'ai', tool: toolName, ok: false, errorCode: 'UNKNOWN_TOOL' });
-    ctx.resultWritten = true;
-    throw new Error(`Unknown tool: ${toolName}`);
-  }
+
+  // Approval stays a dispatch concern: asking the user is a chat interaction,
+  // not an execution decision (the shared approval queue is #277). It runs
+  // inside `execute` so a rejection still lands in the same audit chain.
+  let rejection = null;
+
   try {
-    return await handler(args);
+    return await runTool({
+      name: toolName,
+      args,
+      source: 'ai',
+      agent: 'ai',
+      env: policyEnv,
+      execute: async () => {
+        if (needsApproval(toolName) && runtime?.approvalManager) {
+          const decision = await runtime.approvalManager.request(toolName, args);
+          if (!decision.approved) {
+            rejection = decision.reason;
+            const error = new Error(`Command rejected: ${decision.reason}`);
+            error.code = 'APPROVAL_DENIED';
+            throw error;
+          }
+        }
+        if (!handler) {
+          const error = new Error(`Unknown tool: ${toolName}`);
+          error.code = 'UNKNOWN_TOOL';
+          throw error;
+        }
+        return handler(args);
+      },
+    });
   } catch (error) {
-    if (!ctx.resultWritten) {
-      recordResult({
-        requestId: ctx.requestId,
-        caller: 'ai',
-        agent: 'ai',
-        tool: toolName,
-        ok: false,
-        errorCode: error.code || error.name || 'ERROR',
-      });
-      ctx.resultWritten = true;
-    }
+    // Same observable result the chat loop always got for a rejected command.
+    if (error.code === 'APPROVAL_DENIED') return { error: `Command rejected: ${rejection}` };
     throw error;
   }
 }

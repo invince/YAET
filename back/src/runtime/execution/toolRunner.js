@@ -1,26 +1,39 @@
 /**
- * Tool runner: adapts a tool collection to the AgentExecution lifecycle.
+ * Tool runner: the single bridge between a protocol dispatch point and the
+ * agent execution lifecycle.
  *
- * `wrapTools` replaces the old withPolicy wrapper for agent-facing tool sets:
- * every handler runs through one ingress -> decision -> result chain owned by
- * execution. Handlers that are not pre-wrapped (protocol adapters may register
- * bare test tools) go through `runTool` too, so a protocol layer never writes
- * audit lines itself.
+ * The lifecycle lives at the **entry**, not around the tool collection: each
+ * protocol adapter's dispatch site (MCP `_handleToolCall`, ACP `tools/call` and
+ * `session/prompt`, the built-in AI's `executeTool`) calls `runTool()` with the
+ * tool name and a callback that performs the work. Tools themselves stay pure
+ * schema + handler, and a handler can only be reached from inside `run()`.
+ *
+ * An earlier revision wrapped the tool collection instead (`wrapTools()`). It
+ * worked, but it hid the lifecycle inside the handler signature and left two
+ * ways to enter — wrapped, or the adapter's "not wrapped" fallback. Removed on
+ * purpose: one entry shape, no marker, nothing to forget.
  */
 const agentExecution = require('./agent');
 const { createContext } = require('./context');
 const { newRequestId, recordIngress, recordResult } = require('../audit/auditLog');
 
-const EXECUTION_WRAPPED = Symbol.for('yaet.execution.wrapped');
-
+/**
+ * Run one tool call through ingress -> decision -> result.
+ *
+ * @param {object}   options
+ * @param {string}   options.name       tool name (verb/effect come from the policy tables)
+ * @param {object}   [options.args]     raw tool arguments
+ * @param {string}   options.source     'mcp' | 'acp' | 'ai' | ...
+ * @param {string}   [options.agent]    agent identity, when the caller knows one
+ * @param {array}    [options.rules]    policy rules override (tests / per-server config)
+ * @param {object}   [options.env]      policy env (download dir, command rules…)
+ * @param {function} [options.approval] (action, verdict) => boolean; absent = fail closed on 'ask'
+ * @param {function} options.execute    the work; its result is returned unchanged
+ */
 function runTool({ name, args, source, agent, rules, env, approval, execute }) {
   const actor = { kind: 'agent' };
   if (agent) actor.id = agent;
-  const context = createContext({
-    source,
-    actor,
-    toolName: name,
-  });
+  const context = createContext({ source, actor, toolName: name });
   context.args = args || {};
   if (rules !== undefined) context.rules = rules;
   if (env !== undefined) context.env = env;
@@ -28,58 +41,12 @@ function runTool({ name, args, source, agent, rules, env, approval, execute }) {
   return agentExecution.run({ action: { tool: name }, context, execute });
 }
 
-function wrapHandler(name, handler, options) {
-  const wrapped = async function executionWrapped(args = {}) {
-    return runTool({
-      name,
-      args,
-      source: options.source,
-      agent: options.agent,
-      rules: options.rules,
-      env: options.env,
-      approval: options.approval,
-      execute: () => handler(args),
-    });
-  };
-  wrapped[EXECUTION_WRAPPED] = true;
-  return wrapped;
-}
-
-function wrapTools(tools, options = {}) {
-  if (Array.isArray(tools)) {
-    return tools.map((tool) => ({
-      ...tool,
-      handler: wrapHandler(tool.name, tool.handler, options),
-    }));
-  }
-
-  if (tools && typeof tools === 'object') {
-    const out = {};
-    for (const [name, value] of Object.entries(tools)) {
-      if (typeof value === 'function') {
-        out[name] = wrapHandler(name, value, options);
-      } else if (value && typeof value.handler === 'function') {
-        out[name] = { ...value, handler: wrapHandler(name, value.handler, options) };
-      } else {
-        out[name] = value;
-      }
-    }
-    return out;
-  }
-
-  throw new Error('wrapTools: tools must be an array or an object map');
-}
-
-function isExecutionWrapped(handler) {
-  return !!(handler && handler[EXECUTION_WRAPPED]);
-}
-
+/** Unknown tool name: ingress + failed result, no decision (nothing decided). */
 function recordUnknownTool({ source, name, args, errorCode }) {
   const requestId = newRequestId();
-  const caller = source;
   const tool = name == null ? null : name;
-  recordIngress({ requestId, caller, tool, args });
-  recordResult({ requestId, caller, tool, ok: false, errorCode });
+  recordIngress({ requestId, caller: source, tool, args });
+  recordResult({ requestId, caller: source, tool, ok: false, errorCode });
 }
 
 /**
@@ -97,10 +64,7 @@ function recordParseError({ source, error }) {
 }
 
 module.exports = {
-  EXECUTION_WRAPPED,
   runTool,
-  wrapTools,
-  isExecutionWrapped,
   recordUnknownTool,
   recordParseError,
 };

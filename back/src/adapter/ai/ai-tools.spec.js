@@ -104,3 +104,30 @@ test('ai: executeTool audits local_execute and the builtin-ai ftp path', async (
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('ai: a rejected approval still returns the chat-shaped error and audits APPROVAL_DENIED', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-ai-approval-'));
+  const prevLog = process.env.YAET_AUDIT_LOG_PATH;
+  const prevDisable = process.env.YAET_AUDIT_LOG_DISABLE;
+  process.env.YAET_AUDIT_LOG_PATH = path.join(tmp, 'audit.log');
+  delete process.env.YAET_AUDIT_LOG_DISABLE;
+  try {
+    const runtime = {
+      ...fakeRuntime({}),
+      approvalManager: { request: async () => ({ approved: false, reason: 'user said no' }) },
+    };
+    const res = await executeTool(runtime, 'local_execute', { command: 'echo hi' }, {});
+
+    // The chat loop keeps getting the same shape it always did.
+    assert.deepEqual(res, { error: 'Command rejected: user said no' });
+
+    const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    assert.equal(entries[2].ok, false);
+    assert.equal(entries[2].errorCode, 'APPROVAL_DENIED');
+  } finally {
+    if (prevLog === undefined) delete process.env.YAET_AUDIT_LOG_PATH; else process.env.YAET_AUDIT_LOG_PATH = prevLog;
+    if (prevDisable === undefined) delete process.env.YAET_AUDIT_LOG_DISABLE; else process.env.YAET_AUDIT_LOG_DISABLE = prevDisable;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -16,6 +16,7 @@ const {
   DEFAULT_COMMAND_RULES,
 } = require('./index');
 const { createSharedTools } = require('../tools/shared');
+const { runTool } = require('../execution/toolRunner');
 const { createBuiltinAiHandlers } = require('../tools/builtin-ai');
 
 // Audit output is covered by auditLog.spec; keep this suite from writing to ~/.yaet.
@@ -36,6 +37,30 @@ function shared(origin = ORIGIN) {
 
 function byName(tools) {
   return Object.fromEntries(tools.map((t) => [t.name, t]));
+}
+
+// The lifecycle lives at the dispatch point (adapter/mcp, adapter/acp,
+// adapter/ai), so tests drive it the same way the adapters do: never call a
+// tool handler directly when the assertion is about policy or audit.
+function dispatch(tools, name, args, source = 'test', policyEnv = env) {
+  const tool = byName(tools)[name];
+  return runTool({
+    name,
+    args,
+    source,
+    env: policyEnv,
+    execute: () => tool.handler(args),
+  });
+}
+
+function dispatchHandler(handlers, name, args, source = 'ai', policyEnv = env) {
+  return runTool({
+    name,
+    args,
+    source,
+    env: policyEnv,
+    execute: () => handlers[name](args),
+  });
 }
 
 function fakeRuntime() {
@@ -211,9 +236,8 @@ describe('policy: dangerous command cases migrated from ApprovalManager', () => 
     assert.equal(checkPolicy('local_execute', { command: 'rm -rf /' }, { origin: ORIGIN, env: custom }).decision, 'allow');
   });
 
-  it('denies through the wrapped tool and returns an actionable hint', async () => {
-    const local = byName(shared()).local_execute;
-    const res = await local.handler({ command: 'rm -rf /tmp/x' });
+  it('denies through the dispatch point and returns an actionable hint', async () => {
+    const res = await dispatch(shared(), 'local_execute', { command: 'rm -rf /tmp/x' });
     assert.equal(res.ok, false);
     assert.equal(res.code, 'POLICY_DENIED');
     assert.equal(res.policyId, 'deny-exec-dangerous-command');
@@ -221,8 +245,7 @@ describe('policy: dangerous command cases migrated from ApprovalManager', () => 
   });
 
   it('leaves a safe local command working', async () => {
-    const local = byName(shared()).local_execute;
-    const res = await local.handler({ command: 'true' });
+    const res = await dispatch(shared(), 'local_execute', { command: 'true' });
     assert.equal(res.ok, true, JSON.stringify(res));
   });
 
@@ -318,10 +341,10 @@ describe('policy: audit chain', () => {
     process.env.YAET_AUDIT_LOG_DIR = dir;
     delete process.env.YAET_AUDIT_LOG_DISABLE;
     try {
-      const local = byName(shared({ caller: 'mcp', uiPresent: false })).local_execute;
+      const tools = shared({ caller: 'mcp', uiPresent: false });
       const args = { command: 'echo reused' };
-      await local.handler(args);
-      await local.handler(args);
+      await dispatch(tools, 'local_execute', args, 'mcp');
+      await dispatch(tools, 'local_execute', args, 'mcp');
 
       const entries = readEntries(dir);
       const ids = [...new Set(entries.map((e) => e.requestId))];
@@ -344,24 +367,19 @@ describe('policy: bypass matrix', () => {
   async function runMatrix() {
     const results = {};
 
-    const mcp = byName(shared({ caller: 'mcp', uiPresent: false })).scp_delete_file;
-    results['MCP -> shared'] = await mcp.handler({ path: '/tmp/x' });
+    results['MCP -> shared'] = await dispatch(
+      shared({ caller: 'mcp', uiPresent: false }), 'scp_delete_file', { path: '/tmp/x' }, 'mcp');
 
-    const acp = byName(shared({ caller: 'acp', uiPresent: false })).scp_delete_file;
-    results['ACP -> shared'] = await acp.handler({ path: '/tmp/x' });
+    results['ACP -> shared'] = await dispatch(
+      shared({ caller: 'acp', uiPresent: false }), 'scp_delete_file', { path: '/tmp/x' }, 'acp');
 
-    const aiShared = byName(shared({ caller: 'ai', uiPresent: true })).scp_delete_file;
-    results['AI -> shared'] = await aiShared.handler({ path: '/tmp/x' });
+    results['AI -> shared'] = await dispatch(
+      shared({ caller: 'ai', uiPresent: true }), 'scp_delete_file', { path: '/tmp/x' }, 'ai');
 
-    const aiHandlers = createBuiltinAiHandlers({
-      runtime: fakeRuntime(),
-      sessionContext: {},
-      origin: { caller: 'ai', uiPresent: true },
-      policyEnv: env,
-    });
-    results['AI -> builtin-ai'] = await aiHandlers.scp_delete_files({
-      profileId: 'p1', path: '/tmp', items: [{ name: 'x', type: 'file' }],
-    });
+    const aiHandlers = createBuiltinAiHandlers({ runtime: fakeRuntime(), sessionContext: {} });
+    results['AI -> builtin-ai'] = await dispatchHandler(
+      aiHandlers, 'scp_delete_files',
+      { profileId: 'p1', path: '/tmp', items: [{ name: 'x', type: 'file' }] }, 'ai');
 
     return results;
   }

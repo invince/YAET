@@ -1,6 +1,7 @@
 /**
- * toolRunner: wrapTools/runTool keep the AgentExecution lifecycle (ingress ->
- * decision -> result) for both pre-wrapped and bare protocol handlers.
+ * runTool / recordUnknownTool / recordParseError: the entry point every
+ * protocol dispatch uses. There is no tool-collection wrapper any more — a
+ * handler is plain, and the lifecycle is applied by the dispatcher.
  * Run: node --test back/src/runtime/execution/toolRunner.spec.js
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
@@ -9,9 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const {
-  wrapTools, isExecutionWrapped, recordUnknownTool,
-} = require('./toolRunner');
+const { runTool, recordUnknownTool, recordParseError } = require('./toolRunner');
 
 let tmpDir;
 let prevPath;
@@ -24,6 +23,12 @@ function readEntries() {
   return fs.readFileSync(file, 'utf8').split('\n')
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line));
+}
+
+function unwritable() {
+  const blocker = path.join(tmpDir, 'blocker');
+  fs.writeFileSync(blocker, 'x');
+  process.env.YAET_AUDIT_LOG_PATH = path.join(blocker, 'nested', 'audit.log');
 }
 
 beforeEach(() => {
@@ -43,49 +48,29 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe('toolRunner: wrapTools shapes', () => {
-  it('wraps array and object-map inputs and marks every handler', () => {
-    const list = wrapTools([
-      { name: 'local_execute', description: 'd', inputSchema: { type: 'object' }, handler: async () => ({ ok: true }) },
-    ], { source: 'mcp' });
-    assert.equal(list.length, 1);
-    assert.equal(list[0].name, 'local_execute');
-    assert.equal(list[0].description, 'd');
-    assert.equal(isExecutionWrapped(list[0].handler), true);
-
-    const map = wrapTools({
-      a: async () => ({ ok: true }),
-      b: { description: 'd', handler: async () => ({ ok: true }) },
-      c: 'passthrough',
-    }, { source: 'acp' });
-    assert.equal(isExecutionWrapped(map.a), true);
-    assert.equal(isExecutionWrapped(map.b.handler), true);
-    assert.equal(map.b.description, 'd');
-    assert.equal(map.c, 'passthrough');
-  });
-});
-
 describe('toolRunner: lifecycle', () => {
   it('writes ingress/decision/result with one requestId and caller = source', async () => {
-    const [tool] = wrapTools([
-      { name: 'local_execute', handler: async () => ({ ok: true, exitCode: 0 }) },
-    ], { source: 'mcp' });
-
-    const res = await tool.handler({ command: 'echo hi' });
-    assert.deepEqual(res, { ok: true, exitCode: 0 });
+    const out = await runTool({
+      name: 'local_execute', args: { command: 'echo hi' }, source: 'mcp',
+      execute: async () => ({ ok: true, exitCode: 0 }),
+    });
+    assert.deepEqual(out, { ok: true, exitCode: 0 });
 
     const entries = readEntries();
     assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
     assert.equal(new Set(entries.map((e) => e.requestId)).size, 1);
     for (const entry of entries) assert.equal(entry.caller, 'mcp');
+    assert.equal(entries[0].verb, 'exec');
   });
 
-  it('policy deny writes ingress + decision and never calls the handler', async () => {
-    const [tool] = wrapTools([
-      { name: 'scp_delete_file', handler: async () => { throw new Error('must not run'); } },
-    ], { source: 'mcp' });
+  it('policy deny writes ingress + decision and never calls execute', async () => {
+    let called = false;
+    const res = await runTool({
+      name: 'scp_delete_file', args: { path: '/x' }, source: 'mcp',
+      execute: async () => { called = true; return {}; },
+    });
 
-    const res = await tool.handler({ path: '/x' });
+    assert.equal(called, false);
     assert.equal(res.ok, false);
     assert.equal(res.code, 'POLICY_DENIED');
     assert.equal(res.policyId, 'deny-files-delete');
@@ -94,17 +79,13 @@ describe('toolRunner: lifecycle', () => {
 
   it('custom rules override the default rule set', async () => {
     let called = false;
-    const [tool] = wrapTools([
-      { name: 'local_execute', handler: async () => { called = true; return { ok: true }; } },
-    ], {
-      source: 'mcp',
+    const res = await runTool({
+      name: 'local_execute', args: { command: 'echo hi' }, source: 'mcp',
       rules: [{ id: 'deny-exec-custom', decision: 'deny', reason: 'custom deny', match: { verb: 'exec' } }],
+      execute: async () => { called = true; return { ok: true }; },
     });
 
-    const res = await tool.handler({ command: 'echo hi' });
     assert.equal(called, false);
-    assert.equal(res.ok, false);
-    assert.equal(res.code, 'POLICY_DENIED');
     assert.equal(res.policyId, 'deny-exec-custom');
     assert.deepEqual(readEntries().map((e) => e.phase), ['ingress', 'decision']);
   });
@@ -112,11 +93,10 @@ describe('toolRunner: lifecycle', () => {
   it('records a thrown error as ok:false and rethrows it', async () => {
     const boom = new Error('boom');
     boom.code = 'EBOOM';
-    const [tool] = wrapTools([
-      { name: 'local_execute', handler: async () => { throw boom; } },
-    ], { source: 'mcp' });
-
-    await assert.rejects(tool.handler({ command: 'ls' }), (err) => err === boom);
+    await assert.rejects(
+      runTool({ name: 'local_execute', args: { command: 'ls' }, source: 'mcp', execute: async () => { throw boom; } }),
+      (err) => err === boom,
+    );
 
     const entries = readEntries();
     assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
@@ -124,10 +104,32 @@ describe('toolRunner: lifecycle', () => {
     assert.equal(result.ok, false);
     assert.equal(result.errorCode, 'EBOOM');
   });
+
+  it('fails closed on a privilege tool when the audit trail cannot be written', async () => {
+    unwritable();
+    let called = false;
+    const res = await runTool({
+      name: 'ssh_sudo_execute', args: { command: 'id' }, source: 'mcp',
+      execute: async () => { called = true; return {}; },
+    });
+
+    assert.equal(called, false);
+    assert.equal(res.ok, false);
+    assert.equal(res.policyId, 'audit-unavailable');
+  });
+
+  it('records the agent identity only when the caller passes one', async () => {
+    await runTool({ name: 'yaet_profiles', args: {}, source: 'ai', agent: 'ai', execute: async () => ({}) });
+    assert.equal(readEntries()[0].agent, 'ai');
+
+    fs.rmSync(process.env.YAET_AUDIT_LOG_PATH, { force: true });
+    await runTool({ name: 'yaet_profiles', args: {}, source: 'mcp', execute: async () => ({}) });
+    assert.equal('agent' in readEntries()[0], false);
+  });
 });
 
-describe('toolRunner: unknown tools', () => {
-  it('recordUnknownTool writes ingress + result with the source and error code', () => {
+describe('toolRunner: protocol-boundary records', () => {
+  it('recordUnknownTool writes ingress + result with the source and error code', async () => {
     recordUnknownTool({
       source: 'acp', name: 'no_such_tool', args: { command: 'x' }, errorCode: 'UNKNOWN_TOOL',
     });
@@ -139,5 +141,14 @@ describe('toolRunner: unknown tools', () => {
     assert.equal(entries[0].tool, 'no_such_tool');
     assert.equal(entries[1].ok, false);
     assert.equal(entries[1].errorCode, 'UNKNOWN_TOOL');
+  });
+
+  it('recordParseError keeps a single ingress entry (no result)', async () => {
+    recordParseError({ source: 'acp', error: new Error('bad json') });
+
+    const entries = readEntries();
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress']);
+    assert.equal(entries[0].caller, 'acp');
+    assert.equal(entries[0].args.parseError, 'bad json');
   });
 });

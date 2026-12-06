@@ -7,7 +7,6 @@ const { createSessionHandlers } = require('./session');
 const { createProfileHandlers } = require('./profile');
 const { createLocalHandlers } = require('./local');
 const { createScpAliases } = require('./scp');
-const { withPolicy } = require('../../policy/withPolicy');
 
 function createBuiltinAiHandlers({ runtime, sessionContext = {}, origin, policyEnv, policyRules } = {}) {
   const getConnector = (profileId) => runtime.getConnector(profileId, {});
@@ -21,8 +20,11 @@ function createBuiltinAiHandlers({ runtime, sessionContext = {}, origin, policyE
     ...createLocalHandlers({ runtime, sessionContext }),
   };
 
-  // Covers the AI-only ftp_*/samba_* and file tools that bypass shared/.
-  return withPolicy(handlers, { origin, rules: policyRules, env: policyEnv });
+  // No policy/audit here: adapter/ai/toolDefinitions.executeTool() owns the
+  // lifecycle (runTool) for the built-in Chat, exactly like the protocol
+  // adapters do for MCP/ACP. These handlers are plain functions.
+  void origin; void policyRules; void policyEnv;
+  return handlers;
 }
 
 module.exports = { createBuiltinAiHandlers };

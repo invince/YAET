@@ -1,13 +1,14 @@
 const readline = require('readline');
-const {
-  isExecutionWrapped, runTool, recordUnknownTool, recordParseError,
-} = require('../../runtime/execution/toolRunner');
+const { runTool, recordUnknownTool, recordParseError } = require('../../runtime/execution/toolRunner');
 
 const LATEST_PROTOCOL_VERSION = '2024-11-05';
 
 class MCPServer {
-  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
+  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }, options = {}) {
     this.serverInfo = serverInfo;
+    // Policy inputs come from whoever built the tool set (adapter/mcp/setup.js);
+    // undefined means "use the policy defaults".
+    this.policyContext = { rules: options.rules, env: options.env };
     this.tools = new Map();
     this.resources = new Map();
     this.prompts = new Map();
@@ -107,9 +108,16 @@ class MCPServer {
     }
 
     try {
-      const result = isExecutionWrapped(tool.handler)
-        ? await tool.handler(args)
-        : await runTool({ name: toolName, args, source: 'mcp', execute: () => tool.handler(args) });
+      // The lifecycle is here, at the dispatch point: tool.handler is plain and
+      // can only be reached through runTool().
+      const result = await runTool({
+        name: toolName,
+        args,
+        source: 'mcp',
+        rules: this.policyContext?.rules,
+        env: this.policyContext?.env,
+        execute: () => tool.handler(args),
+      });
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: [

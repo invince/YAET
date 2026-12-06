@@ -10,7 +10,6 @@ const { createLocalTools } = require('./local');
 const { createExecTools } = require('./exec');
 const { createKnownHostsTools } = require('./knownHosts');
 const { createSessionAttachTools } = require('./session');
-const { wrapTools } = require('../../execution/toolRunner');
 
 /**
  * @param {object} options
@@ -52,12 +51,11 @@ function createSharedTools(options = {}) {
     }),
   ];
 
-  // One gate for MCP, ACP and the AI's shared-backed tools.
-  return wrapTools(tools, {
-    source: (origin && origin.caller) || 'unknown',
-    rules: policyRules,
-    env: policyEnv,
-  });
+  // No policy/audit here: the lifecycle belongs to the dispatch point that
+  // consumes these tools (adapter/mcp, adapter/acp, adapter/ai's executeTool),
+  // which calls execution/toolRunner.runTool(). Tools stay schema + handler.
+  void origin; void policyRules; void policyEnv;
+  return tools;
 }
 
 module.exports = { createSharedTools };
