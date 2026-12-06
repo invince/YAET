@@ -36,7 +36,7 @@ test/
 
 ### 1. The other side must be real
 
-Run against **a real server in a container** — OpenSSH, vsftpd, Samba, telnetd, x11vnc, xrdp. Never hand-write the protocol server: the same library's `ssh2.Server` and `ssh2.Client` only prove that *ssh2 agrees with itself*, and SMB/FTP cannot be hand-written at all.
+Run against **a real server in a container** — OpenSSH, ProFTPD, Samba, telnetd, x11vnc, xrdp. Never hand-write the protocol server: the same library's `ssh2.Server` and `ssh2.Client` only prove that *ssh2 agrees with itself*, and SMB/FTP cannot be hand-written at all.
 
 An in-process harness is allowed **only** for what a real server is bad at: half-open sockets, host-key rotation mid-run, timeouts, huge outputs. Never as a substitute for interop.
 

@@ -1,5 +1,7 @@
 # Phase 3: Runtime Session State Classification
 
+> **Design proposal — never implemented.** `sessionStateClassifier.js` does not exist; `session_list`/`session_read` return no `state` field today. Kept as an idea record. Current contract: [AI-Integration.md](../AI-Integration.md).
+>
 > Give the AI session-level state awareness so it understands what a terminal is doing beyond raw text output.
 > Last updated: 2026-09-05
 

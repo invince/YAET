@@ -63,7 +63,7 @@ npm run test:e2e:desktop:down
 Expected, from the last verified runs on this machine (arm64, Docker 29.6.2,
 Compose 5.2.0, node 22.23.1):
 
-- `test:integration:docker` — `tests 42 / pass 42 / fail 0`, `duration_ms 26369`
+- Historical run: `test:integration:docker` — `tests 42 / pass 42 / fail 0`, `duration_ms 26369`. This predates the current five-spec container suite; see [Integration Test Plan](../Integration-TestPlan.md) for the current inventory.
   (ssh suite + file-explorer suite in one `node --test` process), ~33 s wall from
   a cold stack because `--build --wait sshd ftp samba` has to bring up three
   services first.

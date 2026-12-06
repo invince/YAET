@@ -1,5 +1,7 @@
 # Phase 5: Context Transmission Optimization
 
+> **Historical design record — not a description of the current tree.** Written when the incremental context delivery was designed; the Level 2 status line below is period-accurate (Levels 1 and 3 were never built). Current contract: [AI-Integration.md](../AI-Integration.md).
+>
 > Reduce token usage and latency by sending only relevant session output to the AI, rather than the full buffer every time.
 > Last updated: 2026-11-06
 

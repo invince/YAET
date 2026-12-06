@@ -71,9 +71,9 @@ electronMain.js
   │
   ├─ app.on('ready')
   │   │
-  │   ├─ initPluginHandler(log)   ← src-electron/adapter/ipc/pluginHandler.js
-  │   │   └─ constructs the manager: new PluginManager(__dirname + '/../../', log)
-  │   │      (electronMain.js only calls initPluginHandler(log); all manager setup happens there)
+  │   ├─ initPluginHandler(log, platform)   ← back/src/adapter/ipc/pluginHandler.js
+  │   │   └─ constructs the manager: new PluginManager(<repo>/back, log, { ipc: ipcMain })
+  │   │      (electronMain.js only calls initPluginHandler(log, platform); all manager setup happens there)
   │   ├─ pluginManager.discover()
   │   │   └─ for each directory in plugins/:
   │   │       ├─ read manifest.json
@@ -90,8 +90,9 @@ electronMain.js
   │   │
   │   └─ pluginManager.loadAll(context)
   │       └─ for each enabled plugin:
-  │           ├─ require('plugins/<id>/backend/index.js')   ← Node.js dynamic require
-  │           ├─ backendModule.register(context)            ← plugin registers its IPC handlers
+  │           ├─ require(<plugin dir>/backend/index.js)      ← Node.js dynamic require
+  │           ├─ backendModule.createRoutes(context)         ← plugin registers its IPC handlers
+  │           │  (`register` is the legacy alias, kept while plugins migrate)
   │           └─ done
 ```
 
@@ -100,31 +101,31 @@ electronMain.js
 - `require()` is a synchronous Node.js call — plugins load one by one, in directory order
 - The `context` object provides access to core services (`ipcMain`, `logger`, `sessionRegistry`, etc.)
 - Some context values are lazy getters (functions) because they aren't initialized yet at load time
-- A plugin's `register()` function typically calls `ipcMain.on(...)` or `ipcMain.handle(...)` to listen for IPC events
-- Those channels are wrapped by the audit layer at boot (`runtime/execution/entries/ipc.js`), so every plugin IPC call is recorded as `ingress → result` with `caller: "plugin"`. Plugin channels are not in the policy verb table — they run as `unknown`/`local` and are audited only. If a channel needs a meaningful verb (and therefore effect/fail-closed behaviour), it has to be added to `ENTRY_VERBS` in `runtime/policy/action.js`.
+- A plugin's `createRoutes(context)` function typically calls `ipcMain.on(...)` or `ipcMain.handle(...)` to listen for IPC events
+- Those channels are wrapped by the audit layer at boot (`back/src/runtime/execution/entries/ipc.js`): every call is recorded as `ingress → result`. The caller is derived from the channel name — channels prefixed `plugin` get `caller: "plugin"`, everything else (including the usual `session.*` / `fe.*` plugin channels) gets `caller: "ipc"`. Plugin channels are not in the policy verb table (`ENTRY_VERBS` in `back/src/runtime/policy/action.js` unless they are core channels like `plugins.list`), so they audit as verb `unknown` (effect unknown). If a channel needs a meaningful verb (and therefore effect/fail-closed behaviour), add it to `ENTRY_VERBS`.
 - If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws and that plugin is skipped (other plugins continue loading)
-- External plugins can use `context.projectRequire(moduleName)` to resolve npm dependencies from the project's `node_modules`
+- `context.projectRequire(moduleName)` resolves npm dependencies from the project's `node_modules`, restricted to Node builtins plus the modules listed in the plugin manifest's `dependencies` array
 
 ```
 PluginManager.loadAll(context)
   │
   ├─ plugins/ssh-terminal (bundled)
-  │   ├─ require('./plugins/ssh-terminal/backend/index.js')
-  │   └─ register({ ipcMain, logger, ... })
+  │   ├─ require('<repo>/plugins/ssh-terminal/backend/index.js')
+  │   └─ createRoutes({ ipcMain, logger, ... })
   │       └─ ipcMain.on('session.open.terminal.ssh', handler)
   │
   ├─ ~/.yaet/plugins/my-terminal (external, non-conflicting id)
   │   ├─ require('~/.yaet/plugins/my-terminal/backend/index.js')
   │   │   └─ const { MyTerminalSession } = require('./my-terminal.connector')
-  │   │       └─ uses context.projectRequire('ssh2') for npm deps
-  │   └─ register({ ipcMain, logger, projectRequire, ... })
+  │   │       └─ npm deps come from the plugin's own node_modules / manifest dependencies
+  │   └─ createRoutes({ ipcMain, logger, projectRequire, ... })
   │       └─ ipcMain.on('session.open.terminal.my-terminal', handler)
   │           (an external id conflicting with a bundled plugin is SKIPPED, never overrides)
   │
   ├─ plugins/telnet-terminal (bundled)
   │   ├─ require('./plugins/telnet-terminal/backend/index.js')
   │   │   └─ const { TelnetSession } = require('./telnet.connector')  ← telnet-client loaded here
-  │   └─ register({ ipcMain, logger, ... })
+  │   └─ createRoutes({ ipcMain, logger, ... })
   │       └─ ipcMain.on('session.open.terminal.telnet', handler)
   │
   └─ ...
@@ -163,9 +164,9 @@ App starts → app.component.ts → ngOnInit()
 |---|---|---|---|
 | Runtime | Node.js (main process) | Browser (renderer process) | Browser (renderer process) |
 | Loading | `require()` at app startup | Compiled into bundle at build time | Blob-URL `<script>` at runtime (CSP-safe) |
-| Discovery | `PluginManager` scans `plugins/` | `tsconfig.app.json` includes `plugins/**/*.ts` | Reads merged manifest |
-| Registration | `ipcMain.on/handle()` in `register()` | `PluginRegistryService.register()` | `window.__<ID>_PLUGIN__` + `registerExternalPlugin()` |
-| npm deps | `context.projectRequire()` for external | N/A (bundled) | N/A (backend handles deps) |
+| Discovery | `PluginManager` scans `plugins/` (and `~/.yaet/plugins/`) | `tsconfig.app.json` includes `plugins/**/*.ts` | Reads merged manifest |
+| Registration | `ipcMain.on/handle()` in `createRoutes()` | `PluginRegistryService.register()` | `window.__<ID>_PLUGIN__` + `registerExternalPlugin()` |
+| npm deps | Own `node_modules` / `context.projectRequire()` (manifest `dependencies`) | N/A (bundled) | N/A (backend handles deps) |
 | Hot reload | Possible (require cache) | Requires rebuild (`ng just reload page`) | Reload page |
 
 ## Directory Structure
@@ -177,7 +178,7 @@ plugins/
 └── my-connection-type/
     ├── manifest.json              # Plugin metadata
     ├── backend/
-    │   ├── index.js               # register(context) — entry point
+    │   ├── index.js               # createRoutes(ctx) + id/profileTypes/createConnector(or createDesktop) — entry point
     │   └── my.connector.js        # Runtime connector (optional, can be inline)
     └── frontend/
         ├── my-electron.service.ts # Frontend IPC service
@@ -191,8 +192,8 @@ plugins/
 ├── package.json              # Optional: npm dependencies (auto-installed on startup)
 ├── manifest.json              # Plugin metadata
 ├── backend/
-│   ├── index.js               # register(context) — entry point
-│   └── my.connector.js        # Runtime connector (self-contained, uses context.projectRequire for npm deps)
+│   ├── index.js               # createRoutes(ctx) + id/profileTypes/createConnector(or createDesktop) — entry point
+│   └── my.connector.js        # Runtime connector (self-contained; own node_modules or context.projectRequire)
 └── frontend/
     └── index.js               # Pre-built JS bundle (Web Component)
 ```
@@ -269,9 +270,11 @@ Both runtime (`dependencies`) and build-time (`devDependencies`) packages are in
 | `name` | Yes | Display name |
 | `version` | Yes | Semver version |
 | `category` | Yes | `TERMINAL`, `FILE_EXPLORER`, `REMOTE_DESKTOP`, or `CUSTOM` |
-| `profileType` | Yes | Free-form string constant (e.g. `'MY_CONNECTION'`) — `ProfileType` is a plain `string` in `src/app/domain/profile/Profile.ts`; bundled constants look like `'SSH_TERMINAL'`, `'SAMBA_FILE_EXPLORER'` |
+| `profileType` | Yes | Free-form string constant (e.g. `'MY_CONNECTION'`) — `ProfileType` is a plain `string` in `front/src/app/domain/profile/Profile.ts`; bundled constants look like `'SSH_TERMINAL'`, `'SAMBA_FILE_EXPLORER'` |
 | `icon` | Yes | Material icon name |
 | `enabled` | Yes | Whether the plugin loads on startup |
+| `backend` | Yes | Path to the backend entry, relative to the plugin dir (default `./backend/index.js`) |
+| `dependencies` | No | npm module names (besides Node builtins) that the manifest-restricted `projectRequire()` may load |
 | `ipc.send` | No | IPC channels the plugin listens on (renderer → main) |
 | `ipc.invoke` | No | IPC channels the plugin handles (renderer → main, request/response) |
 | `ipc.on` | No | IPC channels the plugin sends (main → renderer) |
@@ -285,11 +288,40 @@ Create `backend/index.js`:
 ```javascript
 const { MyConnector } = require('./my.connector');
 
-function register(context) {
-  const { ipcMain, logger, sessionRegistry, terminalMap } = context;
+const ID = 'my-connection';
+const PROFILE_TYPES = ['MY_CONNECTION'];
+
+// Capability: the factory the host / headless bootstrap registers in
+// runtime/connectors/registry. Stateful services are injected via ctx.
+function createConnector(ctx) {
+  const opts = {
+    proxyTunnel: ctx.proxyTunnel || null,
+    knownHostsService: ctx.knownHostsService || null,
+  };
+  return (log, config) => new MyConnector(log, config, opts);
+}
+
+function resolveMaybe(value) {
+  return typeof value === 'function' ? value() : value;
+}
+
+// Transport: the IPC channels behind a tab (GUI host only).
+function createRoutes(context) {
+  const { ipcMain, logger, terminalMap } = context;
+  const api = resolveMaybe(context.runtimeAPI);
+
+  // Make the connector resolvable by profile (runtime.getConnector / AI tools).
+  if (api && typeof api.registerConnector === 'function') {
+    api.registerConnector('MY_CONNECTION', createConnector(context));
+  }
+
+  const newSession = () => {
+    if (api && typeof api.createConnector === 'function') return api.createConnector('MY_CONNECTION', logger);
+    return createConnector(context)(logger);
+  };
 
   ipcMain.on('session.open.my-connection', async (event, data) => {
-    const session = new MyConnector(logger, context.projectRequire);
+    const session = newSession();
 
     // Wire up events
     session.on('output', ({ data: output }) => {
@@ -305,19 +337,17 @@ function register(context) {
     });
 
     try {
-      // Resolve proxy if needed
+      // Resolve proxy if needed (proxyService is the config repo getter)
       let proxy = null;
       if (data.proxyId && context.proxyService) {
-        const proxies = typeof context.proxyService === 'function'
-          ? context.proxyService() : context.proxyService;
+        const proxies = resolveMaybe(context.proxyService);
         if (proxies?.proxies) {
           proxy = proxies.proxies.find(p => p.id === data.proxyId);
         }
       }
 
-      // Resolve secrets if needed
-      const secretRepo = typeof context.secretService === 'function'
-        ? context.secretService() : context.secretService;
+      // Resolve secrets if needed (restricted getter, filtered by secretTypes)
+      const secretRepo = resolveMaybe(context.secretService);
 
       await session.connect({
         ...data.config,
@@ -327,8 +357,7 @@ function register(context) {
       });
 
       // Register in session registry (for AI tools)
-      const registry = typeof sessionRegistry === 'function'
-        ? sessionRegistry() : sessionRegistry;
+      const registry = resolveMaybe(context.sessionRegistry);
       if (registry) registry.register(data.id, 'my-connection', 'user', session);
 
       // Register in terminalMap (for shared terminalHandler.js resize/input)
@@ -350,32 +379,35 @@ function register(context) {
   });
 
   ipcMain.on('session.close.my-connection', (event, data) => {
-    const registry = typeof sessionRegistry === 'function'
-      ? sessionRegistry() : sessionRegistry;
+    const registry = resolveMaybe(context.sessionRegistry);
     const entry = registry?.get(data.id);
     if (entry?.session) entry.session.close();
     registry?.unregister(data.id);
   });
 
-  logger.info('[my-connection] Plugin registered');
+  logger.info('[my-connection] routes registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };
 ```
 
-**Context object available to plugins:**
+**Context object available to plugins (`createRoutes(ctx)` / `createConnector(ctx)` / `createDesktop(ctx)`):**
 
 | Property | Type | Description |
 |---|---|---|
 | `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the manifest's `ipc` section** |
 | `logger` | `electron-log` | Logging |
+| `platform` | object | Platform services (`keyring`, …) |
 | `terminalMap` | `Map` | Shared terminal session map (for resize/input routing) |
 | `sessionRegistry` | `SessionRegistry` or `() => SessionRegistry` | Session tracking for AI tools |
-| `runtimeAPI` | Restricted wrapper | `registerConnector()` only for the manifest's declared `profileType` |
-| `proxyService` | object or `() => object` | Proxy configuration |
-| `secretService` | Restricted wrapper | Secrets filtered by the manifest's declared `secretTypes` |
-| `expressApp` | Express app or `() => Express` | Backend REST API (for file explorers) |
-| `projectRequire` | Function | `createRequire()` from project root — use for npm deps like `require('ssh2')` |
+| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector()` / `registerConfigResolver()` only for the manifest's declared `profileType` |
+| `proxyService` | `() => {proxies: [...]}` | Proxy **repository** getter (config entries) |
+| `proxyTunnel` | `(log) => ProxyService` | Tunnelling service (SOCKS/HTTP CONNECT), injected by the composition root |
+| `knownHostsService` | `(log) => KnownHostsService` | Pinned host-key store, injected by the composition root |
+| `secretService` | `() => {secrets, findSecretById, findSecretByName}` | Secrets filtered by the manifest's declared `secretTypes` |
+| `expressApp` | `() => Express` | Backend REST API (for file explorers) |
+| `settings` | `() => Settings` | App settings (lazy-loaded) |
+| `projectRequire` | Function | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
 | `appRoot` | string | Absolute path to the project root (for reference) |
 
 ### Step 3: Write the Runtime Connector
@@ -386,17 +418,19 @@ Create `backend/my.connector.js`:
 const { EventEmitter } = require('events');
 
 class MyConnector extends EventEmitter {
-  constructor(log, projectRequire) {
+  constructor(log, config = {}, opts = {}) {
     super();
     this.log = log;
-    this._projectRequire = projectRequire;
+    this._config = config;   // resolved profile config (host/port/credentials)
+    this._opts = opts;       // { proxyTunnel, knownHostsService }
     this.conn = null;
     this.stream = null;
   }
 
   async connect(options) {
-    // Use projectRequire to resolve npm deps (works for both bundled and external plugins)
-    const { SomeClient } = this._projectRequire('some-npm-package');
+    // npm deps: declare them in the plugin's package.json, or list them in the
+    // manifest `dependencies` and receive ctx.projectRequire via the factory.
+    const { SomeClient } = require('some-npm-package');
     const { host, port, /* ... */ } = options;
 
     // Establish connection using your protocol library
@@ -437,7 +471,7 @@ class MyConnector extends EventEmitter {
 module.exports = { MyConnector };
 ```
 
-**Important**: Pass `projectRequire` to the connector constructor so it can resolve npm deps. This is required for external plugins — without it, `require('some-npm-package')` will fail because the plugin lives in `~/.yaet/plugins/` where `node_modules` doesn't exist.
+**Important**: The factory signature is `(log, config) => connector`. Anything else the connector needs (e.g. `ctx.projectRequire`, `ctx.proxyTunnel`, `ctx.knownHostsService`) is closed over in `createConnector(ctx)` and passed as `opts` — do not add extra positional arguments, the host/registry always calls the factory with `(log, config)`. External plugins resolve npm deps from their own `node_modules` (auto-installed from `package.json`) or through the manifest-restricted `ctx.projectRequire()`.
 
 ### Step 4: Write the Frontend
 
@@ -500,9 +534,10 @@ For **external plugins**, registration happens automatically:
 For **bundled plugins**, create `frontend/my.plugin.ts`:
 
 ```typescript
-import { inject } from '@angular/core';
-import { PluginRegistryService } from '../../../src/app/plugin/services/plugin-registry.service';
-import { ProfileCategory } from '../../../src/app/domain/profile/Profile';
+import { Injector } from '@angular/core';
+import { PluginRegistryService } from '../../../front/src/app/plugin/services/plugin-registry.service';
+import { ProfileCategory } from '../../../front/src/app/domain/profile/Profile';
+import { TerminalComponent } from '../../../front/src/app/components/terminal/terminal.component';
 
 // ProfileType is a plain string — plugins define their own constant
 const MY_CONNECTION = 'MY_CONNECTION';
@@ -520,17 +555,13 @@ const MY_MANIFEST = {
   supportedAuthTypes: ['N/A', 'login', 'secret'],
 };
 
-export function registerMyPlugin() {
-  const registry = inject(PluginRegistryService);
-
-  import('./my-electron.service').then(({ MyElectronService }) => {
-    import('../../../src/app/components/terminal/terminal.component').then(({ TerminalComponent }) => {
-      registry.register({
-        manifest: MY_MANIFEST,
-        profileFormComponent: TerminalComponent, // or a custom form
-        sessionComponent: TerminalComponent,      // shared terminal view
-      });
-    });
+// The generated barrel imports this as `register` and calls it with
+// (registry, injector) — see scripts/generate-plugin-barrel.js.
+export function register(registry: PluginRegistryService, _injector: Injector) {
+  registry.register({
+    manifest: MY_MANIFEST,
+    profileFormComponent: TerminalComponent, // or a custom form
+    sessionComponent: TerminalComponent,     // shared terminal view
   });
 }
 ```
@@ -539,9 +570,9 @@ export function registerMyPlugin() {
 
 For **external plugins**, no core changes are needed — the plugin is discovered automatically.
 
-For **bundled plugins**, no core edits are needed either. `SessionService.create()` routes by `profileType` with no per-type `switch` to edit (see `src/app/services/session.service.ts`):
+For **bundled plugins**, no core edits are needed either. `SessionService.create()` routes by `profileType` with no per-type `switch` to edit (see `front/src/app/services/session.service.ts`):
 
-1. `LOCAL_TERMINAL` / `CUSTOM` → core sessions
+1. `LOCAL_TERMINAL` / `CUSTOM_PROFILE` (`'CUSTOM'`) → core sessions
 2. bundled plugin found via `registry.getBundledPlugin(profileType)` → uses the plugin's `sessionFactory` if set, else generic `PluginSession`
 3. external plugin found via `registry.getExternalPlugin(profileType)` → `Session` (if it provides `sessionElement`) or generic `PluginSession`
 4. unknown type → generic `Session` fallback
@@ -550,8 +581,8 @@ So the only optional core-adjacent step is giving your bundled plugin a dedicate
 
 ```typescript
 // my.plugin.ts — alongside registry.register(...)
-import { Profile } from '../../../src/app/domain/profile/Profile';
-import { TabService } from '../../../src/app/services/tab.service';
+import { Profile } from '../../../front/src/app/domain/profile/Profile';
+import { TabService } from '../../../front/src/app/services/tab.service';
 import { MyElectronService } from './my-electron.service';
 import { MySession } from './my-session'; // thin session wrapper, optional
 
@@ -717,8 +748,8 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
 ### External Plugins (recommended)
 - [ ] `manifest.json` with correct `id`, `category`, `profileType`
 - [ ] Directory name matches `manifest.id`
-- [ ] `backend/index.js` with `register(context)` function
-- [ ] Backend connector uses `context.projectRequire()` for npm deps (or `package.json` for self-managed deps)
+- [ ] `backend/index.js` exports `id`, `profileTypes`, `createConnector(ctx)` (or `createDesktop(ctx)`) and `createRoutes(ctx)` (`register` is only the legacy alias)
+- [ ] Backend connector resolves npm deps from its own `node_modules` / `package.json`, or via manifest `dependencies` + `context.projectRequire()`
 - [ ] Frontend `index.js` exposes `window.__<ID>_PLUGIN__` metadata
 - [ ] IPC channels added to manifest `ipc` section
 - [ ] Plugin works without any core code changes
@@ -732,11 +763,11 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
 
 ## Notes
 
-- **External plugin npm deps (option 1 — projectRequire)**: Use `context.projectRequire(moduleName)` in your connector to resolve npm packages from the project's `node_modules`. Direct `require()` will fail for external plugins since they live in `~/.yaet/plugins/`.
-- **External plugin npm deps (option 2 — self-managed)**: Add `package.json` to your plugin directory. `PluginManager` runs `npm install --ignore-scripts` automatically on startup. This is useful for build-time dependencies (e.g. `spice-client`) or when you need packages not available in the core project. Both approaches can be mixed — Node.js resolves from plugin's `node_modules` first, then falls through to `projectRequire`.
+- **External plugin npm deps (option 1 — projectRequire)**: Use `context.projectRequire(moduleName)` to resolve npm packages from the project's `node_modules`. It only permits Node builtins plus the modules listed in the manifest's `dependencies`; anything else throws.
+- **External plugin npm deps (option 2 — self-managed)**: Add `package.json` to your plugin directory. `PluginManager` runs `npm install --ignore-scripts` automatically on startup. This is useful for build-time dependencies (e.g. `spice-client`) or when you need packages not available in the core project. Both approaches can be mixed: `require()` resolves from the plugin's own `node_modules`, and `context.projectRequire()` resolves core-project packages declared in the manifest.
 - **Session view sharing**: Terminal plugins (SSH, Telnet, Local, WinRM) all share `TerminalComponent` for the UI. External plugins reuse it automatically via `PluginSession`.
 - **Profile form sharing**: `RemoteTerminalProfileFormComponent` is shared between SSH, Telnet, WinRM. External terminal plugins use it automatically via the external-terminal branch in `profile-form.component.html`.
 - **Preload whitelist**: IPC channels are automatically added to the preload whitelist from the plugin manifest. No manual whitelist editing needed.
 - **terminalMap**: If your plugin uses terminal output, register with `terminalMap` so the shared `terminalHandler.js` can route input/resize.
-- **sessionRegistry**: Register sessions here for AI tool integration (`session_write`, `session_read`).
+- **sessionRegistry**: Register sessions here for AI tool integration (`session_attach`, `session_send`, `session_read`, `session_close`, `session_list`).
 - **Plugin id = directory name**: PluginManager constructs backend path as `path.join(baseDir, id, backend)`. The directory MUST match `manifest.id`.

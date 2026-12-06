@@ -28,7 +28,7 @@ scripts/generate-plugin-barrel.js (build-time)
 
 ```typescript
 // Auto-generated. Reads manifest.json from each plugin directory.
-import { registerPluginEntry } from '../src/app/plugin/services/plugin-import-registry';
+import { registerPluginEntry } from '../front/src/app/plugin/services/plugin-import-registry';
 import { register as __ssh_terminalRegister } from './ssh-terminal/frontend/ssh.plugin';
 // ... one import per plugin ...
 
@@ -67,8 +67,8 @@ app.component.ts → ngOnInit()
 |------|------|
 | `scripts/generate-plugin-barrel.js` | Build-time script: scans manifest.json, generates barrel |
 | `plugins/generated-plugin-registry.ts` | Auto-generated: statically imports all plugin modules, registers entries |
-| `src/app/plugin/services/plugin-import-registry.ts` | Runtime registry: stores `register()` functions, provides lookup |
-| `src/app/services/session.service.ts` | Init trigger: imports barrel, calls each plugin's `register()` |
+| `front/src/app/plugin/services/plugin-import-registry.ts` | Runtime registry: stores `register()` functions, provides lookup |
+| `front/src/app/services/session.service.ts` | Init trigger: imports barrel, calls each plugin's `register()` |
 
 **Adding a new bundled plugin:** drop its directory in `plugins/` with a `manifest.json` → the generation script detects it automatically on next build. No manual barrel editing needed.
 
@@ -85,8 +85,8 @@ External plugins live at `~/.yaet/plugins/<id>/` and are loaded entirely at runt
 ```
 electronMain.js → app.on('ready')
   │
-  ├─ initPluginHandler(log)   ← src-electron/adapter/ipc/pluginHandler.js
-  │   └─ constructs the manager: new PluginManager(__dirname + '/../../', log)
+  ├─ initPluginHandler(log, platform)   ← back/src/adapter/ipc/pluginHandler.js
+  │   └─ constructs the manager: new PluginManager(<repo>/back, log, { ipc: ipcMain })
   ├─ pluginManager.discover()
   │   └─ Scan plugins/ AND ~/.yaet/plugins/ for manifest.json
   │       └─ External plugins that conflict with bundled ids are SKIPPED (security)
@@ -98,7 +98,7 @@ electronMain.js → app.on('ready')
   │
   └─ pluginManager.loadAll(context)
       └─ For each enabled plugin:
-          require(backend/index.js) → register(context)
+          require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
           → registers IPC handlers (ipcMain.on/handle)
 ```
 
@@ -163,7 +163,7 @@ plugins/
 └── my-connection-type/
     ├── manifest.json              # Metadata (id, category, profileType, ipc channels)
     ├── backend/
-    │   ├── index.js               # register(context) — IPC handlers
+    │   ├── index.js               # createRoutes(ctx) (+ module-level createConnector) — IPC handlers
     │   └── my.connector.js        # Runtime connector
     └── frontend/
         ├── my.plugin.ts           # Angular plugin registration (compiled into bundle)
@@ -176,7 +176,7 @@ plugins/
 ~/.yaet/plugins/ssh-terminal/
 ├── manifest.json              # Metadata (id, category, profileType, ipc channels)
 ├── backend/
-│   ├── index.js               # register(context) — IPC handlers
+│   ├── index.js               # createRoutes(ctx) (+ module-level createConnector) — IPC handlers
 │   └── ssh.connector.js       # Runtime connector (self-contained)
 └── frontend/
     └── index.js               # Pre-built JS bundle (Web Component or metadata only)
@@ -240,18 +240,52 @@ For external plugins:
 
 ## Backend: Resolving npm Dependencies
 
-External plugins live in `~/.yaet/plugins/` where there is no `node_modules`. To use npm packages like `ssh2`, use `context.projectRequire()`:
+An external plugin that ships only its sources has no `node_modules` of its own. To use npm packages like `ssh2` without bundling them, list them in the manifest's `dependencies` and use `context.projectRequire()` (which permits Node builtins + those declared modules and throws for anything else):
 
 ```javascript
 // backend/index.js
 const { SshTerminalSession } = require('./ssh.connector');
 
-function register(context) {
-  const { ipcMain, logger, terminalMap, sessionRegistry, proxyService, secretService } = context;
+const ID = 'ssh-terminal';
+const PROFILE_TYPES = ['SSH_TERMINAL'];
+
+function sessionOpts(ctx) {
+  return {
+    proxyTunnel: ctx.proxyTunnel || null,           // (log) => ProxyService
+    knownHostsService: ctx.knownHostsService || null, // (log) => KnownHostsService
+  };
+}
+
+/** Capability — registered by the headless bootstrap (back/src/host/plugins/loader.js). */
+function createConnector(ctx) {
+  const opts = sessionOpts(ctx);
+  return (log, config) => new SshTerminalSession(log, config, opts);
+}
+
+function resolveMaybe(value) {
+  return typeof value === 'function' ? value() : value;
+}
+
+/** Transport — invoked by the Electron host (runtime/core/pluginHost.js). */
+function createRoutes(context) {
+  const { ipcMain, logger } = context;
+  const api = resolveMaybe(context.runtimeAPI);
+  const terminalMap = context.terminalMap;
+  const opts = sessionOpts(context);
+
+  // runtime.getConnector(profileId) needs the same factory the headless
+  // bootstrap registers in runtime/connectors/registry.
+  if (api && typeof api.registerConnector === 'function') {
+    api.registerConnector('SSH_TERMINAL', (log, config) => new SshTerminalSession(log, config, opts));
+  }
+
+  const newSession = () => {
+    if (api && typeof api.createConnector === 'function') return api.createConnector('SSH_TERMINAL', logger);
+    return new SshTerminalSession(logger, null, opts);
+  };
 
   ipcMain.on('session.open.terminal.ssh', async (event, data) => {
-    // Pass projectRequire to connector so it can resolve ssh2
-    const session = new SshTerminalSession(logger, context.projectRequire);
+    const session = newSession();
 
     session.on('output', ({ data: output }) => {
       event.sender.send('terminal.output', { id: data.id, data: output });
@@ -268,19 +302,19 @@ function register(context) {
     try {
       let proxy = null;
       if (data.proxyId && context.proxyService) {
-        const proxies = typeof context.proxyService === 'function' ? context.proxyService() : context.proxyService;
+        const proxies = resolveMaybe(context.proxyService);
         if (proxies?.proxies) proxy = proxies.proxies.find(p => p.id === data.proxyId);
       }
 
-      const secretRepo = typeof context.secretService === 'function' ? context.secretService() : context.secretService;
+      const secretRepo = resolveMaybe(context.secretService);
 
       await session.connect({
-        ...data.config, proxy, proxyService, secretRepo, id: data.id,
+        ...data.config, proxy, secretRepo, id: data.id,
         initPath: data.initPath, initCmd: data.initCmd,
         rows: data.rows, cols: data.cols,
       });
 
-      const registry = typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry;
+      const registry = resolveMaybe(context.sessionRegistry);
       if (registry) registry.register(data.id, 'ssh', 'user', session);
 
       if (terminalMap) {
@@ -295,39 +329,39 @@ function register(context) {
   });
 
   ipcMain.on('session.close.terminal.ssh', (event, data) => {
-    const registry = typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry;
+    const registry = resolveMaybe(context.sessionRegistry);
     const entry = registry ? registry.get(data.id) : null;
     if (entry?.session) entry.session.close();
     if (registry) registry.unregister(data.id);
   });
 
-  logger.info('[ssh-terminal] Plugin registered');
+  logger.info('[ssh-terminal] routes registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };
 ```
 
 ## Backend: Self-Contained Connector
 
-The connector must be self-contained — it cannot `require()` from `src-electron/` via relative paths. Use `context.projectRequire()` for npm deps:
+The connector must be self-contained — it cannot `require()` runtime internals (`back/src/**`) via relative paths. Bundled plugins may `require('ssh2')` directly; external plugins either declare it in their own `package.json` or go through the manifest-restricted `context.projectRequire()`:
 
 ```javascript
 // backend/ssh.connector.js
 const EventEmitter = require('events');
+const { Client } = require('ssh2');
 
 class SshTerminalSession extends EventEmitter {
-  constructor(log, projectRequire) {
+  constructor(log, config = {}, opts = {}) {
     super();
     this.log = log;
-    this._projectRequire = projectRequire;
+    this._config = config;              // resolved profile config (host/port/credentials)
+    this._opts = opts;                  // { proxyTunnel, knownHostsService }
     this.conn = null;
     this.stream = null;
     this._connected = false;
   }
 
   async connect(options = {}) {
-    // Resolve ssh2 from the project's node_modules
-    const { Client } = this._projectRequire('ssh2');
     const { proxy, proxyService, secretRepo, initPath, initCmd, rows, cols, id, ...sshConfig } = options;
     // ... connection logic ...
   }
@@ -353,7 +387,7 @@ module.exports = { SshTerminalSession };
 
 External plugins can declare their own npm dependencies via a `package.json` in the plugin directory. When `PluginManager.discover()` scans a plugin directory, it checks for `package.json`. If found, and `node_modules` is missing or out of date, it automatically runs `npm install --ignore-scripts` in that directory.
 
-**Where this happens:** `PluginManager._installPluginDeps()` in `src-electron/services/pluginManager.js` (called from `_scanDirectory()`):
+**Where this happens:** `PluginManager._installPluginDeps()` in `back/src/runtime/core/pluginHost.js` (called from `_scanDirectory()`):
 
 ```javascript
 _installPluginDeps(pluginDir) {
@@ -447,26 +481,32 @@ The merged manifest includes per-plugin `ipcChannels`:
 | `scripts/generate-plugin-barrel.js` | Build-time: scans `manifest.json`, generates bundled plugin barrel |
 | `plugins/generated-plugin-registry.ts` | Auto-generated: statically imports all bundled plugin modules |
 | `plugins/generated-plugin-manifest.json` | Auto-generated: merged IPC channels for preload whitelist |
-| `src-electron/services/pluginManager.js` | Main process: discovers plugins, writes merged manifest, loads backends |
-| `src-electron/preload.js` | Sandboxed IPC whitelist (core list + plugin channels fetched from main via sync IPC; no Node builtins, fail-closed) |
-| `src-electron/adapter/ipc/pluginHandler.js` | IPC handlers: frontend reading, manifest serving |
-| `src/app/plugin/services/plugin-import-registry.ts` | Renderer: registry for bundled plugin `register()` functions |
-| `src/app/plugin/services/plugin-loader.service.ts` | Renderer: loads external plugin frontend bundles via IPC |
-| `src/app/plugin/services/plugin-registry.service.ts` | Renderer: stores plugin metadata + ipcChannels |
-| `src/app/services/session.service.ts` | Creates sessions for both bundled and external plugins |
-| `src/app/domain/session/PluginSession.ts` | Generic session using manifest IPC channels |
+| `back/src/runtime/core/pluginHost.js` | Main process: discovers plugins, writes merged manifest, loads backends |
+| `back/src/host/electron/preload.js` | Sandboxed IPC whitelist (core list + plugin channels fetched from main via sync IPC; no Node builtins, fail-closed) |
+| `back/src/adapter/ipc/pluginHandler.js` | IPC handlers: frontend reading, manifest serving |
+| `front/src/app/plugin/services/plugin-import-registry.ts` | Renderer: registry for bundled plugin `register()` functions |
+| `front/src/app/plugin/services/plugin-loader.service.ts` | Renderer: loads external plugin frontend bundles via IPC |
+| `front/src/app/plugin/services/plugin-registry.service.ts` | Renderer: stores plugin metadata + ipcChannels |
+| `front/src/app/services/session.service.ts` | Creates sessions for both bundled and external plugins |
+| `front/src/app/domain/session/PluginSession.ts` | Generic session using manifest IPC channels |
 
 ## Context Object
 
-The `context` passed to `register()` in backend code includes:
+The `context` passed to `createRoutes()` (and to `createConnector(ctx)` / `createDesktop(ctx)`) in backend code includes:
 
 | Property | Type | Description |
 |---|---|---|
 | `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the manifest's `ipc` section** |
 | `logger` | `electron-log` | Logging |
+| `platform` | object | Platform services (`keyring`, …) |
 | `terminalMap` | `Map` | Shared terminal session map |
 | `sessionRegistry` | `SessionRegistry` or `() => SessionRegistry` | Session tracking |
-| `proxyService` | object or `() => object` | Proxy configuration |
+| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector(type, factory)` / `registerConfigResolver(type, resolver)` — only for the manifest's declared `profileType` |
+| `proxyService` | `() => {proxies: [...]}` | Proxy **repository** getter (config entries) |
+| `proxyTunnel` | `(log) => ProxyService` | Tunnelling service (SOCKS/HTTP CONNECT) |
+| `knownHostsService` | `(log) => KnownHostsService` | Pinned host-key store |
 | `secretService` | `() => {secrets, findSecretById, findSecretByName}` | Decrypted secrets — restricted object getter, filtered to the manifest's declared `secretTypes` |
-| `projectRequire` | Function | `createRequire()` from project root — use for npm deps |
+| `expressApp` | `() => Express` | Shared REST app (file explorers) |
+| `settings` | `() => Settings` | App settings (lazy-loaded) |
+| `projectRequire` | Function | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
 | `appRoot` | string | Absolute path to the project root |

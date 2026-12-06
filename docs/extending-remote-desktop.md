@@ -6,8 +6,10 @@ This guide explains how to add new remote desktop connection types to YAET via t
 
 > **Plugin contract (2027 structure):** a backend declares its capability at module level —
 > `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
-> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
-> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> and keeps IPC in `createRoutes(ctx)`. The headless host (`back/src/host/plugins/loader.js`) registers
+> those factories into `runtime/connectors/registry` (`registerConnector` / `registerDesktop`); the Electron host
+> (`back/src/runtime/core/pluginHost.js`) invokes `createRoutes(ctx)` instead. A desktop whose session is
+> bound to a renderer channel (RDP) ships `createRoutes` only.
 > Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
 > `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
 
@@ -24,8 +26,8 @@ plugins/<plugin-id>/
 └── frontend/              # (Optional) Angular components
 ```
 
-- **Connector**: Handles the actual connection (VNC WebSocket proxy, RDP spawn, etc.) and emits `connected`, `disconnected`, `error` events.
-- **Backend entry**: Registers IPC handlers for session lifecycle (`open`, `disconnect`) and registers the connector with `RuntimeAPI` for AI tool integration.
+- **Desktop**: Handles the actual connection (VNC WebSocket proxy, RDP spawn/IronRDP, SPICE proxy) and emits `connected`, `disconnected`, `error` events.
+- **Backend entry**: Exports `id`/`profileTypes`/`createDesktop(ctx)` for the desktop registry, and `createRoutes(ctx)` registers the IPC handlers for session lifecycle (`open`, `disconnect`).
 - **Manifest**: Declares plugin metadata, IPC channels, and frontend entry points.
 
 ## 2. Creating a New Remote Desktop Plugin
@@ -117,8 +119,7 @@ const { SpiceDesktop } = require('./spice.connector');
 const sessionSenders = new Map();
 
 function createRoutes(context) {
-  const { ipcMain, logger, sessionRegistry, runtimeAPI } = context;
-
+  const { ipcMain, logger, sessionRegistry } = context;
 
   // Handle session open (invoke — returns proxyPort to frontend)
   ipcMain.handle('session.open.rd.spice', async (event, { id, host, port }) => {
@@ -162,14 +163,14 @@ function createRoutes(context) {
 }
 
 /** Capability: module-level, registered by host/plugins/loader.js. */
-function createConnector(ctx) {
-  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+function createDesktop(ctx) {
+  return (log, config) => new SpiceDesktop(log, config);
 }
 
 module.exports = {
-  id: '<plugin-id>',
-  profileTypes: ['<PROFILE_TYPE>'],
-  createConnector,   // shells/file explorers; use createDesktop for remote desktops
+  id: 'spice-remote-desktop',
+  profileTypes: ['SPICE_REMOTE_DESKTOP'],
+  createDesktop,   // desktops use createDesktop; shells/file explorers use createConnector
   createRoutes,
 };
 ```
@@ -197,15 +198,17 @@ ipcMain.on('session.open.rd.rdp', (event, { hostname, options }) => {
 
 ## 4. Context API
 
-The `context` object passed to `register()` provides:
+The `context` object passed to `createRoutes()` (and to `createDesktop(ctx)`) provides:
 
 | Property | Type | Description |
 |---|---|---|
 | `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the plugin manifest's `ipc` section**; anything else is rejected |
 | `logger` | `Logger` | Electron-log instance |
+| `platform` | object | Platform services (`keyring`, …) |
 | `sessionRegistry` | `() => SessionRegistry` | Register/list/unregister sessions |
-| `runtimeAPI` | `() => RuntimeAPI` | Register connectors for AI tools |
-| `projectRequire` | `Function` | `require()` rooted at project's `node_modules` |
+| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector(type, factory)` / `registerConfigResolver(type, resolver)` — only for the manifest's declared `profileType` |
+| `projectRequire` | `Function` | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
+| `settings` | `() => Settings` | App settings (lazy-loaded) |
 
 ## 5. Frontend Integration
 
@@ -218,8 +221,10 @@ const proxyPort = await window.electronAPI.invoke('session.open.rd.vnc', { id, h
 const rfb = new RFB(vncCanvas, `ws://localhost:${proxyPort}`);
 ```
 
-### RDP pattern (external process)
-The RDP plugin spawns `mstsc` directly. No frontend session needed:
+### RDP pattern (external process / embedded client)
+On Windows the RDP plugin spawns `mstsc` directly (no frontend session needed). On Linux/macOS it serves an
+embedded IronRDP (WASM) client through `session.open.rd.rdp.wasm`, backed by the WS→TCP bridge in `rdp.proxy.js`.
+RDP therefore exports **no** runtime capability — only `createRoutes` — because its session is bound to a renderer channel.
 
 ```typescript
 // In your Angular service

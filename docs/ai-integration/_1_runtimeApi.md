@@ -1,6 +1,8 @@
 # Phase 1: Runtime API Layer
 
-> Extract business logic from Electron IPC handlers into an Electron-free Runtime layer.
+> **Historical design record — not a description of the current tree.**
+> Written during the Phase 1 extraction. Since then the layout moved (`src-electron/runtime/` → `back/src/runtime/`, `src-protocol/` → `back/src/adapter/`) and the runtime gained `ops/`, `execution/`, `policy/` and `audit/`. Current contract: [AI-Integration.md](../AI-Integration.md) and [execution-lifecycle.md](../execution-lifecycle.md). Read this for the rationale; the paths and tables below are period-accurate, not current.
+>
 > Last updated: 2026-12-02
 
 ---
