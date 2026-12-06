@@ -118,6 +118,11 @@ const ENTRY_VERBS = Object.freeze({
   'masterkey.delete': VERB.PRIVILEGE,
   'masterkey.change': VERB.PRIVILEGE,
   'masterkey.match': VERB.PRIVILEGE,
+  // The plugin RPC door: the inner channel decides what actually runs, and the
+  // gate has already refused anything undeclared or crown-jewel. exec is the
+  // honest classification for "third-party code causing work in main".
+  'plugins.rpc': VERB.EXEC,
+  'plugins.rpcSend': VERB.EXEC,
   'cipher.status': VERB.FILES_READ,
   'cipher.upgrade': VERB.FILES_WRITE,
   'crypto.encrypt': VERB.PRIVILEGE,

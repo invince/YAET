@@ -173,6 +173,7 @@ const { initTunnelsIpcHandler } = require("../../adapter/ipc/tunnels");
 const { initPolicyIpcHandler } = require("../../adapter/ipc/policy");
 const { initKnownHostsIpcHandler } = require("../../adapter/ipc/knownHosts");
 const { initPluginHandler } = require("../../adapter/ipc/pluginHandler");
+const { initPluginRpc } = require("../../adapter/ipc/pluginRpc");
 
 let tray;
 let expressApp;
@@ -340,6 +341,12 @@ app.on('ready', () => {
     expressApp: () => expressApp,
     settings: () => lastSettings,
   });
+
+  // External plugins reach main through this one gate, never through
+  // window.electronAPI (#289). Installed after the backends so the channels they
+  // registered are in the index, and after installIpcAudit so each forwarded call
+  // is recorded with caller: plugin:<id>.
+  initPluginRpc(ipcMain, { log });
 
   // Ensure `load` runs on every page reload
   mainWindow.webContents.on('did-finish-load', async () => {

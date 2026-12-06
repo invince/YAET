@@ -34,12 +34,29 @@ const CREDENTIAL_CHANNELS = /^(masterkey\.|crypto\.|secrets\.|get-api-token$|set
 // storms, the renderer's own log relay).
 const NOISY_ON_CHANNELS = new Set(['terminal.input', 'terminal.resize', 'log']);
 
-function callerFor(channel) {
+/**
+ * Caller identity for the audit line.
+ *
+ * `plugins.rpc` is the one channel that carries a third-party plugin's identity:
+ * the id has already been checked against the installed manifest by the RPC
+ * gate, so the trail can say `plugin:<id>` instead of a useless `plugin`.
+ */
+function callerFor(channel, payload) {
+  if (channel === 'plugins.rpc' || channel === 'plugins.rpcSend') {
+    const id = payload && typeof payload.pluginId === 'string' ? payload.pluginId.trim() : '';
+    return id && /^[A-Za-z0-9._-]{1,64}$/.test(id) ? `plugin:${id}` : 'plugin';
+  }
   return /^plugin/.test(channel) ? 'plugin' : 'ipc';
 }
 
 function argsFor(channel, payload) {
   if (CREDENTIAL_CHANNELS.test(channel)) return '[REDACTED]';
+  // A plugin RPC payload is arbitrary third-party data (terminal output, file
+  // contents, keystrokes). Record what was asked for, never the body.
+  if (channel === 'plugins.rpc' || channel === 'plugins.rpcSend') {
+    if (!payload || typeof payload !== 'object') return null;
+    return { pluginId: payload.pluginId, kind: payload.kind, channel: payload.channel };
+  }
   if (payload === undefined) return null;
   // A bare string is a path / filename / command in every non-credential
   // channel; the audit writer scrubs inline secrets from strings already.
@@ -61,6 +78,12 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
   const originalOn = ipcMain.on.bind(ipcMain);
   const wrapped = new WeakMap();
 
+  // Channel -> original listener, so a forwarded plugin call can reach the same
+  // handler the renderer would have reached. Kept on ipcMain so there is no
+  // second registry to drift out of sync with what is actually registered.
+  const registry = ipcMain.__yaetIpcHandlers || { handle: new Map(), on: new Map() };
+  ipcMain.__yaetIpcHandlers = registry;
+
   function wrapListener(channel, listener, { allowThrow }) {
     if (typeof listener !== 'function') return listener;
     const cached = wrapped.get(listener);
@@ -69,7 +92,7 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
     const fn = async function auditedIpcListener(event, ...rest) {
       const payload = rest.length === 1 ? rest[0] : (rest.length ? { args: rest } : null);
       // Plugin channels keep caller=plugin; core channels are caller=ipc.
-      const source = callerFor(channel);
+      const source = callerFor(channel, payload);
       const context = createContext({
         source,
         // No actor id: `agent` in the audit trail is for agent identities, and
@@ -103,10 +126,12 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
   }
 
   ipcMain.handle = function auditedHandle(channel, listener) {
+    if (typeof listener === 'function') registry.handle.set(channel, listener);
     return originalHandle(channel, wrapListener(channel, listener, { allowThrow: true }));
   };
 
   ipcMain.on = function auditedOn(channel, listener) {
+    if (typeof listener === 'function') registry.on.set(channel, listener);
     if (NOISY_ON_CHANNELS.has(channel)) return originalOn(channel, listener);
     return originalOn(channel, wrapListener(channel, listener, { allowThrow: false }));
   };
@@ -122,8 +147,23 @@ function installIpcAudit({ ipcMain, log = console, clock = () => Date.now() } = 
   return uninstall;
 }
 
+/**
+ * The handler registered for `channel`, bypassing the audit wrapper.
+ *
+ * Only the plugin RPC gate uses this: it has already validated the channel and
+ * writes its own ingress/result pair for the forwarded call, so going through
+ * the wrapper again would double-count it.
+ */
+function getRegisteredHandler(ipcMain, kind, channel) {
+  const registry = ipcMain && ipcMain.__yaetIpcHandlers;
+  if (!registry) return null;
+  const map = kind === 'handle' ? registry.handle : registry.on;
+  return map.get(channel) || null;
+}
+
 module.exports = {
   installIpcAudit,
+  getRegisteredHandler,
   CREDENTIAL_CHANNELS,
   NOISY_ON_CHANNELS,
   callerFor,

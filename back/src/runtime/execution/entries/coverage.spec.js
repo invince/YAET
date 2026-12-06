@@ -139,6 +139,9 @@ function registerAdapterChannels(ipcMain) {
   load('settingBackup').initSettingBackupIpcHandler(log, mainWindow);
   load('tunnels').initTunnelsIpcHandler(log, runtime, mainWindow);
   load('policy').initPolicyIpcHandler(log, runtime);
+  // #289: the plugin gate is an IPC entry too — its channels need verbs like any
+  // other, and a channel added there must not slip past the coverage check.
+  load('pluginRpc').initPluginRpc(ipcMain, { log, getManifest: () => null });
   load('terminal/localHandler').initLocalTerminalIpcHandler(settings, log, terminalMap, {});
   load('terminal/terminalHandler').initTerminalIpcHandler(log, terminalMap);
   load('security.mock').initSecurityIpcHandler(log);

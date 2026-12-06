@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // ── Core IPC channels (always allowed) ──────────────────────────────────────
 
 const CORE_SEND_CHANNELS = [
+  'plugins.rpcSend',
   'log',
   'open-url',
   'session.open.terminal.local',
@@ -48,6 +49,7 @@ const CORE_INVOKE_CHANNELS = [
   'app.startup-error',
   'plugins.list',
   'plugins.getMergedManifest',
+  'plugins.rpc',
   'plugins.getExternalDir',
   'plugins.readFrontend',
   'plugins.reloadExternal',
