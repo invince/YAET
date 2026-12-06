@@ -106,6 +106,7 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Built-in AI Chat (36 tools)**: profile management, terminal execution, SCP/FTP/Samba file operations, session management, tunnel control
 - **Context Awareness**: Ask questions about your active terminal output or specific session context
 - **Command Approval**: Dangerous commands require user approval before execution
+- **Execution Policy + Audit Trail**: every agent call is checked against a verb/effect policy and recorded as `ingress → decision → result`; human actions (UI, CLI) are recorded too. See [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
 - **Persistent Chat History**: Manage multiple chat sessions with persistent storage, renaming, and history tracking
 - **Draggable Chat Panel**: Resizable, repositionable floating chat window
 
@@ -296,6 +297,10 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 │        └───────────────┴─────────────┴──────────────┘           │
 ├─────────────────────────────────────────────────────────────────┤
 │                    Runtime Layer (Logic)                         │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Execution (agent/human lifecycle): ingress → decision →   │  │
+│  │ approval → result · policy tables · audit trail           │  │
+│  └──────────────────────────────────────────────────────────┘  │
 │  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
 │  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
 │  │(facade)    │ │(AI context)   │ │(command approval)    │     │

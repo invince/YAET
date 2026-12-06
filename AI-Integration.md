@@ -1,7 +1,7 @@
-﻿# YAET AI Integration Architecture
+# YAET AI Integration Architecture
 
 > How YAET exposes its capabilities to AI Agents via MCP, ACP, and built-in AI Chat.
-> Last updated: 2026-12-05
+> Last updated: 2026-12-06
 
 ---
 
@@ -12,7 +12,7 @@ YAET layers **five concerns**, and the adapters split into two families that rea
 - **Agent-facing** — `ai/`, `mcp/`, `acp/` go through the shared **Tool Layer** (schema, credential-blind contract, result envelope)
 - **Human / ops-facing** — `ipc/` (the Electron UI plus the IPC handlers each plugin registers in `createRoutes`) and `cli/` (`doctor`, `hostkey`, `masterkey`, `cloud`, `upgrade`) call **`ops/` directly**, with no tool wrapper
 
-That split is the reason a tool-layer policy only covers the agent surface — see the note below.
+That split is why the policy is applied by the **Execution Layer** on the agent routes only — the human routes are audited, not judged. See the note below.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -22,17 +22,26 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 │   ai/            mcp/          acp/    │   ipc/               cli/      │ │
 │   Chat loop      stdio         stdio   │   Electron UI        doctor    │ │
 │   36 tools       21 tools      21 tools│   + plugin routes    hostkey   │ │
-│   approval ✅    audit ✅      audit ✅│   (createRoutes)     masterkey │ │
-│   audit    ✅                           │                      cloud     │ │
+│  via Execution Layer (policy+audit)    │   (createRoutes)     masterkey │ │
+│  via Execution Layer (audit only)      │                      cloud     │ │
 │                                        │                      upgrade   │ │
 └──────────────────┼─────────────────────┴───────────┬────────────────────┘
-                   ▼                                 │
+                   ▼                                 ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Execution Layer — runtime/execution/   (docs/execution-lifecycle.md)     │
+│   toolRunner (dispatch bridge) → agentExecution.run / humanExecution.run │
+│   agent: ingress → decision → approval → result                          │
+│   human: ingress ───────────────────────→ result   (audited, not judged) │
+│   privilege refuses to run unaudited · deny stops after the decision     │
+└──────────────────┬───────────────────────────────────────────────────────┘
+                   ▼  (the lifecycle calls the tool / op)
 ┌────────────────────────────────────┐               │
 │ Tool Layer — runtime/tools/        │               │
 │   shared/      21 protocol tools   │               │
 │   builtin-ai/  36 chat handlers    │               │
 │   schema · credential-blind        │               │
-│   Planned: policy decision (#275)  │               │
+│   no policy, no audit: the         │               │
+│   lifecycle runs above this layer  │               │
 └──────────────────┬─────────────────┘               │
                    ▼                                 ▼  direct call, no tools
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -46,7 +55,7 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 │   core/        runtimeAPI · pluginHost · sessionRegistry · approvalManager│
 │   services/    config · secret · profile · knownHosts · proxy · socks ·   │
 │                cloud · tunnel · envConfig                                │
-│   connectors/  local + registry     audit/  auditLog (all agent paths)   │
+│   connectors/  local + registry     audit/  auditLog · ipcAudit · cliAudit│
 │   exec/        toolResult · outputSpill · pathUtil       credentials/    │
 │   session/     sessionAttach · sshPool     platform/  logger · paths     │
 └──────────────────────────────────┬───────────────────────────────────────┘
@@ -64,6 +73,7 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 > 1. **Security:** the built-in AI Chat has an approval gate and (since #276) an audit trail; MCP and ACP are audited but still not approval-gated. #275/#276 landed the shared policy + audit; #277 closes the remaining approval gap.
 >
 >    **Entry points are not covered equally on purpose.** The agent paths (MCP / ACP / built-in AI) go through the policy, so each call writes `ingress → decision → result`. IPC and the CLI deliberately bypass the policy — a human clicking a menu item or running `known-hosts pin` is the principal, not a subject of the agent rules — but they are still audited: `runtime/audit/ipcAudit.js` wraps `ipcMain.handle` / `ipcMain.on` once at boot, and `runtime/audit/cliAudit.js` wraps every CLI subcommand, both writing `ingress → result` with `caller: ipc | plugin | cli`. Credential-bearing channels (`masterkey.*`, `crypto.*`, `secrets.*`, …) never record their arguments, and privilege channels refuse to run when the log cannot be written. Privilege classification is not duplicated per entry point: it comes from the single `TOOL_VERBS` / `ENTRY_VERBS` table in `runtime/policy/action.js`, so the agent, IPC, and CLI callers no longer each carry their own list. Skipping the policy is a decision; skipping the trail is not.
+>    Full walkthrough (lifecycle, log format, fail-closed rules, how to add a step): **[docs/execution-lifecycle.md](docs/execution-lifecycle.md)**.
 > 2. **Routing:** the agent lifecycle is applied at the **dispatch point** — `adapter/mcp/server.js` (`_handleToolCall`), `adapter/acp/server.js` (`tools/call`, `session/prompt`) and `adapter/ai/toolDefinitions.js` (`executeTool`) each call `runtime/execution/toolRunner.runTool()` — not by wrapping the tool collection, so a tool handler is plain and can only be reached from inside the lifecycle. IPC and CLI skip the Tool Layer entirely, so a decision point placed there governs the agent surface only. The CLI's commands mutate configuration and credentials (`masterkey`, `hostkey`, `cloud setup`), not remote hosts, and the IPC path is driven by the human — but neither is policy-gated today, and that must be stated rather than implied (see #275).
 
 ### Design Principles
@@ -89,8 +99,10 @@ runtime/
 ├── tools/           shared/ (21 protocol tools) · builtin-ai/ (36 chat handlers)
 ├── ops/             exec · files · sessions · profiles · config · security · cloud ·
 │                    knownHosts · tunnels  (+ index.js)
-├── audit/           auditLog.js (ingress/decision/result for the agent paths) ·
-│                    ipcAudit.js · cliAudit.js (human entry points: IPC / CLI)
+├── execution/       the lifecycle: decision · audit · agent · human · result ·
+│                    toolRunner (dispatch bridge) — see docs/execution-lifecycle.md
+├── audit/           auditLog.js (the writers) · ipcAudit.js / cliAudit.js
+│                    (human entry points: IPC / CLI)
 ├── exec/            toolResult.js · outputSpill.js · pathUtil.js (caps + spill-to-disk)
 ├── connectors/      local.js · registry.js
 ├── credentials/     credentialResolver · masterKey
@@ -203,7 +215,7 @@ Infrastructure services — these are NOT protocol-specific:
 
 #### 4a. Electron IPC Adapter (`back/src/adapter/ipc/`)
 
-Handlers that bridge the Electron UI to the runtime. They call **`runtime/ops/*` directly** (`ops/sessions`, `ops/security`, `ops/exec`) — there is no tool wrapper and therefore no schema/envelope/policy in this path. Plugin IPC channels arrive the same way: each plugin's `createRoutes()` registers `ipcMain` handlers that call `api.createConnector()` / the session APIs itself.
+Handlers that bridge the Electron UI to the runtime. They call **`runtime/ops/*` directly** (`ops/sessions`, `ops/security`, `ops/exec`) — there is no tool wrapper and therefore no schema/envelope/policy in this path. They are **audited**: `runtime/audit/ipcAudit.js` wraps `ipcMain.handle`/`ipcMain.on` once at boot and routes every channel through `humanExecution.run` (`ingress → result`, `caller: ipc | plugin`). Plugin IPC channels arrive the same way: each plugin's `createRoutes()` registers `ipcMain` handlers that call `api.createConnector()` / the session APIs itself.
 
 ```
 adapter/ipc/
@@ -460,6 +472,7 @@ After configuration, Claude can directly execute commands on your servers:
 | **Adapters** | `back/src/adapter/` | `ipc/backend.js` · `ai/{aiClient,toolDefinitions,functionLoop}.js` · `mcp/server.js` · `acp/{server,tools}.js` · `cli/index.js` |
 | **Tools** | `back/src/runtime/tools/` | `shared/` (21 protocol tools) · `builtin-ai/` (36 chat handlers) |
 | **Ops** | `back/src/runtime/ops/` | `exec`, `files`, `sessions`, `profiles`, `config`, `security`, `cloud`, `knownHosts`, `tunnels` |
+| **Execution** | `back/src/runtime/execution/` | `agent.js`, `human.js`, `decision.js`, `audit.js`, `result.js`, `context.js`, `toolRunner.js` — the policy/approval/audit lifecycle |
 | **Core** | `back/src/runtime/core/` | `runtimeAPI.js`, `pluginHost.js`, `sessionRegistry.js`, `approvalManager.js` |
 | **Audit** | `back/src/runtime/audit/` | `auditLog.js` — ingress/decision/result for MCP, ACP and the AI path; `ipcAudit.js` / `cliAudit.js` — coverage for the human entry points |
 | **Credentials** | `back/src/runtime/credentials/` | `credentialResolver.js`, `masterKey.js`, `sshHandshake.js` |

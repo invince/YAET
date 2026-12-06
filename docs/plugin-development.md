@@ -101,6 +101,7 @@ electronMain.js
 - The `context` object provides access to core services (`ipcMain`, `logger`, `sessionRegistry`, etc.)
 - Some context values are lazy getters (functions) because they aren't initialized yet at load time
 - A plugin's `register()` function typically calls `ipcMain.on(...)` or `ipcMain.handle(...)` to listen for IPC events
+- Those channels are wrapped by the audit layer at boot (`runtime/audit/ipcAudit.js`), so every plugin IPC call is recorded as `ingress → result` with `caller: "plugin"`. Plugin channels are not in the policy verb table — they run as `unknown`/`local` and are audited only. If a channel needs a meaningful verb (and therefore effect/fail-closed behaviour), it has to be added to `ENTRY_VERBS` in `runtime/policy/action.js`.
 - If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws and that plugin is skipped (other plugins continue loading)
 - External plugins can use `context.projectRequire(moduleName)` to resolve npm dependencies from the project's `node_modules`
 

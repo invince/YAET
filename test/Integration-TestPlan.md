@@ -104,7 +104,7 @@ Not done yet; the renderer-side login (ironrdp-wasm) stays e2e-only by construct
 
 | Item | Where | State |
 |---|---|---|
-| Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **blocked** by #275/#276/#277 |
+| Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **ready to write** — policy/audit/execution landed (#275/#276/#290–#297); unit coverage exists (`mcp.spec.js`, `acp.spec.js`, `execution/*.spec.js`), a real subprocess over stdin/stdout does not |
 | VNC via x11vnc container, RDP via xrdp container | #285 | **done, both halves** — integration (§4) + e2e `_17_remote_desktop.spec.ts`, which is env-gated so CI stays green without the stack |
 | SSH tab e2e against the containerised sshd | #284 | queued — same shape as `_17`: start the integration `sshd`, drive the terminal tab, gate on a flag |
 | Manual-trigger CI job (`workflow_dispatch`) | #286 | implemented (`integration.yml`, on `master-2027`); **the file is not on the default branch**, so dispatching against `master` 404s until it is cherry-picked there (same trick already applied to `e2e.yml`) |
