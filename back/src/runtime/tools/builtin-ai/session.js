@@ -9,7 +9,7 @@ const AI_TERMINAL_TYPES = new Set([
   'SSH_TERMINAL', 'TELNET_TERMINAL', 'WIN_RM_TERMINAL', 'SERIAL_TERMINAL', 'LOCAL_TERMINAL',
 ]);
 
-function makeAiSessionTools(runtime, sessionContext) {
+function makeAiSessionTools(runtime, connectors, sessionContext) {
   if (!runtime.sessionRegistry) runtime.sessionRegistry = new SessionRegistry();
   return createSessionAttachTools({
     registry: runtime.sessionRegistry,
@@ -22,13 +22,16 @@ function makeAiSessionTools(runtime, sessionContext) {
       if (type && !AI_TERMINAL_TYPES.has(type)) {
         throw new Error(`Profile type ${type} cannot hold a persistent session. Use scp_*/ftp_*/samba_* one-shot tools or local_execute instead.`);
       }
-      return runtime.getConnector(profileId, {});
+      return connectors.resolve(profileId);
     },
   });
 }
 
-function createSessionHandlers({ runtime, sessionContext = {} } = {}) {
-  const tools = makeAiSessionTools(runtime, sessionContext);
+function createSessionHandlers({ runtime, connectors, sessionContext = {} } = {}) {
+  if (!connectors || typeof connectors.resolve !== 'function') {
+    throw new Error('createSessionHandlers requires a connectors op with resolve()');
+  }
+  const tools = makeAiSessionTools(runtime, connectors, sessionContext);
   const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool.handler]));
 
   // §6/§11.1: the historical AI names are gone — the AI now calls the same

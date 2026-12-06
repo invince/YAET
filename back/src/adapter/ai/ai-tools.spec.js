@@ -44,6 +44,14 @@ function fakeRuntime(explorer) {
   };
 }
 
+test('ai: builtin-ai handlers resolve connectors through ops, not runtime.getConnector', () => {
+  const dir = path.join(__dirname, '..', '..', 'runtime', 'tools', 'builtin-ai');
+  const offenders = fs.readdirSync(dir)
+    .filter((name) => name.endsWith('.js') && !name.endsWith('.spec.js'))
+    .filter((name) => /(?:\bruntime\.)?getConnector\s*\(/.test(fs.readFileSync(path.join(dir, name), 'utf8')));
+  assert.deepEqual(offenders, [], `direct connector access in builtin-ai: ${offenders.join(', ')}`);
+});
+
 test('ai: tool definitions are unique and every one has a handler', () => {
   const defs = getToolDefinitions();
   const names = defs.map((d) => d.function.name);
