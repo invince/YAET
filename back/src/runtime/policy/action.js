@@ -127,6 +127,12 @@ const ENTRY_VERBS = Object.freeze({
 
   // ── IPC: writes / reads / sessions ───────────────────────────────
   'known-hosts.list': VERB.FILES_READ,
+  'policy.get': VERB.FILES_READ,
+  // Retuning a builtin rule can turn a deny into ask/allow, so it is classified
+  // like the key and host-key channels: it must not run unaudited.
+  'policy.set-builtin-decision': VERB.PRIVILEGE,
+  'policy.revoke-grant': VERB.FILES_WRITE,
+  'policy.revoke-grant-prefix': VERB.FILES_WRITE,
   'masterkey.exists': VERB.FILES_READ,
   'secrets.save': VERB.FILES_WRITE,
   'secrets.reload': VERB.FILES_READ,

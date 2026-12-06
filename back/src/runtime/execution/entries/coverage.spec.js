@@ -93,7 +93,17 @@ function registerAdapterChannels(ipcMain) {
   const noop = () => {};
   const settings = { general: {}, ai: {} };
   const mainWindow = { webContents: { send() {} }, isDestroyed: () => false };
-  const runtime = { getApprovalManager: () => null, approvalManager: null };
+  const runtime = {
+    getApprovalManager: () => null,
+    approvalManager: null,
+    policyStore: {
+      get: () => ({ defaults: {}, rules: [] }),
+      getEffectiveRules: () => [],
+      save: async () => {},
+    },
+    grantStore: { list: () => [], revoke: async () => {}, revokeScopePrefix: async () => {} },
+    approvalQueue: { grants: new Map() },
+  };
   const terminalMap = new Map();
 
   const load = (rel) => require(path.join(IPC_DIR, rel));
@@ -128,6 +138,7 @@ function registerAdapterChannels(ipcMain) {
   load('security').initSecurityIpcHandler(log, {});
   load('settingBackup').initSettingBackupIpcHandler(log, mainWindow);
   load('tunnels').initTunnelsIpcHandler(log, runtime, mainWindow);
+  load('policy').initPolicyIpcHandler(log, runtime);
   load('terminal/localHandler').initLocalTerminalIpcHandler(settings, log, terminalMap, {});
   load('terminal/terminalHandler').initTerminalIpcHandler(log, terminalMap);
   load('security.mock').initSecurityIpcHandler(log);
@@ -210,6 +221,16 @@ describe('entry coverage: every human IPC/CLI channel is classified', () => {
 
   it('exceptions are exactly the hard-coded noisy channels', () => {
     assert.deepEqual([...NOISY_ON_CHANNELS].sort(), [...NOISY_EXCEPTIONS].sort());
+  });
+
+  it('channels that can weaken the policy are classified privilege', () => {
+    // Editing a builtin rule's decision is the one UI action that can lower the
+    // floor, so an unwritable audit log must stop it (human.js refuses privilege
+    // actions when the ingress line cannot be written).
+    assert.equal(ENTRY_VERBS['policy.set-builtin-decision'], 'privilege');
+    // Revoking only tightens, so it stays an ordinary write.
+    assert.equal(ENTRY_VERBS['policy.revoke-grant'], 'files.write');
+    assert.equal(ENTRY_VERBS['policy.revoke-grant-prefix'], 'files.write');
   });
 
   it('every registered core channel is in ENTRY_VERBS (or is a noisy listener)', () => {

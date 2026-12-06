@@ -170,6 +170,7 @@ const { initAutoUpdater } = require("../../adapter/ipc/autoUpdater");
 const { initBackend } = require("../../adapter/ipc/backend");
 const { initLocalFileHandler } = require("../../adapter/ipc/localFile");
 const { initTunnelsIpcHandler } = require("../../adapter/ipc/tunnels");
+const { initPolicyIpcHandler } = require("../../adapter/ipc/policy");
 const { initKnownHostsIpcHandler } = require("../../adapter/ipc/knownHosts");
 const { initPluginHandler } = require("../../adapter/ipc/pluginHandler");
 
@@ -465,6 +466,8 @@ function initHandlerBeforeSettingLoad() {
   initAiToolsIpcHandler(log, runtime, () => lastSettings);
 
   initTunnelsIpcHandler(log, runtime, mainWindow);
+
+  initPolicyIpcHandler(log, runtime);
 
   initKnownHostsIpcHandler(log, mainWindow);
 

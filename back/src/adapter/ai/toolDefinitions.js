@@ -561,20 +561,39 @@ function getToolDefinitions() {
  * Ask the shared approval queue. Rejection is a normal lifecycle outcome: the
  * agent runner returns POLICY_DENIED, the handler never runs.
  */
+function grantScopeFor(action, args = {}) {
+  if (args.profileId) return `profile:${args.profileId}#${action.verb}`;
+  if (String(action.verb || '').startsWith('session.')) {
+    const sessionId = args.sessionId || args.id;
+    if (sessionId) return `session:${sessionId}#${action.verb}`;
+  }
+  const filePath = args.localPath || args.path;
+  if (filePath) return `path:${filePath}`;
+  return null;
+}
+
 function approvalFor(runtime, sessionContext, args) {
   return (action, verdict) => {
     const queue = runtime?.approvalQueue;
     if (!queue || typeof queue.request !== 'function') return false;
+    const grantScope = grantScopeFor(action, args);
+    const grantTtlMs = sessionContext.grantTtlMs
+      ?? runtime?.policyStore?.getDefaults?.().grantTtlMs
+      ?? 10 * 60 * 1000;
     return queue.request({
       action,
       policyId: verdict.policyId,
       uiPresent: sessionContext.uiPresent !== false,
       foreground: sessionContext.foreground !== false,
       signal: sessionContext.signal,
+      grantScope: grantScope || undefined,
+      grantTtlMs,
       meta: {
         kind: 'tool',
         toolName: action.tool,
         args: args || {},
+        grantScope,
+        grantTtlMs,
       },
     }).then((outcome) => !!outcome.approved);
   };

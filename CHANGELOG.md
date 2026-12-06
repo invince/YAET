@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   collections are policy-free again.
 - Privilege classification is single-sourced in `runtime/policy/action.js`
   (`TOOL_VERBS` + `ENTRY_VERBS`); trusting a host key is now `privilege`.
+- **Execution-policy UI** (Settings → Execution Policy): the effective rule table
+  with its source and matcher, the defaults (`headless` / `ui` / `grantTtlMs` /
+  `auditRetentionDays`), the active grants, one-click and by-prefix revocation,
+  and a permanent red banner while `headless: "allow"` is on. A `builtin` rule can
+  be retuned but not removed — that is refused in the backend, not just hidden.
+  The chat approval dialog gained "Remember N min", which turns one approval into
+  a grant for that scope (`profile:<id>#<verb>`).
 - `withPolicy` removed.
 - **One approval queue for every surface.** `runtime/policy/approvalQueue.js`
   holds the only pending table, the only timeout and the only event model; the

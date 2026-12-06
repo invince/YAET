@@ -106,6 +106,10 @@ export const AI_COMMAND_REJECTED = 'ai.command-rejected';
 export const POLICY_APPROVAL_PENDING = 'policy.approval-pending';
 export const POLICY_APPROVAL_APPROVED = 'policy.approval-approved';
 export const POLICY_APPROVAL_REJECTED = 'policy.approval-rejected';
+export const POLICY_GET = 'policy.get';
+export const POLICY_SET_BUILTIN_DECISION = 'policy.set-builtin-decision';
+export const POLICY_REVOKE_GRANT = 'policy.revoke-grant';
+export const POLICY_REVOKE_GRANT_PREFIX = 'policy.revoke-grant-prefix';
 export const AI_CANCEL_CHAT = 'ai.cancel-chat';
 
 //#region "Tunnels"

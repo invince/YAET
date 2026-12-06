@@ -35,6 +35,10 @@ import {
   POLICY_APPROVAL_APPROVED,
   POLICY_APPROVAL_PENDING,
   POLICY_APPROVAL_REJECTED,
+  POLICY_GET,
+  POLICY_SET_BUILTIN_DECISION,
+  POLICY_REVOKE_GRANT,
+  POLICY_REVOKE_GRANT_PREFIX,
   PROFILES_RELOAD,
   PROFILES_SAVE,
   PROXIES_RELOAD,
@@ -486,9 +490,9 @@ export class ElectronService extends AbstractElectronService {
     this.toolApprovalListeners.clear();
   }
 
-  approveCommand(requestId: string) {
+  approveCommand(requestId: string, trustSource = false) {
     if (this.ipc) {
-      this.ipc.send(POLICY_APPROVAL_APPROVED, { requestId });
+      this.ipc.send(POLICY_APPROVAL_APPROVED, { requestId, trustSource });
     }
   }
 
@@ -570,6 +574,26 @@ export class ElectronService extends AbstractElectronService {
     if (this.ipc) {
       this.ipc.send(approved ? POLICY_APPROVAL_APPROVED : POLICY_APPROVAL_REJECTED, { requestId, trustSource });
     }
+  }
+
+  async getPolicy(): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke(POLICY_GET);
+  }
+
+  async setBuiltinPolicyDecision(id: string, decision: 'allow' | 'deny' | 'ask'): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke(POLICY_SET_BUILTIN_DECISION, { id, decision });
+  }
+
+  async revokeGrant(id: string): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke(POLICY_REVOKE_GRANT, { id });
+  }
+
+  async revokeGrantPrefix(prefix: string): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke(POLICY_REVOKE_GRANT_PREFIX, { prefix });
   }
 
   async saveTunnels(encrypted: string) {
