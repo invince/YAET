@@ -10,7 +10,7 @@ const { createLocalTools } = require('./local');
 const { createExecTools } = require('./exec');
 const { createKnownHostsTools } = require('./knownHosts');
 const { createSessionAttachTools } = require('./session');
-const { withPolicy } = require('../../policy/withPolicy');
+const { wrapTools } = require('../../execution/toolRunner');
 
 /**
  * @param {object} options
@@ -53,7 +53,11 @@ function createSharedTools(options = {}) {
   ];
 
   // One gate for MCP, ACP and the AI's shared-backed tools.
-  return withPolicy(tools, { origin, rules: policyRules, env: policyEnv });
+  return wrapTools(tools, {
+    source: (origin && origin.caller) || 'unknown',
+    rules: policyRules,
+    env: policyEnv,
+  });
 }
 
 module.exports = { createSharedTools };

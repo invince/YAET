@@ -148,6 +148,7 @@ describe('MCP audit log', () => {
   });
 
   it('records tool calls with required fields and no credentials', async () => {
+    // 裸 handler 现在也走 execution 生命周期（#291）。
     const server = new MCPServer({ name: 'test', version: '0' });
     server.registerTool('local_execute', 'd', { type: 'object' }, async (args) => ({
       ok: true, exitCode: 0, stdout: 'ok', stderr: '', truncated: false, totalBytes: 2,
@@ -158,15 +159,20 @@ describe('MCP audit log', () => {
       params: { name: 'local_execute', arguments: { command: 'echo hi', password: 'SECRET', cwd: '/tmp' } },
     });
     assert.equal(res.result.isError, undefined);
-    const lines = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n');
-    assert.equal(lines.length, 1);
-    const entry = JSON.parse(lines[0]);
-    assert.deepEqual(Object.keys(entry).sort(), ['command', 'exitCode', 'ok', 'target', 'tool', 'ts']);
-    assert.equal(entry.tool, 'local_execute');
-    assert.equal(entry.command, 'echo hi');
-    assert.equal(entry.exitCode, 0);
-    assert.equal(entry.ok, true);
-    assert.equal(entry.target, '/tmp');
+    const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    assert.equal(new Set(entries.map((e) => e.requestId)).size, 1);
+    for (const entry of entries) assert.equal(entry.caller, 'mcp');
+    assert.ok(entries.find((e) => e.phase === 'decision').policyId);
+    // The detail that used to live in the legacy top-level fields now lives in
+    // `args` (command/cwd) plus the coarse verb-derived target: assert both so
+    // the information cannot silently disappear again.
+    const ingress = entries.find((e) => e.phase === 'ingress');
+    assert.equal(ingress.target, 'local');
+    assert.equal(ingress.args.command, 'echo hi');
+    assert.equal(ingress.args.password, '[REDACTED]');
+    assert.equal(entries.find((e) => e.phase === 'result').ok, true);
     const raw = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8');
     assert.doesNotMatch(raw, /SECRET/);
   });
@@ -186,11 +192,15 @@ describe('MCP audit log', () => {
   });
 
   it('records thrown tool errors as ok:false', async () => {
+    // 裸 handler 现在也走 execution 生命周期（#291）。
     const server = new MCPServer({ name: 'test', version: '0' });
     server.registerTool('boom', 'd', { type: 'object' }, async () => { throw new Error('bad'); });
     const res = await server.handleRequest({ id: 1, method: 'tools/call', params: { name: 'boom', arguments: { command: 'x' } } });
     assert.equal(res.result.isError, true);
-    const entry = JSON.parse(fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim());
+    const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    const entry = entries.find((e) => e.phase === 'result');
     assert.equal(entry.tool, 'boom');
     assert.equal(entry.ok, false);
     assert.equal(entry.exitCode, null);

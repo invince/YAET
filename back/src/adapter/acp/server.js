@@ -1,7 +1,8 @@
 const readline = require('readline');
 const crypto = require('crypto');
-const { auditToolCall, newRequestId, recordIngress, recordResult } = require('../../runtime/audit/auditLog');
-const { POLICY_WRAPPED } = require('../../runtime/policy/withPolicy');
+const {
+  isExecutionWrapped, runTool, recordUnknownTool, recordParseError,
+} = require('../../runtime/execution/toolRunner');
 
 // `session/prompt` is a text prompt, not a tool runner. This server has no
 // model, so it historically called every registered tool with
@@ -99,15 +100,15 @@ class ACPServer {
 
     for (const [toolName, tool] of this.tools) {
       if (PROMPT_EXCLUDED_TOOLS.has(toolName)) continue;
-      const policyWrapped = !!(tool.handler && tool.handler[POLICY_WRAPPED]);
+      const args = { prompt: promptText, sessionId, model: model || session.model };
       try {
-        const args = { prompt: promptText, sessionId, model: model || session.model };
-        const result = await tool.handler(args);
-        if (!policyWrapped) this._auditToolCall(toolName, args, result, null);
+        const result = isExecutionWrapped(tool.handler)
+          ? await tool.handler(args)
+          : await runTool({ name: toolName, args, source: 'acp', execute: () => tool.handler(args) });
         const resultStr = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         accumulatedResult += `\n[Tool: ${toolName}]\n${resultStr}\n`;
       } catch (err) {
-        if (!policyWrapped) this._auditToolCall(toolName, { prompt: promptText, sessionId, model: model || session.model }, null, err);
+        // runTool already wrote the failed result; never duplicate it here.
         accumulatedResult += `\n[Tool: ${toolName} Error: ${err.message}]\n`;
       }
     }
@@ -141,21 +142,27 @@ class ACPServer {
   async _handleToolCall(params, id) {
     const { name, arguments: args } = params || {};
     if (!name || !this.tools.has(name)) {
-      this._auditUnknownTool(name, args || {}, name ? 'UNKNOWN_TOOL' : 'MISSING_TOOL_NAME');
+      recordUnknownTool({
+        source: 'acp',
+        name,
+        args: args || {},
+        errorCode: name ? 'UNKNOWN_TOOL' : 'MISSING_TOOL_NAME',
+      });
       return this._createError(id, -32602, `Unknown tool: ${name}`);
     }
 
-    const policyWrapped = !!(this.tools.get(name).handler[POLICY_WRAPPED]);
+    const tool = this.tools.get(name);
     try {
-      const result = await this.tools.get(name).handler(args || {});
-      if (!policyWrapped) this._auditToolCall(name, args || {}, result, null);
+      const result = isExecutionWrapped(tool.handler)
+        ? await tool.handler(args || {})
+        : await runTool({ name, args: args || {}, source: 'acp', execute: () => tool.handler(args || {}) });
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: { type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) },
         ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
-      if (!policyWrapped) this._auditToolCall(name, args || {}, null, error);
+      // runTool already wrote the failed result; never duplicate it here.
       const errorData = {};
       if (error.code) errorData.code = error.code;
       if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
@@ -173,21 +180,6 @@ class ACPServer {
 
   _createError(id, code, message) {
     return { jsonrpc: '2.0', id, error: { code, message } };
-  }
-
-  _auditUnknownTool(tool, args, errorCode) {
-    const requestId = newRequestId();
-    const caller = 'acp';
-    recordIngress({ requestId, caller, tool, args });
-    recordResult({ requestId, caller, tool, ok: false, errorCode });
-  }
-
-  _auditToolCall(tool, args, result, error) {
-    if (typeof this.auditToolCall === 'function') {
-      this.auditToolCall({ tool, args, result, error });
-      return;
-    }
-    auditToolCall({ tool, args, result, error });
   }
 
   async runStdio(input = process.stdin, output = process.stdout) {
@@ -210,7 +202,7 @@ class ACPServer {
         }
       } catch (err) {
         if (!request) {
-          recordIngress({ requestId: newRequestId(), caller: 'acp', tool: null, args: { parseError: err.message } });
+          recordParseError({ source: 'acp', error: err });
         }
         if (request?.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
