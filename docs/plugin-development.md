@@ -150,9 +150,11 @@ App starts → app.component.ts → ngOnInit()
   │   │      — the bundle is NOT executed in the app document any more
   │   │
   │   └─ When a profile/tab of that type opens:
-  │       <app-external-plugin-frame> builds a frame document from
-  │       plugins.readFrontend(id) (hash-pinned) + the frame client, and loads it into
-  │       <iframe sandbox="allow-scripts"> — opaque origin, no preload, no app DOM
+  │       <app-external-plugin-frame> asks main for a frame session
+  │       (plugins.frameSession) and loads
+  │       <iframe sandbox="allow-scripts allow-same-origin"
+  │               src="yaet-plugin://<id>/<token>/index.html">
+  │       — a real origin per plugin, no preload, no app DOM, no app CSP
   │
   ├─ the plugin's custom element mounts inside the frame
   │   and talks to the host over postMessage
@@ -173,13 +175,45 @@ window.electronAPI.platform
 session = { id, profile: { getProfile(profileType) } }
 ```
 
-There is no `document`/`window` relationship to the app, no `localStorage` that
-survives, no access to another plugin's frame. Requests go through two gates: the
+There is no `document`/`window` relationship to the app (the frame is a different
+origin: `window.parent.document` throws), no access to another plugin's frame, and
+no preload bridge in subframes. Requests go through two gates: the
 host checks the channel against your manifest, then the **main process** checks
 again (`plugins.rpc`) — a manifest is a request, not a grant. `masterkey.*`,
 `crypto.*`, `cipher.*`, `policy.*`, `get-api-token`, `local-file.open|save-temp`,
 `tunnels.*`, `ai.*` and anything classified `privilege` are refused **even if your
 manifest declares them**.
+
+### Why the frame is served from a protocol, not `srcdoc`
+
+`srcdoc` arrived first and was silently broken: a srcdoc document inherits the
+app's CSP, which has no `'unsafe-inline'`, so the inline scripts (token, plugin
+bundle, frame client) were all blocked and every external plugin died before it
+could report ready — the frame showed "Plugin could not start". A `blob:` URL does
+not help either: the blob belongs to the app's origin, which the sandboxed frame
+cannot read.
+
+So each plugin gets a real origin, `yaet-plugin://<pluginId>`, served by main
+(`back/src/adapter/protocol/pluginProtocol.js`):
+
+```
+/<token>/index.html   shell — own CSP: default-src 'none'; script-src 'self'
+/<token>/client.js    the frame client (back/src/runtime/plugin-frame/client.js)
+/<token>/plugin.js    your bundle, hash-verified against the pin on every request
+```
+
+Measured, which is why the sandbox flags look the way they do:
+
+| iframe | result |
+|---|---|
+| `sandbox="allow-scripts"` (opaque origin) | **scripts from a custom scheme never run** |
+| `sandbox="allow-scripts allow-same-origin"` | scripts run; `window.parent.document` throws; no `electronAPI` preload leak |
+
+`allow-same-origin` is therefore not a downgrade here: the origin is the plugin's
+own, distinct from the app's, and `<token>` is random per attach and bound to one
+plugin id, so one plugin cannot pull another's bundle even though `<script src>` is
+not CORS-gated. The app CSP needs `frame-src 'self' yaet-plugin:` for any of this
+to load (`front/src/index.html`).
 
 **Why the difference?**
 
@@ -561,10 +595,13 @@ window.__MY_CONNECTION_PLUGIN__ = {
 
 #### Frontend contract (external plugins, after #289)
 
-Your element runs **inside a sandboxed iframe**, not in the app document:
+Your element runs **inside a sandboxed iframe** served from `yaet-plugin://<id>`,
+not in the app document:
 
-- no access to the app's DOM, its `window`, or another plugin's frame; your
-  `localStorage`/`IndexedDB` are per-frame and disappear on reload
+- no access to the app's DOM or its `window` (`window.parent.document` throws),
+  and no access to another plugin's frame (different origin + per-attach token)
+- `localStorage`/`IndexedDB` exist but belong to **your plugin's origin**: they
+  survive reloads and are shared by all frames of the same plugin
 - `window.electronAPI` exists, but it is the frame shim — `invoke` / `send` /
   `on` / `removeListener` / `platform`, backed by `postMessage`
 - every channel you call must be declared in `manifest.json`, in the matching
@@ -588,9 +625,12 @@ the tab. Open DevTools and switch the frame context to see your own console.
 
 For **external plugins**, registration happens automatically:
 1. `PluginManager` discovers the plugin in `~/.yaet/plugins/<id>/`
-2. `PluginLoaderService` loads `frontend/index.js` via IPC
-3. The plugin's `window.__<ID>_PLUGIN__` metadata is read
+2. The merged manifest (regenerated every start) is read over IPC — metadata only
+3. `PluginLoaderService` registers id / category / profileType / element names /
+   declared channels; **your bundle is not executed in the app document**
 4. `PluginRegistryService.registerExternalPlugin()` stores the plugin info
+5. When a frame opens, main serves `frontend/index.js` over `yaet-plugin://`,
+   hash-verified against the pin taken at enable time
 
 For **bundled plugins**, create `frontend/my.plugin.ts`:
 

@@ -591,6 +591,15 @@ export class ElectronService extends AbstractElectronService {
     return (this.ipc as any)?.platform || 'unknown';
   }
 
+  /**
+   * URL for a plugin's sandboxed frame. The code is served from main over
+   * `yaet-plugin://` — the renderer never receives the bundle itself.
+   */
+  async pluginFrameSession(pluginId: string): Promise<{ url: string; token: string } | null> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke('plugins.frameSession', pluginId);
+  }
+
   async readPluginFrontend(pluginId: string): Promise<string | null> {
     if (!this.ipc) return null;
     return this.ipc.invoke('plugins.readFrontend', pluginId);

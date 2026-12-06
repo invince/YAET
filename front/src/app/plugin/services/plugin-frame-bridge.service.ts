@@ -18,7 +18,6 @@
  */
 import { Injectable, NgZone } from '@angular/core';
 import { ElectronService } from '../../services/electron/electron.service';
-import { PLUGIN_FRAME_CLIENT } from '../frame/plugin-frame-client';
 
 export interface PluginFrameInit {
   pluginId: string;
@@ -56,7 +55,11 @@ export class PluginFrameBridgeService {
   }
 
   private declared(plugin: MergedManifestPlugin | undefined, kind: 'invoke' | 'send' | 'on', channel: string): boolean {
-    const list = plugin?.ipc?.[kind];
+    // The merged manifest calls this `ipcChannels`; reading `ipc` here silently
+    // refused every declared channel, which made every external plugin look like
+    // it had failed to start. Accept both shapes: older manifest files exist.
+    const source: any = (plugin as any)?.ipcChannels || (plugin as any)?.ipc;
+    const list = source?.[kind];
     return Array.isArray(list) && list.includes(channel);
   }
 
@@ -71,18 +74,25 @@ export class PluginFrameBridgeService {
       throw new Error(`Plugin '${init.pluginId}' is not an installed external plugin.`);
     }
 
-    // Hash-verified read in the main process; we only compose the document.
-    const code = await this.electron.readPluginFrontend(init.pluginId);
-    if (!code) throw new Error(`Plugin '${init.pluginId}' has no frontend code.`);
+    // The frame loads from `yaet-plugin://<id>/<token>/…`: the bundle is
+    // hash-verified in main on every request and never enters this process, so
+    // there is nothing here for a compromised renderer to rewrite.
+    const frame = await this.electron.pluginFrameSession(init.pluginId);
+    if (!frame || !frame.url) throw new Error(`Plugin '${init.pluginId}' has no frontend code.`);
 
-    const token = makeToken();
-    iframe.setAttribute('sandbox', 'allow-scripts'); // no allow-same-origin: opaque origin
+    const token = frame.token;
+    // allow-same-origin is what lets the frame load its own scripts — a custom
+    // scheme in an opaque origin loads nothing at all. The origin is still
+    // per-plugin, so `window.parent` and the app document stay unreadable.
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
 
     const handle = new PluginFrameHandle({
       iframe,
       token,
+      init,
       pluginId: init.pluginId,
+      origin: `yaet-plugin://${init.pluginId}`,
       zone: this.zone,
       declared: (kind, channel) => this.declared(plugin, kind, channel),
       rpc: (request) => this.electron.pluginRpc(request),
@@ -92,7 +102,7 @@ export class PluginFrameBridgeService {
       platform: this.electron.pluginPlatform,
     });
 
-    iframe.srcdoc = composeFrameDocument({ code, token, init, platform: handle.platform });
+    iframe.setAttribute('src', frame.url);
     await handle.waitForReady();
     return handle;
   }
@@ -113,7 +123,10 @@ export class PluginFrameHandle {
   constructor(private options: {
     iframe: HTMLIFrameElement;
     token: string;
+    init: PluginFrameInit;
     pluginId: string;
+    /** The frame's own origin — the only sender whose messages we accept. */
+    origin: string;
     zone: NgZone;
     declared: (kind: 'invoke' | 'send' | 'on', channel: string) => boolean;
     rpc: (request: any) => Promise<any>;
@@ -168,6 +181,21 @@ export class PluginFrameHandle {
     if (this.options.iframe) this.options.iframe.srcdoc = '';
   }
 
+  private postInit(): void {
+    const init = this.options.init;
+    this.post({
+      type: 'plugin:init',
+      pluginId: init.pluginId,
+      element: init.element,
+      mode: init.mode,
+      profileType: init.profileType || '',
+      sessionId: init.sessionId || null,
+      profileTypes: init.profileTypes || {},
+      formValue: init.formValue ?? null,
+      platform: this.options.platform,
+    });
+  }
+
   private post(message: Record<string, unknown>): void {
     if (this.disposed) return;
     try {
@@ -180,10 +208,17 @@ export class PluginFrameHandle {
   private onMessage(event: MessageEvent): void {
     if (this.disposed) return;
     if (event.source !== this.options.iframe.contentWindow) return;
+    if (event.origin !== this.options.origin) return;
     const data = event.data || {};
     if (data.token !== this.options.token) return;
 
     switch (data.type) {
+      case 'plugin:booting':
+        // The frame has evaluated the bundle and installed the client. Only now
+        // can it act on an init message — posting earlier is dropped, because a
+        // sandboxed frame has nothing listening until its scripts run.
+        this.postInit();
+        return;
       case 'plugin:ready':
         this.ready = true;
         this.options.zone.run(() => this.readyResolve?.());
@@ -257,43 +292,8 @@ export class PluginFrameHandle {
   }
 }
 
-function makeToken(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 /**
  * The frame document. Inline everywhere: an opaque-origin frame cannot fetch from
  * the app, and keeping it self-contained means the app's CSP is untouched.
  */
-function composeFrameDocument({ code, token, init, platform }: {
-  code: string;
-  token: string;
-  init: PluginFrameInit;
-  platform: string;
-}): string {
-  // A bundle containing "</script>" would end the tag early; escape the sequence
-  // rather than trusting plugin authors not to write it.
-  const safeCode = String(code).replace(/<\/script/gi, '<\\/script');
-  const payload = JSON.stringify({
-    type: 'plugin:init',
-    pluginId: init.pluginId,
-    element: init.element,
-    mode: init.mode,
-    profileType: init.profileType || '',
-    sessionId: init.sessionId || null,
-    profileTypes: init.profileTypes || {},
-    formValue: init.formValue ?? null,
-    platform,
-  }).replace(/</g, '\\u003c');
-
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}</style>
-</head><body>
-<script>window.__YAET_FRAME_TOKEN__=${JSON.stringify(token)};</script>
-<script>${safeCode}</script>
-<script>${PLUGIN_FRAME_CLIENT}</script>
-<script>window.parent.postMessage(Object.assign(${payload}, {token: window.__YAET_FRAME_TOKEN__}), '*');</script>
-</body></html>`;
-}

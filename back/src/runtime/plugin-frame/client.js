@@ -1,12 +1,12 @@
 /**
- * The code that runs *inside* a plugin's sandboxed iframe.
+ * Code that runs inside a plugin's sandboxed iframe.
  *
- * It is a string on purpose: the frame has an opaque origin (`sandbox="allow-scripts"`
- * without `allow-same-origin`), so it cannot import app modules and the host must
- * hand it everything it needs in the document itself.
+ * Served by main at `yaet-plugin://<id>/<token>/client.js` — see
+ * `adapter/protocol/pluginProtocol.js`. It used to be an inline string in the
+ * renderer, which the app CSP blocked (`script-src` has no 'unsafe-inline'), so
+ * every plugin frame died before it could report ready.
  *
- * What a plugin gets here is deliberately tiny and shaped like the old bridge, so
- * existing external plugins keep working without a rewrite:
+ * What a plugin gets here is deliberately tiny and shaped like the old bridge:
  *
  *   window.electronAPI.invoke(channel, data) -> Promise
  *   window.electronAPI.send(channel, data)   -> void
@@ -14,17 +14,19 @@
  *   window.electronAPI.removeListener(channel, cb)
  *   window.electronAPI.platform              -> string
  *
- * …and a `session` object with the two members real plugins actually use
- * (`id`, `profile.getProfile(type)`), passed in as plain data.
+ * …and a `session` object with the two members real plugins use (`id`,
+ * `profile.getProfile(type)`), passed in as plain data.
  *
  * Nothing here decides what is allowed: every call is forwarded to the host,
- * which checks the plugin's manifest and then to the main process, which checks
- * it again. This file must never grow a channel list of its own.
+ * which checks the plugin's manifest, then to main, which checks it again. This
+ * file must never grow a channel list of its own.
  */
-export const PLUGIN_FRAME_CLIENT = String.raw`
 (function () {
   'use strict';
-  var TOKEN = window.__YAET_FRAME_TOKEN__ || '';
+  // The token travels in the URL path (`yaet-plugin://<id>/<token>/index.html`):
+  // this document is loaded from a real, per-plugin origin now, so there is no
+  // inline script to set a global before this file runs.
+  var TOKEN = (location.pathname.split('/')[1] || '');
   var pending = Object.create(null);
   var nextId = 1;
   var listeners = Object.create(null);
@@ -166,4 +168,3 @@ export const PLUGIN_FRAME_CLIENT = String.raw`
   // Tell the host we are alive: the bundle has been evaluated by now.
   post({ type: 'plugin:booting' });
 })();
-`;

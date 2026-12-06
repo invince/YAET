@@ -52,6 +52,7 @@ const CORE_INVOKE_CHANNELS = [
   'plugins.rpc',
   'plugins.getExternalDir',
   'plugins.readFrontend',
+  'plugins.frameSession',
   'plugins.reloadExternal',
   'plugins.listExamples',
   'plugins.installExamples',

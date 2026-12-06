@@ -174,6 +174,11 @@ const { initPolicyIpcHandler } = require("../../adapter/ipc/policy");
 const { initKnownHostsIpcHandler } = require("../../adapter/ipc/knownHosts");
 const { initPluginHandler } = require("../../adapter/ipc/pluginHandler");
 const { initPluginRpc } = require("../../adapter/ipc/pluginRpc");
+const { registerPluginScheme, initPluginProtocol } = require("../../adapter/protocol/pluginProtocol");
+
+// Privileged schemes must be declared before the app is ready, otherwise
+// protocol.handle() cannot serve them (and the frame silently fails to load).
+registerPluginScheme();
 
 let tray;
 let expressApp;
@@ -347,6 +352,10 @@ app.on('ready', () => {
   // registered are in the index, and after installIpcAudit so each forwarded call
   // is recorded with caller: plugin:<id>.
   initPluginRpc(ipcMain, { log });
+  // Plugin frontends are served from yaet-plugin://<id>/<token>/… — a real origin
+  // per plugin, because srcdoc inherits the app CSP and its inline scripts are
+  // blocked. Needs `frame-src 'self' yaet-plugin:` in index.html.
+  initPluginProtocol({ pluginManager, log, ipcMain });
 
   // Ensure `load` runs on every page reload
   mainWindow.webContents.on('did-finish-load', async () => {

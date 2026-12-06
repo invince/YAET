@@ -27,7 +27,11 @@ export const test = base.extend<E2EFixtures>({
       const yaetDir = path.join(tempUserData, '.yaet');
       fs.mkdirSync(yaetDir, { recursive: true });
       for (const [file, content] of Object.entries(seedConfig)) {
-        fs.writeFileSync(path.join(yaetDir, file), content, 'utf-8');
+        // Keys may be nested (`plugins/<id>/manifest.json`) so a spec can seed an
+        // installed plugin without inventing a second install path.
+        const target = path.join(yaetDir, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content, 'utf-8');
       }
     }
 
