@@ -99,6 +99,8 @@ const CORE_INVOKE_CHANNELS = [
   'known-hosts.add',
   'known-hosts.remove',
   'known-hosts.import',
+  'cipher.status',
+  'cipher.upgrade',
   'policy.get',
   'policy.set-builtin-decision',
   'policy.revoke-grant',

@@ -40,6 +40,18 @@ function initSecurityIpcHandler(log, platform) {
   ipcMain.handle('crypto.encrypt', async (_event, plaintext) => ops.encrypt(stampEncryptedPayload(plaintext)));
 
   ipcMain.handle('crypto.decrypt', async (_event, ciphertext) => ops.decrypt(ciphertext));
+
+  // ── Ciphertext envelope status / upgrade (#305) ──────────────────────────
+  // Reading v0/v1 works; this only exists so the UI can offer to move them to
+  // the authenticated (v2) envelope instead of leaving CBC files on disk.
+
+  ipcMain.handle('cipher.status', async () => ops.cipherStatus());
+
+  ipcMain.handle('cipher.upgrade', async (event, options) => {
+    const result = await ops.upgradeEnvelopes({ dryRun: !!(options && options.dryRun) });
+    if (result.ok && !(options && options.dryRun)) event.sender.send('cipher-upgraded');
+    return result;
+  });
 }
 
 module.exports = { initSecurityIpcHandler, decrypt, encrypt };

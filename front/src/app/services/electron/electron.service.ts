@@ -35,6 +35,8 @@ import {
   POLICY_APPROVAL_APPROVED,
   POLICY_APPROVAL_PENDING,
   POLICY_APPROVAL_REJECTED,
+  CIPHER_STATUS,
+  CIPHER_UPGRADE,
   POLICY_GET,
   POLICY_SET_BUILTIN_DECISION,
   POLICY_REVOKE_GRANT,
@@ -574,6 +576,24 @@ export class ElectronService extends AbstractElectronService {
     if (this.ipc) {
       this.ipc.send(approved ? POLICY_APPROVAL_APPROVED : POLICY_APPROVAL_REJECTED, { requestId, trustSource });
     }
+  }
+
+  /**
+   * Which ciphertext envelope each encrypted store is in. Reading always works;
+   * this only tells the UI whether an upgrade would still buy authentication.
+   */
+  async getCipherStatus(): Promise<{ current: number; files: { file: string; version: number }[]; legacy: { file: string; version: number }[] } | null> {
+    if (!this.ipc) return null;
+    try {
+      return await this.ipc.invoke(CIPHER_STATUS);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async upgradeCipher(dryRun = false): Promise<any> {
+    if (!this.ipc) return null;
+    return this.ipc.invoke(CIPHER_UPGRADE, { dryRun });
   }
 
   async getPolicy(): Promise<any> {

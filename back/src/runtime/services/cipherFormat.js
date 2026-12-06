@@ -181,6 +181,17 @@ function rewrapString(ciphertext, oldKey, newKey) {
   ].join(':');
 }
 
+/** Structural check without touching the key: used by status/UI and doctor. */
+function inspectEnvelope(ciphertext) {
+  const version = cipherVersionOf(ciphertext);
+  try {
+    if (version === 2) parseV2(ciphertext);
+    return { version, valid: true };
+  } catch (err) {
+    return { version, valid: false, error: err.code || err.message };
+  }
+}
+
 // ── public surface ──────────────────────────────────────────────────────────
 
 function encryptString(plaintext, key) {
@@ -214,6 +225,7 @@ module.exports = {
   CIPHER_PREFIX,
   KDF_ITERATIONS,
   cipherVersionOf,
+  inspectEnvelope,
   encryptString,
   decryptString,
   rewrapString,

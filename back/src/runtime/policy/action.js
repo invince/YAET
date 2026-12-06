@@ -118,6 +118,8 @@ const ENTRY_VERBS = Object.freeze({
   'masterkey.delete': VERB.PRIVILEGE,
   'masterkey.change': VERB.PRIVILEGE,
   'masterkey.match': VERB.PRIVILEGE,
+  'cipher.status': VERB.FILES_READ,
+  'cipher.upgrade': VERB.FILES_WRITE,
   'crypto.encrypt': VERB.PRIVILEGE,
   'crypto.decrypt': VERB.PRIVILEGE,
   'get-api-token': VERB.PRIVILEGE,

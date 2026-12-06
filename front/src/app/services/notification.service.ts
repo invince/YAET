@@ -44,6 +44,19 @@ export class NotificationService implements OnDestroy {
    this.queue(message, btnLabel, { duration: 3000},  onAction);
   }
 
+  /**
+   * Warning with an action button and a long dwell time: used for "you can
+   * improve this" prompts that must not disappear before they are read.
+   */
+  public warn(
+    message: string,
+    btnLabel: string = 'OK',
+    onAction: () => void = () => {},
+    durationMs: number = 15000
+  ): void {
+    this.queue(message, btnLabel, { duration: durationMs, panelClass: [ 'warn-snackbar' ] }, onAction);
+  }
+
   public success(
     message: string,
     btnLabel: string = 'OK',

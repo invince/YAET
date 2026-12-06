@@ -31,6 +31,7 @@ import {ShortcutService} from './services/shortcut.service';
 import {TunnelApprovalService} from './services/tunnel-approval.service';
 import {HostKeyApprovalService} from './services/host-key-approval.service';
 import {MasterKeyService} from './services/master-key.service';
+import { ElectronService } from './services/electron/electron.service';
 import {ModalControllerService} from './services/modal-controller.service';
 import {NotificationService} from './services/notification.service';
 import {ProfileService} from './services/profile.service';
@@ -105,6 +106,7 @@ export class AppComponent implements OnInit, OnDestroy {
     private secretService: SecretService,
     private sessionService: SessionService,
     private masterKeyService: MasterKeyService,
+    private electron: ElectronService,
     private cloudService: CloudService,
     private proxyService: ProxyService,
     public tabService: TabService,
@@ -173,6 +175,11 @@ export class AppComponent implements OnInit, OnDestroy {
 
             this.settingInitialized = true;
 
+            // Legacy (v0/v1) ciphertext still decrypts, but it is AES-CBC without
+            // a MAC. Offer the upgrade once per session; the CLI equivalent is
+            // `yaet masterkey upgrade`.
+            this.maybeOfferCipherUpgrade();
+
             // Initialize language
             this.translate.setDefaultLang('en');
             const savedLang = this.settingStorage.settings.general?.language || 'en';
@@ -185,6 +192,47 @@ export class AppComponent implements OnInit, OnDestroy {
       )
     );
 
+  }
+
+  private cipherUpgradeChecked = false;
+
+  private maybeOfferCipherUpgrade(): void {
+    if (this.cipherUpgradeChecked) return;
+    this.cipherUpgradeChecked = true;
+    this.electron.getCipherStatus()
+      .then(status => {
+        if (!status || !status.legacy || status.legacy.length === 0) return;
+        const files = status.legacy.map(f => `${f.file} (v${f.version})`).join(', ');
+        this.ngZone.run(() => this.notification.warn(
+          `Stored files still use the legacy ciphertext format: ${files}. ` +
+          'Upgrading makes them tamper-evident.',
+          'Upgrade',
+          () => { this.runCipherUpgrade(); },
+          20000,
+        ));
+      })
+      .catch(() => { /* status is advisory: never block startup on it */ });
+  }
+
+  private async runCipherUpgrade(): Promise<void> {
+    try {
+      const result = await this.electron.upgradeCipher(false);
+      if (!result) return;
+      const failed = (result.results || []).filter((r: any) => r.status === 'failed' || r.status === 'unreadable');
+      if (result.ok) {
+        const upgraded = (result.results || []).filter((r: any) => r.status === 'upgraded').length;
+        this.notification.success(`Ciphertext upgraded: ${upgraded} file(s) now v${result.current}.`);
+      } else {
+        this.notification.error(
+          `Ciphertext upgrade incomplete: ${failed.map((f: any) => `${f.file} (${f.error || f.status})`).join(', ')}`,
+          'OK',
+          () => {},
+          15000,
+        );
+      }
+    } catch (e: any) {
+      this.notification.error('Ciphertext upgrade failed: ' + (e?.message || e), 'OK', () => {}, 15000);
+    }
   }
 
   ngOnDestroy() {
