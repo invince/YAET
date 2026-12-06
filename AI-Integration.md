@@ -23,7 +23,7 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 │   Chat loop      stdio         stdio   │   Electron UI        doctor    │ │
 │   36 tools       21 tools      21 tools│   + plugin routes    hostkey   │ │
 │   approval ✅    audit ✅      audit ✅│   (createRoutes)     masterkey │ │
-│   audit    ✗                           │                      cloud     │ │
+│   audit    ✅                           │                      cloud     │ │
 │                                        │                      upgrade   │ │
 └──────────────────┼─────────────────────┴───────────┬────────────────────┘
                    ▼                                 │
@@ -46,7 +46,7 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 │   core/        runtimeAPI · pluginHost · sessionRegistry · approvalManager│
 │   services/    config · secret · profile · knownHosts · proxy · socks ·   │
 │                cloud · tunnel · envConfig                                │
-│   connectors/  local + registry     audit/  auditLog (MCP+ACP only)      │
+│   connectors/  local + registry     audit/  auditLog (all agent paths)   │
 │   exec/        toolResult · outputSpill · pathUtil       credentials/    │
 │   session/     sessionAttach · sshPool     platform/  logger · paths     │
 └──────────────────────────────────┬───────────────────────────────────────┘
@@ -61,7 +61,7 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 ```
 
 > **Two asymmetries the diagram is meant to expose.**
-> 1. **Security:** built-in AI Chat has an approval gate but no audit; MCP and ACP have audit but no approval. No surface has both today — that is what #275/#276/#277 fix.
+> 1. **Security:** the built-in AI Chat has an approval gate and (since #276) an audit trail; MCP and ACP are audited but still not approval-gated. #275/#276 landed the shared policy + audit; #277 closes the remaining approval gap.
 > 2. **Routing:** IPC and CLI skip the Tool Layer entirely, so a decision point placed in `runtime/tools` governs the agent surface only. The CLI's commands mutate configuration and credentials (`masterkey`, `hostkey`, `cloud setup`), not remote hosts, and the IPC path is driven by the human — but neither is policy-gated today, and that must be stated rather than implied (see #275).
 
 ### Design Principles
@@ -87,7 +87,7 @@ runtime/
 ├── tools/           shared/ (21 protocol tools) · builtin-ai/ (36 chat handlers)
 ├── ops/             exec · files · sessions · profiles · config · security · cloud ·
 │                    knownHosts · tunnels  (+ index.js)
-├── audit/           auditLog.js — written by the MCP and ACP adapters only
+├── audit/           auditLog.js — ingress/decision/result for MCP, ACP and the AI path
 ├── exec/            toolResult.js · outputSpill.js · pathUtil.js (caps + spill-to-disk)
 ├── connectors/      local.js · registry.js
 ├── credentials/     credentialResolver · masterKey
@@ -458,7 +458,7 @@ After configuration, Claude can directly execute commands on your servers:
 | **Tools** | `back/src/runtime/tools/` | `shared/` (21 protocol tools) · `builtin-ai/` (36 chat handlers) |
 | **Ops** | `back/src/runtime/ops/` | `exec`, `files`, `sessions`, `profiles`, `config`, `security`, `cloud`, `knownHosts`, `tunnels` |
 | **Core** | `back/src/runtime/core/` | `runtimeAPI.js`, `pluginHost.js`, `sessionRegistry.js`, `approvalManager.js` |
-| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — written by the MCP and ACP adapters only |
+| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — ingress/decision/result for MCP, ACP and the AI path |
 | **Credentials** | `back/src/runtime/credentials/` | `credentialResolver.js`, `masterKey.js`, `sshHandshake.js` |
 | **Services** | `back/src/runtime/services/` | `configService`, `secretService`, `profileService`, `knownHostsService`, `proxyService`, `socksServer`, `cloudService`, `tunnelService`, `envConfig` |
 | **Plugins** | `plugins/` | 10 bundled plugins, each with `backend/`, `frontend/` and `manifest.json` |

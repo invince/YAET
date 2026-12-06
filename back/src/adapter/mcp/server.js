@@ -1,5 +1,6 @@
 const readline = require('readline');
-const { auditToolCall } = require('../../runtime/audit/auditLog');
+const { auditToolCall, newRequestId, recordIngress, recordResult } = require('../../runtime/audit/auditLog');
+const { POLICY_WRAPPED } = require('../../runtime/policy/withPolicy');
 
 const LATEST_PROTOCOL_VERSION = '2024-11-05';
 
@@ -94,17 +95,21 @@ class MCPServer {
     const args = params?.arguments || {};
 
     if (!toolName) {
+      this._auditUnknownTool(null, args, 'MISSING_TOOL_NAME');
       return this._createError(id, -32602, 'Missing tool name');
     }
 
     const tool = this.tools.get(toolName);
     if (!tool) {
+      this._auditUnknownTool(toolName, args, 'UNKNOWN_TOOL');
       return this._createError(id, -32602, `Unknown tool: ${toolName}`);
     }
 
+    // Policy-wrapped handlers write their own ingress/decision/result chain.
+    const policyWrapped = !!(tool.handler && tool.handler[POLICY_WRAPPED]);
     try {
       const result = await tool.handler(args);
-      this._auditToolCall(toolName, args, result, null);
+      if (!policyWrapped) this._auditToolCall(toolName, args, result, null);
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: [
@@ -116,7 +121,7 @@ class MCPServer {
         ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
-      this._auditToolCall(toolName, args, null, error);
+      if (!policyWrapped) this._auditToolCall(toolName, args, null, error);
       const errorData = {};
       if (error.code) errorData.code = error.code;
       if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
@@ -198,6 +203,13 @@ class MCPServer {
     return { jsonrpc: '2.0', id, error: { code, message } };
   }
 
+  _auditUnknownTool(tool, args, errorCode) {
+    const requestId = newRequestId();
+    const caller = 'mcp';
+    recordIngress({ requestId, caller, tool, args });
+    recordResult({ requestId, caller, tool, ok: false, errorCode });
+  }
+
   _auditToolCall(tool, args, result, error) {
     if (typeof this.auditToolCall === 'function') {
       this.auditToolCall({ tool, args, result, error });
@@ -224,6 +236,9 @@ class MCPServer {
           process.stdout.write(JSON.stringify(response) + '\n');
         }
       } catch (err) {
+        if (!request) {
+          recordIngress({ requestId: newRequestId(), caller: 'mcp', tool: null, args: { parseError: err.message } });
+        }
         if (request?.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
           process.stdout.write(JSON.stringify(errorResp) + '\n');

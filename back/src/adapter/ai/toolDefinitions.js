@@ -1,6 +1,14 @@
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
 const { createSharedTools } = require('../../runtime/tools/shared');
 const { checkPolicy, policyDenialResult, createPolicyEnv } = require('../../runtime/policy');
+const {
+  createRequestContext,
+  attachRequestContext,
+  recordIngress,
+  recordDecision,
+  recordResult,
+  resolveTarget,
+} = require('../../runtime/audit/auditLog');
 
 /**
  * These four names also exist for MCP/ACP, so their schema is taken from the
@@ -577,9 +585,42 @@ async function executeTool(runtime, toolName, args, sessionContext = {}) {
     commandRules: sessionContext.safetyRules,
   });
 
+  // One request context threads ingress/decision/result (and the
+  // withPolicy-wrapped handlers) into a single requestId chain.
+  const ctx = createRequestContext({ caller: 'ai', agent: 'ai' });
+  if (args && typeof args === 'object') attachRequestContext(args, ctx);
+  const ingressOk = recordIngress({
+    requestId: ctx.requestId,
+    caller: 'ai',
+    agent: 'ai',
+    tool: toolName,
+    args,
+    target: resolveTarget(args),
+  });
+  ctx.ingressWritten = true;
+
   // Phase A2: policy is prepended and can only deny. The legacy ApprovalManager
   // stays downstream so the UI's "ask the user" semantics are preserved.
   const verdict = checkPolicy(toolName, args, { origin, env: policyEnv });
+  const decisionOk = recordDecision({
+    requestId: ctx.requestId,
+    caller: 'ai',
+    agent: 'ai',
+    tool: toolName,
+    decision: verdict.decision,
+    policyId: verdict.policyId,
+    reason: verdict.reason,
+    verb: verdict.action.verb,
+    effect: verdict.action.effect,
+    target: verdict.action.target,
+  });
+  ctx.decisionWritten = true;
+  if ((!ingressOk || !decisionOk) && verdict.action.effect === 'privilege') {
+    return policyDenialResult(verdict.action, {
+      policyId: 'audit-unavailable',
+      reason: 'The audit log could not be written for a privilege action.',
+    });
+  }
   if (verdict.decision === 'deny') {
     return policyDenialResult(verdict.action, verdict);
   }
@@ -587,14 +628,35 @@ async function executeTool(runtime, toolName, args, sessionContext = {}) {
   if (needsApproval(toolName) && runtime?.approvalManager) {
     const result = await runtime.approvalManager.request(toolName, args);
     if (!result.approved) {
+      recordResult({ requestId: ctx.requestId, caller: 'ai', agent: 'ai', tool: toolName, ok: false, errorCode: 'APPROVAL_DENIED' });
+      ctx.resultWritten = true;
       return { error: `Command rejected: ${result.reason}` };
     }
   }
 
   const handlers = createBuiltinAiHandlers({ runtime, sessionContext, origin, policyEnv });
   const handler = handlers[toolName];
-  if (!handler) throw new Error(`Unknown tool: ${toolName}`);
-  return handler(args);
+  if (!handler) {
+    recordResult({ requestId: ctx.requestId, caller: 'ai', agent: 'ai', tool: toolName, ok: false, errorCode: 'UNKNOWN_TOOL' });
+    ctx.resultWritten = true;
+    throw new Error(`Unknown tool: ${toolName}`);
+  }
+  try {
+    return await handler(args);
+  } catch (error) {
+    if (!ctx.resultWritten) {
+      recordResult({
+        requestId: ctx.requestId,
+        caller: 'ai',
+        agent: 'ai',
+        tool: toolName,
+        ok: false,
+        errorCode: error.code || error.name || 'ERROR',
+      });
+      ctx.resultWritten = true;
+    }
+    throw error;
+  }
 }
 
 module.exports = { getToolDefinitions, executeTool };

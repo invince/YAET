@@ -171,6 +171,20 @@ describe('MCP audit log', () => {
     assert.doesNotMatch(raw, /SECRET/);
   });
 
+  it('records an unknown tool name as ingress+result with one requestId', async () => {
+    const server = new MCPServer({ name: 'test', version: '0' });
+    const res = await server.handleRequest({
+      id: 1, method: 'tools/call',
+      params: { name: 'no_such_tool', arguments: { command: 'x' } },
+    });
+    assert.equal(res.error.code, -32602);
+    const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'result']);
+    assert.equal(entries[0].tool, 'no_such_tool');
+    assert.equal(entries[0].requestId, entries[1].requestId);
+    assert.equal(entries[1].errorCode, 'UNKNOWN_TOOL');
+  });
+
   it('records thrown tool errors as ok:false', async () => {
     const server = new MCPServer({ name: 'test', version: '0' });
     server.registerTool('boom', 'd', { type: 'object' }, async () => { throw new Error('bad'); });

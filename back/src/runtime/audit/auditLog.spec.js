@@ -3,7 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { auditToolCall, auditLogPath, scrubCommand, resolveTarget, MAX_BYTES } = require('./auditLog');
+const {
+  auditToolCall, auditLogPath, scrubCommand, resolveTarget,
+  recordIngress, recordDecision, recordResult, cleanupOldLogs, MAX_ARGS_BYTES,
+} = require('./auditLog');
+const { withPolicy } = require('../policy/withPolicy');
 
 describe('auditLog', () => {
   let tmp;
@@ -87,15 +91,81 @@ describe('auditLog', () => {
     assert.match(raw, /1\.2\.3\.4/);
   });
 
-  it('rotates at 10MB', () => {
-    const file = auditLogPath();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, 'x'.repeat(MAX_BYTES + 10));
-    auditToolCall({ tool: 'local_execute', args: { command: 'echo' }, result: { ok: true, exitCode: 0 } });
-    assert.ok(fs.existsSync(`${file}.1`));
-    const current = fs.readFileSync(file, 'utf8').trim();
-    assert.match(current, /local_execute/);
-    assert.ok(Buffer.byteLength(current) < 1000);
+  it('names the file by day and prunes files older than the retention window', () => {
+    const prevDir = process.env.YAET_AUDIT_LOG_DIR;
+    const prevPath = process.env.YAET_AUDIT_LOG_PATH;
+    process.env.YAET_AUDIT_LOG_DIR = tmp;
+    delete process.env.YAET_AUDIT_LOG_PATH;
+    try {
+      for (const day of ['2026-11-21', '2026-11-22', '2026-12-05']) {
+        fs.writeFileSync(path.join(tmp, `audit-${day}.log`), '{}\n');
+      }
+      fs.writeFileSync(path.join(tmp, 'unrelated.log'), 'keep\n');
+      const now = new Date(2026, 11, 6);
+      assert.equal(auditLogPath(now), path.join(tmp, 'audit-2026-12-06.log'));
+      cleanupOldLogs(tmp, 14, now);
+      assert.ok(!fs.existsSync(path.join(tmp, 'audit-2026-11-21.log')));
+      assert.ok(!fs.existsSync(path.join(tmp, 'audit-2026-11-22.log')));
+      assert.ok(fs.existsSync(path.join(tmp, 'audit-2026-12-05.log')));
+      assert.ok(fs.existsSync(path.join(tmp, 'unrelated.log')));
+    } finally {
+      if (prevDir === undefined) delete process.env.YAET_AUDIT_LOG_DIR; else process.env.YAET_AUDIT_LOG_DIR = prevDir;
+      if (prevPath !== undefined) process.env.YAET_AUDIT_LOG_PATH = prevPath;
+    }
+  });
+
+  it('writes an ingress/decision/result chain sharing one requestId', () => {
+    recordIngress({
+      requestId: 'req_1', caller: 'mcp', agent: 'hermes', tool: 'ssh_execute',
+      args: { profileName: 'web', command: 'rm -rf /tmp/x', password: 'SECRET' },
+    });
+    recordDecision({
+      requestId: 'req_1', caller: 'mcp', tool: 'ssh_execute',
+      decision: 'deny', policyId: 'deny-exec-dangerous-command', reason: 'dangerous',
+    });
+    recordResult({ requestId: 'req_1', caller: 'mcp', tool: 'ssh_execute', ok: false, exitCode: 1, durationMs: 42 });
+
+    const raw = fs.readFileSync(auditLogPath(), 'utf8');
+    assert.doesNotMatch(raw, /SECRET/);
+    const entries = raw.trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    for (const e of entries) assert.equal(e.requestId, 'req_1');
+    assert.equal(entries[0].args.password, '[REDACTED]');
+    assert.equal(entries[1].policyId, 'deny-exec-dangerous-command');
+    assert.equal(entries[2].durationMs, 42);
+  });
+
+  it('records three linked phases for an allow and only two for a deny', async () => {
+    const tools = withPolicy({
+      allowed: async () => ({ ok: true, exitCode: 0 }),
+      scp_delete_file: async () => ({ ok: true }),
+    }, { origin: { caller: 'test', uiPresent: false } });
+
+    await tools.allowed({});
+    const denied = await tools.scp_delete_file({ path: '/tmp/x' });
+    assert.equal(denied.code, 'POLICY_DENIED');
+
+    const entries = fs.readFileSync(auditLogPath(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const allow = entries.filter((e) => e.tool === 'allowed');
+    assert.deepEqual(allow.map((e) => e.phase), ['ingress', 'decision', 'result']);
+    assert.equal(new Set(allow.map((e) => e.requestId)).size, 1);
+
+    const deny = entries.filter((e) => e.tool === 'scp_delete_file');
+    assert.deepEqual(deny.map((e) => e.phase), ['ingress', 'decision']);
+    assert.equal(deny[1].decision, 'deny');
+    assert.equal(deny[1].policyId, 'deny-files-delete');
+    assert.equal(deny[0].requestId, deny[1].requestId);
+  });
+
+  it('truncates oversized ingress args at 8 KiB and records the original size', () => {
+    recordIngress({
+      requestId: 'req_big', caller: 'ai', tool: 'scp_write_file',
+      args: { content: 'x'.repeat(64 * 1024) },
+    });
+    const entry = JSON.parse(fs.readFileSync(auditLogPath(), 'utf8').trim());
+    assert.equal(entry.argsTruncated, true);
+    assert.ok(entry.argsBytes > MAX_ARGS_BYTES);
+    assert.ok(String(entry.args).length <= MAX_ARGS_BYTES);
   });
 
   it('respects disable env', () => {

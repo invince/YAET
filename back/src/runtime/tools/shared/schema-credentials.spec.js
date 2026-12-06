@@ -7,6 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSharedTools } = require('./index');
 
+process.env.YAET_AUDIT_LOG_DISABLE = '1';
+
 const FORBIDDEN = ['host', 'port', 'username', 'password', 'privateKey', 'secretId'];
 
 test('no shared tool exposes manual-credential fields', () => {

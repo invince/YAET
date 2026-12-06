@@ -6,6 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const {
@@ -16,6 +17,9 @@ const {
 } = require('./index');
 const { createSharedTools } = require('../tools/shared');
 const { createBuiltinAiHandlers } = require('../tools/builtin-ai');
+
+// Audit output is covered by auditLog.spec; keep this suite from writing to ~/.yaet.
+process.env.YAET_AUDIT_LOG_DISABLE = '1';
 
 const ORIGIN = { caller: 'test', uiPresent: false, chatSessionId: 'c1' };
 
@@ -292,6 +296,48 @@ describe('policy: withPolicy contract', () => {
   });
 });
 
+describe('policy: audit chain', () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const pathModule = require('node:path');
+
+  function readEntries(dir) {
+    const out = [];
+    for (const f of fs.readdirSync(dir)) {
+      for (const line of fs.readFileSync(pathModule.join(dir, f), 'utf8').split('\n')) {
+        if (line.trim()) out.push(JSON.parse(line));
+      }
+    }
+    return out;
+  }
+
+  it('writes a fresh chain when the same args object is used for two calls', async () => {
+    const dir = fs.mkdtempSync(pathModule.join(os.tmpdir(), 'yaet-policy-audit-'));
+    const prevDisable = process.env.YAET_AUDIT_LOG_DISABLE;
+    const prevDir = process.env.YAET_AUDIT_LOG_DIR;
+    process.env.YAET_AUDIT_LOG_DIR = dir;
+    delete process.env.YAET_AUDIT_LOG_DISABLE;
+    try {
+      const local = byName(shared({ caller: 'mcp', uiPresent: false })).local_execute;
+      const args = { command: 'echo reused' };
+      await local.handler(args);
+      await local.handler(args);
+
+      const entries = readEntries(dir);
+      const ids = [...new Set(entries.map((e) => e.requestId))];
+      assert.equal(ids.length, 2, 'each call needs its own requestId');
+      for (const id of ids) {
+        const phases = entries.filter((e) => e.requestId === id).map((e) => e.phase);
+        assert.deepEqual(phases, ['ingress', 'decision', 'result'], id);
+      }
+    } finally {
+      if (prevDir === undefined) delete process.env.YAET_AUDIT_LOG_DIR; else process.env.YAET_AUDIT_LOG_DIR = prevDir;
+      if (prevDisable === undefined) delete process.env.YAET_AUDIT_LOG_DISABLE; else process.env.YAET_AUDIT_LOG_DISABLE = prevDisable;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('policy: bypass matrix', () => {
   // The same destructive action through four construction paths must yield the
   // same decision and policyId.
@@ -326,6 +372,30 @@ describe('policy: bypass matrix', () => {
       assert.equal(res.ok, false, `${route}: ${JSON.stringify(res)}`);
       assert.equal(res.code, 'POLICY_DENIED', route);
       assert.equal(res.policyId, 'deny-files-delete', route);
+    }
+  });
+
+  it('writes an ingress line for all four routes and links each to its decision', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-policy-audit-'));
+    const prevLog = process.env.YAET_AUDIT_LOG_PATH;
+    const prevDisable = process.env.YAET_AUDIT_LOG_DISABLE;
+    process.env.YAET_AUDIT_LOG_PATH = path.join(tmp, 'audit.log');
+    delete process.env.YAET_AUDIT_LOG_DISABLE;
+    try {
+      await runMatrix();
+      const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      const ingress = entries.filter((e) => e.phase === 'ingress');
+      assert.equal(ingress.length, 4, JSON.stringify(entries));
+      for (const line of ingress) {
+        assert.ok(line.requestId);
+        const decision = entries.find((e) => e.phase === 'decision' && e.requestId === line.requestId);
+        assert.ok(decision, `no decision for ${line.requestId}`);
+        assert.equal(decision.decision, 'deny');
+      }
+    } finally {
+      if (prevLog === undefined) delete process.env.YAET_AUDIT_LOG_PATH; else process.env.YAET_AUDIT_LOG_PATH = prevLog;
+      if (prevDisable === undefined) delete process.env.YAET_AUDIT_LOG_DISABLE; else process.env.YAET_AUDIT_LOG_DISABLE = prevDisable;
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
