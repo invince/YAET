@@ -208,6 +208,7 @@ let platform = null;
 const log = require("electron-log")
 const configService = new ConfigService(log);
 const { initCommonIpc } = require("../../adapter/ipc/commonIpc");
+const { installIpcAudit } = require("../../runtime/audit/ipcAudit");
 const { initAcpClientIpcHandler } = require("../../adapter/ipc/ai/acpClient");
 const { initAiIpcHandler, initAiChatIpcHandler, initAiToolsIpcHandler } = require("../../adapter/ipc/ai/aiChat");
 const { initLocalTerminalIpcHandler } = require("../../adapter/ipc/terminal/localHandler");
@@ -378,6 +379,10 @@ app.on('ready', () => {
 });
 
 function initHandlerBeforeSettingLoad() {
+
+  // Must run before the first handler is registered: it wraps the registration
+  // methods, so a handler registered above this line would go unaudited.
+  installIpcAudit({ ipcMain, log });
 
   initCommonIpc(log);
 

@@ -62,6 +62,8 @@ That split is the reason a tool-layer policy only covers the agent surface — s
 
 > **Two asymmetries the diagram is meant to expose.**
 > 1. **Security:** the built-in AI Chat has an approval gate and (since #276) an audit trail; MCP and ACP are audited but still not approval-gated. #275/#276 landed the shared policy + audit; #277 closes the remaining approval gap.
+>
+>    **Entry points are not covered equally on purpose.** The agent paths (MCP / ACP / built-in AI) go through the policy, so each call writes `ingress → decision → result`. IPC and the CLI deliberately bypass the policy — a human clicking a menu item or running `known-hosts pin` is the principal, not a subject of the agent rules — but they are still audited: `runtime/audit/ipcAudit.js` wraps `ipcMain.handle` / `ipcMain.on` once at boot, and `runtime/audit/cliAudit.js` wraps every CLI subcommand, both writing `ingress → result` with `caller: ipc | plugin | cli`. Credential-bearing channels (`masterkey.*`, `crypto.*`, `secrets.*`, …) never record their arguments, and privilege channels refuse to run when the log cannot be written. Skipping the policy is a decision; skipping the trail is not.
 > 2. **Routing:** IPC and CLI skip the Tool Layer entirely, so a decision point placed in `runtime/tools` governs the agent surface only. The CLI's commands mutate configuration and credentials (`masterkey`, `hostkey`, `cloud setup`), not remote hosts, and the IPC path is driven by the human — but neither is policy-gated today, and that must be stated rather than implied (see #275).
 
 ### Design Principles
@@ -87,7 +89,8 @@ runtime/
 ├── tools/           shared/ (21 protocol tools) · builtin-ai/ (36 chat handlers)
 ├── ops/             exec · files · sessions · profiles · config · security · cloud ·
 │                    knownHosts · tunnels  (+ index.js)
-├── audit/           auditLog.js — ingress/decision/result for MCP, ACP and the AI path
+├── audit/           auditLog.js (ingress/decision/result for the agent paths) ·
+│                    ipcAudit.js · cliAudit.js (human entry points: IPC / CLI)
 ├── exec/            toolResult.js · outputSpill.js · pathUtil.js (caps + spill-to-disk)
 ├── connectors/      local.js · registry.js
 ├── credentials/     credentialResolver · masterKey
@@ -458,7 +461,7 @@ After configuration, Claude can directly execute commands on your servers:
 | **Tools** | `back/src/runtime/tools/` | `shared/` (21 protocol tools) · `builtin-ai/` (36 chat handlers) |
 | **Ops** | `back/src/runtime/ops/` | `exec`, `files`, `sessions`, `profiles`, `config`, `security`, `cloud`, `knownHosts`, `tunnels` |
 | **Core** | `back/src/runtime/core/` | `runtimeAPI.js`, `pluginHost.js`, `sessionRegistry.js`, `approvalManager.js` |
-| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — ingress/decision/result for MCP, ACP and the AI path |
+| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — ingress/decision/result for MCP, ACP and the AI path; `ipcAudit.js` / `cliAudit.js` — coverage for the human entry points |
 | **Credentials** | `back/src/runtime/credentials/` | `credentialResolver.js`, `masterKey.js`, `sshHandshake.js` |
 | **Services** | `back/src/runtime/services/` | `configService`, `secretService`, `profileService`, `knownHostsService`, `proxyService`, `socksServer`, `cloudService`, `tunnelService`, `envConfig` |
 | **Plugins** | `plugins/` | 10 bundled plugins, each with `backend/`, `frontend/` and `manifest.json` |

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const path = require('path');
+const { runAuditedCommand } = require('../../runtime/audit/cliAudit');
 
 function printHelp() {
   console.log(`
@@ -63,39 +64,39 @@ function runCommand(args) {
       break;
     case 'masterkey': {
       const { runMasterkey } = require('./commands/masterkey');
-      runMasterkey(args.slice(1)).then(
+      runAuditedCommand('masterkey', args.slice(1), () => runMasterkey(args.slice(1))).then(
         () => process.exit(0),
-        (err) => { console.error(`Error: ${err.message}`); process.exit(1); }
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
       break;
     }
     case 'cloud': {
       const { runCloud } = require('./commands/cloud');
-      runCloud(args.slice(1)).then(
+      runAuditedCommand('cloud', args.slice(1), () => runCloud(args.slice(1))).then(
         () => process.exit(0),
-        (err) => { console.error(`Error: ${err.message}`); process.exit(1); }
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
       break;
     }
     case 'doctor': {
       const { runDoctor } = require('./commands/doctor');
-      runDoctor(args.slice(1)).then(
+      runAuditedCommand('doctor', args.slice(1), () => runDoctor(args.slice(1))).then(
         () => process.exit(0),
-        (err) => { console.error(`Error: ${err.message}`); process.exit(1); }
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
       break;
     }
     case 'upgrade': {
       const { runUpgrade } = require('./commands/upgrade');
-      runUpgrade(args.slice(1)).then(
+      runAuditedCommand('upgrade', args.slice(1), () => runUpgrade(args.slice(1))).then(
         (code = 0) => process.exit(code),
-        (err) => { console.error(`Error: ${err.message}`); process.exit(1); }
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
       break;
     }
     case 'known-hosts': {
       const { runHostkey } = require('./commands/hostkey');
-      runHostkey(args.slice(1)).then(
+      runAuditedCommand('known-hosts', args.slice(1), () => runHostkey(args.slice(1))).then(
         (code = 0) => process.exit(code),
         (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
