@@ -512,14 +512,18 @@ describe('MCP session_attach tool contract', () => {
 
     await h.session_send({ sessionId: started.sessionId, input: 'exit 3', waitSeconds: 0.1, idleMs: 10 });
 
+    // Poll on a wall-clock budget, not a fixed number of reads: an echo can be
+    // returned immediately, so 50 iterations is not "10 seconds" — under load the
+    // loop could finish before the PTY's exit event was dispatched.
     let final = null;
-    for (let i = 0; i < 50; i++) {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
       final = await h.session_read({ sessionId: started.sessionId, waitSeconds: 0.2, idleMs: 10 });
-      if (final.closed) break;
+      if (final && final.closed) break;
     }
 
     assert.ok(final);
-    assert.equal(final.closed, true);
+    assert.equal(final.closed, true, `session never reported the exit: ${JSON.stringify(final)}`);
     assert.equal(final.running, false);
     assert.equal(final.exitCode, 3);
     assert.ok(final.endedAt);
