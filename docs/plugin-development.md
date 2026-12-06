@@ -197,7 +197,7 @@ manifest declares them**.
 | | Isolated? |
 |---|---|
 | Plugin **frontend** | ✅ sandboxed iframe, no bridge of its own, declared channels only |
-| Plugin **backend** | ❌ runs `require()`d inside the main process — `fs`, `child_process`, `net` are in scope |
+| Plugin **backend** | ❌ runs `require()`d inside the main process — plain `require('child_process')` works; `dependencies` declarations do not restrict it (verified: an external plugin with an empty manifest spawned a process and read `/etc/hostname`) |
 | Privileged builtins (`child_process`, `net`, `http`, `https`, `tls`, `dns`, `dgram`, `worker_threads`) | ⚠️ external plugins must declare them in `manifest.dependencies`; bundled plugins get them implicitly |
 
 **Installing an external plugin is a full-trust decision**: its backend can do
@@ -814,6 +814,8 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
       `ipc.on` — undeclared channels are refused before they reach main
 - [ ] privileged Node builtins (`child_process`, `net`, `http`, `https`, `tls`,
       `dns`, `dgram`, `worker_threads`) are declared in `manifest.dependencies`
+      — note this is a **declaration, not a boundary**: the backend runs in the
+      app process, so plain `require()` is not constrained (see below)
 - [ ] your backend only needs what the manifest declares — as of today the
       backend still runs in the app process with the app's privileges (#306)
 - [ ] `manifest.json` with correct `id`, `category`, `profileType`

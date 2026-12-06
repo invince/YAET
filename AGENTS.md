@@ -123,6 +123,11 @@ applied to human routes by design.
 - **`settings.json` is rewritten wholesale by the renderer.** Security config
   lives in `policy.json` for that reason; never move rules back.
 - **`YAET_AUDIT_RETENTION_DAYS=0` deletes today's log too** (`age >= retention`).
+- **`ctx.projectRequire` is not a boundary.** It is a convenience wrapper handed
+  to the backend; the backend's own `require('child_process')` / `require('fs')`
+  still resolve normally because the module is loaded into the main process.
+  Never describe the `manifest.dependencies` declaration as a control — it is
+  documentation until the backend moves out of process (#306).
 - **External plugin frontends are sandboxed; their backends are not.** A plugin's
   UI runs in `<iframe sandbox="allow-scripts">` and reaches main only through
   `plugins.rpc` (declared channels, crown jewels and `privilege` verbs refused).
