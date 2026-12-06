@@ -2,7 +2,7 @@
  * Security ops — master-key lifecycle and re-encryption, shared by IPC and CLI.
  * The key never leaves this layer; callers only get boolean/structured results.
  */
-const { encryptString, decryptString } = require('../services/cipherFormat');
+const { encryptString, decryptString, rewrapString } = require('../services/cipherFormat');
 const {
   PROFILES_JSON,
   SECRETS_JSON,
@@ -76,7 +76,10 @@ function createSecurityOps({ log, securityService, configService }) {
       return { ok: false, reason: 'empty-new' };
     }
 
-    const plain = {};
+    // Pass 1: prove every file opens with the old key before touching any of
+    // them. A rotation that half-succeeds leaves the user with files nobody can
+    // read, so nothing is written until the whole set has been verified.
+    const ciphertexts = {};
     for (const file of ENCRYPTED_FILES) {
       try {
         const ct = await configService.load(file, true);
@@ -86,7 +89,7 @@ function createSecurityOps({ log, securityService, configService }) {
           log.error(`masterkey.change: ${file} failed to decrypt with old key; aborting.`);
           return { ok: false, reason: 'decrypt-failed', file };
         }
-        plain[file] = json;
+        ciphertexts[file] = ct;
       } catch (err) {
         log.error(`masterkey.change: reading/decrypting ${file} failed: ${err.message}`);
         return { ok: false, reason: 'decrypt-failed', file };
@@ -94,14 +97,26 @@ function createSecurityOps({ log, securityService, configService }) {
     }
 
     await securityService.save(newPassword);
+
+    // Pass 2: v2 envelopes keep the payload and only re-wrap its data key, so
+    // rotation costs two KDF runs per file regardless of file size. Legacy v0/v1
+    // envelopes have no data key, so they are upgraded to v2 in the same pass.
     for (const file of ENCRYPTED_FILES) {
-      const json = plain[file];
-      if (json === undefined) continue;
-      const reEncrypted = encryptString(json, newPassword);
-      await configService.save(file, reEncrypted, true);
+      const ct = ciphertexts[file];
+      if (ct === undefined) continue;
+      const rewrapped = rewrapString(ct, oldKey, newPassword);
+      // Read-back check: a rotation that cannot be decrypted with the new key
+      // must not be committed to disk.
+      try {
+        decryptString(rewrapped, newPassword);
+      } catch (err) {
+        log.error(`masterkey.change: ${file} failed its read-back check: ${err.message}`);
+        return { ok: false, reason: 'rewrap-failed', file };
+      }
+      await configService.save(file, rewrapped, true);
     }
 
-    log.info('master key changed + all encrypted settings re-encrypted in main process');
+    log.info('master key changed + all encrypted settings re-wrapped in main process');
     return { ok: true };
   }
 
@@ -123,4 +138,4 @@ function createSecurityOps({ log, securityService, configService }) {
   return { save, exists, remove, match, change, encrypt, decrypt };
 }
 
-module.exports = { createSecurityOps, timingSafeEqual, serializeForEncrypt };
+module.exports = { createSecurityOps, timingSafeEqual, serializeForEncrypt, ENCRYPTED_FILES };

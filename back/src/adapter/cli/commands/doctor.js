@@ -21,6 +21,7 @@ const os = require('os');
 const path = require('path');
 const { getAppConfigPath } = require('../../../runtime/services/envConfig');
 const { resolveMasterKeyWithSource } = require('../../../runtime/credentials/masterKey');
+const { decryptString, cipherVersionOf, CIPHER_VERSION } = require('../../../runtime/services/cipherFormat');
 
 const ENCRYPTED = ['profiles.json', 'secrets.json', 'cloud.json', 'proxies.json'];
 
@@ -105,18 +106,25 @@ async function runDoctor(argv) {
     } catch { fail('settings.json is not valid JSON'); }
   }
 
+  const legacyEnvelopes = [];
   for (const f of ENCRYPTED) {
     const p = path.join(dir, f);
     if (!fs.existsSync(p)) { warn(`${f} missing`); continue; }
     try {
       const raw = fs.readFileSync(p, 'utf8');
+      const version = cipherVersionOf(raw);
       const dec = decryptString(raw, key);
       if (!dec) throw new Error('decrypt failed (wrong master key?)');
       JSON.parse(dec);
-      ok(`${f} decrypts`);
+      ok(`${f} decrypts (envelope v${version})`);
+      if (version !== CIPHER_VERSION) legacyEnvelopes.push(`${f}=v${version}`);
     } catch (e) {
       fail(`${f}: ${e.message}`);
     }
+  }
+  if (legacyEnvelopes.length) {
+    // Readable, but v0/v1 are AES-CBC without authentication: upgrade, not fail.
+    warn(`legacy ciphertext: ${legacyEnvelopes.join(', ')} — run 'yaet masterkey upgrade'`);
   }
 
   const cloudPath = path.join(dir, 'cloud.json');
