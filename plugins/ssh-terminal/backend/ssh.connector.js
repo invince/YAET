@@ -6,10 +6,9 @@
  */
 const { Client } = require('ssh2');
 const { StringDecoder } = require('string_decoder');
-const { ProxyService } = require('../../../src-electron/services/proxyService');
-const { TerminalRuntimeApi } = require('../../../src-electron/runtime/interfaces/terminalRuntimeApi');
-const { KnownHostsService, keyInfo } = require('../../../src-electron/services/knownHostsService');
-const { createStreamCapture } = require('../../../src-protocol/common/outputCapture');
+const { TerminalRuntimeApi } = require('../../../back/src/runtime/interfaces/terminalRuntimeApi');
+const { keyInfo } = require('../../../back/src/runtime/interfaces/hostKeyInfo');
+const { createStreamCapture } = require('../../../back/src/runtime/interfaces/outputCapture');
 
 /**
  * Emit an 'error' event only when someone is listening.
@@ -139,17 +138,33 @@ function buildSudoCommand(command, sudoPassword) {
     : `sudo -n ${inner}`;
 }
 
-function hostKeyError(status, leg, host, port, keyType, base64, cause) {
+/**
+ * Agent-visible name for one leg of a connection.
+ *
+ * The MCP/ACP contract is "the agent may use the remote but never sees its
+ * host/user/password", so error messages must identify the profile, not the
+ * address. A jumper connection has two legs, so the hop number disambiguates
+ * which one presented the key. Falls back to a generic name when the caller
+ * never supplied a profile (manual config).
+ */
+function legLabel(config, hop) {
+  const name = config && (config.profileName || config.profileId);
+  const base = name ? `profile ${name}` : 'the selected profile';
+  return hop ? `${base} (hop ${hop})` : base;
+}
+
+function hostKeyError(status, leg, host, port, keyType, base64, cause, label) {
   const info = keyInfo(keyType, base64);
   // Headless protocol-server (MCP/ACP) callers only ever see err.message, so
   // carry the fingerprint in it — the key is pinned out of band via
   // `yaet known-hosts pin --fingerprint <this sha256>`.
   const hint = `; keyType=${keyType} sha256=${info.sha256}`
     + ` (approve via GUI modal or 'yaet known-hosts pin --fingerprint <sha256>')`;
+  const who = label || 'the selected profile';
   const err = new Error(
     (status === 'CHANGED'
-      ? `SSH host key for ${host} has changed — possible man-in-the-middle attack`
-      : `Unknown SSH host key for ${host} (not in known_hosts)`) + hint,
+      ? `SSH host key for ${who} has changed — possible man-in-the-middle attack`
+      : `Unknown SSH host key for ${who} (not in known_hosts)`) + hint,
   );
   err.code = status === 'CHANGED' ? 'HOST_KEY_CHANGED' : 'HOST_KEY_UNKNOWN';
   err.details = { status, leg, host, port, ...info };
@@ -157,11 +172,50 @@ function hostKeyError(status, leg, host, port, keyType, base64, cause) {
   return err;
 }
 
+/**
+ * Give ssh2's stage-tagged handshake failures the `code` the rest of the app
+ * switches on: sessionAttach's classifier, the MCP/ACP exec envelope in
+ * execShared and sshPool's retry gate all read `err.code`, and an agent only
+ * ever sees `result.code` — never the exception.
+ *
+ * For a refused credential ssh2 only sets `level: 'client-authentication'` and
+ * says "All configured authentication methods failed", so headless callers
+ * read a refused password as an unclassified transport fault (and sshPool
+ * would happily re-dial it). Authentication failure is never transient, so it
+ * gets the same code the UI path already uses (`sessionAttach.js`).
+ *
+ * Only fills in a *missing* code: host-key, ECONN*, ETIMEDOUT and every other
+ * existing code pass through untouched.
+ */
+function classifyHandshakeError(err) {
+  if (!err || err.code) return err;
+  const message = String(err.message || '');
+  if (err.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(message)) {
+    err.code = 'AUTHENTICATION_FAILED';
+  }
+  return err;
+}
+
 class SshTerminalSession extends TerminalRuntimeApi {
-  constructor(log, sshConfig) {
+  /**
+   * @param {object} log
+   * @param {object} [sshConfig]
+   * @param {object} [opts]
+   * @param {object|Function} [opts.proxyTunnel] proxy tunnelling capability
+   *        injected by the composition root (plugin ctx.proxyTunnel): either a
+   *        ProxyService instance or a `(log) => instance` factory. Plugins only
+   *        depend on runtime/interfaces/**, so the service is never required
+   *        here (2027 layering rule; see issues #271 / #273).
+   * @param {object|Function} [opts.knownHostsService] known_hosts store, same
+   *        injection shape (`ctx.knownHostsService`). Stateful — the host owns
+   *        the pinned keys, the connector only verifies against them (#272).
+   */
+  constructor(log, sshConfig, opts = {}) {
     super();
     this.log = log;
     this._initialConfig = sshConfig || null;
+    this._proxyTunnel = opts.proxyTunnel || null;
+    this._knownHostsInjected = opts.knownHostsService || null;
     this.conn = null;
     this.stream = null;
     this._connected = false;
@@ -175,9 +229,47 @@ class SshTerminalSession extends TerminalRuntimeApi {
     this._decoder = new StringDecoder('utf8');
   }
 
+  /**
+   * Resolve the known_hosts store (stateful: owns the pinned keys).
+   *
+   * Injected by the composition root as `ctx.knownHostsService`; an explicit
+   * per-connection `knownHostsSvc` option still wins (used by callers that
+   * already hold a service, e.g. the hostkey tools).
+   *
+   * Fail-closed: with no service there is nothing to verify keys against, so
+   * this throws rather than letting the handshake through unpinned. `connect()`
+   * builds the hostVerifier before dialling, so the session is refused with a
+   * clear error instead of a silent trust-on-first-use.
+   */
   _knownHostsSvc() {
-    if (!this._knownHosts) this._knownHosts = new KnownHostsService(this.log);
-    return this._knownHosts;
+    if (this._knownHosts) return this._knownHosts;
+    const injected = this._knownHostsInjected;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.verify !== 'function') {
+      throw new Error(
+        'SSH known_hosts: no KnownHostsService injected (plugin contract: ctx.knownHostsService)',
+      );
+    }
+    this._knownHosts = svc;
+    return svc;
+  }
+
+  /**
+   * Resolve the injected proxy tunnel capability.
+   *
+   * Fail-closed: a session that was asked to go through a proxy but was not
+   * given the capability must not silently connect in the clear — it throws
+   * instead, so a wiring regression can never bypass the proxy.
+   */
+  _proxyService() {
+    const injected = this._proxyTunnel;
+    const svc = typeof injected === 'function' ? injected(this.log) : injected;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw new Error(
+        'SSH proxy: no proxy tunnel service injected (plugin contract: ctx.proxyTunnel)',
+      );
+    }
+    return svc;
   }
 
   /**
@@ -221,7 +313,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     if (proxy && proxy.id) {
       try {
         this.log.info(`SSH session: Using proxy ${proxy.name || proxy.id}`);
-        const proxyService = new ProxyService(this.log);
+        const proxyService = this._proxyService();
         const sock = await proxyService.createProxyConnection(
           proxy,
           sshConfig.host,
@@ -240,7 +332,8 @@ class SshTerminalSession extends TerminalRuntimeApi {
     // Bastion/jumper host: connect to the jump host first, then open a
     // direct-tcpip channel (forwardOut) to the final target and dial through it.
     // The jumper leg is host-key verified against known_hosts like any other.
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    if (usingJumper) {
       try {
         this.log.info(`SSH session: Using jumper ${jumper.host}:${jumper.port || 22}`);
         const sock = await this._openJumperChannel(jumper, sshConfig.host, sshConfig.port || 22, hostKey);
@@ -258,12 +351,16 @@ class SshTerminalSession extends TerminalRuntimeApi {
       sshConfig.hostVerifier = this._buildVerifier(sshConfig.host, sshConfig.port || 22, 'target', hostKey, trustOnce);
     }
 
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+
     const failHostKey = (err) => {
       if (hostKey.failure) {
         const f = hostKey.failure;
-        return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+        return hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
       }
-      return err;
+      return classifyHandshakeError(err);
     };
 
     return new Promise((resolve, reject) => {
@@ -407,7 +504,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
     } catch (err) {
       if (collector.failure) {
         const f = collector.failure;
-        throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+        throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, legLabel(jumperConfig, 1));
       }
       throw err;
     }
@@ -435,7 +532,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
     // Non-interactive: no approval modal is possible here, so unknown/changed
     // keys fail closed — the user approves them once via a terminal session.
     const hostKey = {};
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+    if (usingJumper) {
       const { proxy: _p, secretRepo: _s, initPath: _a, initCmd: _b, rows: _c, cols: _d, id: _e, jumper: _f, trustOnce: _t, knownHostsSvc: _k, ...clean } = jumper;
       let jumperConn;
       try {
@@ -443,7 +544,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
       } catch (err) {
         if (hostKey.failure) {
           const f = hostKey.failure;
-          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
         }
         throw err;
       }
@@ -508,11 +609,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
           if (hostKey.failure) {
             const f = hostKey.failure;
             cleanup();
-            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err));
+            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg)));
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 
@@ -529,7 +630,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
     const { proxy, secretRepo, jumper, trustOnce, knownHostsSvc, ...sshConfig } = merged;
     if (knownHostsSvc) this._knownHosts = knownHostsSvc;
     const hostKey = {};
-    if (jumper && jumper.host && !sshConfig.sock) {
+    const usingJumper = !!(jumper && jumper.host && !sshConfig.sock);
+    const labelForLeg = (leg) => (leg === 'jumper'
+      ? legLabel(jumper, 1)
+      : legLabel(sshConfig, usingJumper ? 2 : null));
+    if (usingJumper) {
       const { proxy: _p2, secretRepo: _s2, initPath: _a2, initCmd: _b2, rows: _c2, cols: _d2, id: _e2, jumper: _f2, trustOnce: _t2, knownHostsSvc: _k2, ...clean2 } = jumper;
       let jumperConn2;
       try {
@@ -537,7 +642,7 @@ class SshTerminalSession extends TerminalRuntimeApi {
       } catch (err) {
         if (hostKey.failure) {
           const f = hostKey.failure;
-          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err);
+          throw hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg));
         }
         throw err;
       }
@@ -598,11 +703,11 @@ class SshTerminalSession extends TerminalRuntimeApi {
           if (hostKey.failure) {
             const f = hostKey.failure;
             cleanup();
-            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err));
+            reject(hostKeyError(f.status, f.leg, f.host, f.port, f.keyType, f.base64, err, labelForLeg(f.leg)));
             return;
           }
           cleanup();
-          reject(err);
+          reject(classifyHandshakeError(err));
         }
       });
 

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Execution policy + audit trail.** Every agent tool call (MCP, ACP, built-in
+  AI) is checked against a verb/effect policy before it runs and recorded as
+  `ingress → decision → result` in `~/.yaet/audit-YYYY-MM-DD.log`. Human actions
+  (Electron IPC and the CLI) are recorded as `ingress → result` under
+  `caller: ipc | plugin | cli` — they are audited, not policy-gated.
+- Privilege actions refuse to run when their audit line cannot be written
+  (fail-closed), and credential channels never record their arguments.
+- Human actions and the agent work they trigger share one chain via
+  `parentRequestId`.
+- New reference: [`docs/execution-lifecycle.md`](docs/execution-lifecycle.md).
+
+### Changed
+
+- Policy, approval and audit are no longer wired per adapter. `runtime/execution/`
+  owns one lifecycle; MCP, ACP and the built-in AI dispatch into
+  `agentExecution.run`, IPC and the CLI into `humanExecution.run`. Tool
+  collections are policy-free again.
+- Privilege classification is single-sourced in `runtime/policy/action.js`
+  (`TOOL_VERBS` + `ENTRY_VERBS`); trusting a host key is now `privilege`.
+- `withPolicy` removed.
+
+
 ## [8.0.3] - 2026-12-04
 ### Fixed
 - **CLI subcommands run on servers again**: `upgrade`, `doctor`, `cloud`, and `masterkey` were executed *inside* the Chromium process. With no `$DISPLAY` Chromium aborts with `Missing X server or $DISPLAY` — and even with the headless platform it quits the moment the entry module returns, killing every in-flight network call: `upgrade --check` printed `current version` / `install layout` and then died before reaching the release lookup. As root it could not even start without `--no-sandbox`. The CLI branches now re-exec the same binary as **pure Node** (`ELECTRON_RUN_AS_NODE=1`, stdio inherited, exit code propagated) — no Chromium, no sandbox, no display, a real Node event loop. This is the same re-exec the Windows `--mcp` path already used

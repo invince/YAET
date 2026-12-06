@@ -1,8 +1,8 @@
 import {Injectable} from '@angular/core';
-import {ElectronFileExplorerService} from '../../../../src/app/services/electron/electron-file-explorer.service';
-import {SambaProfile} from '../../../../src/app/domain/profile/SambaProfile';
-import {NODE_EXPRESS_API_ROOT} from '../../../../src/app/services/electron/ElectronConstant';
-import {Session} from '../../../../src/app/domain/session/Session';
+import {ElectronFileExplorerService} from '../../../../front/src/app/services/electron/electron-file-explorer.service';
+import {SambaProfile} from '../../../../front/src/app/domain/profile/SambaProfile';
+import {NODE_EXPRESS_API_ROOT} from '../../../../front/src/app/services/electron/ElectronConstant';
+import {Session} from '../../../../front/src/app/domain/session/Session';
 
 @Injectable({
   providedIn: 'root'

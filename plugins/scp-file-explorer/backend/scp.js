@@ -1,7 +1,17 @@
 const SftpClient = require('ssh2-sftp-client');
 const _ = require('lodash');
-const { FileExplorerRuntimeApi } = require('../../../src-electron/runtime/interfaces/fileExplorerRuntimeApi');
-const { normalizeRemotePath, remoteDir, remoteParentDir, remoteBaseName, joinRemote } = require('../../../src-protocol/common/pathUtil');
+const { FileExplorerRuntimeApi } = require('../../../back/src/runtime/interfaces/fileExplorerRuntimeApi');
+const { normalizeRemotePath, remoteDir, remoteParentDir, remoteBaseName, joinRemote } = require('../../../back/src/runtime/interfaces/remotePath');
+
+// A dropped SFTP channel (sshd closing one connection mid-read under a burst)
+// surfaces as one of these. Only read-only operations are retried; a mutation
+// may already have reached the server and must not be replayed.
+const TRANSIENT_SFTP_ERROR = /(ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ETIMEDOUT|Unexpected end event|No response from server|Channel open failure|client is closed|Connection lost)/i;
+
+function isTransientSftpError(err) {
+  const text = `${(err && err.code) || ''} ${(err && err.message) || err || ''}`;
+  return TRANSIENT_SFTP_ERROR.test(text);
+}
 
 class ScpFileExplorer extends FileExplorerRuntimeApi {
   constructor(log, sshConfig) {
@@ -10,22 +20,38 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
     this.sshConfig = sshConfig;
   }
 
-  async _withSftp(callback) {
-    const config = { ...this.sshConfig };
-    if (!config.debug) {
-      config.debug = (msg) => {
-        if (msg.includes('Error') || msg.includes('Warning')) {
-          this.log.debug(`SFTP Debug: ${msg}`);
-        }
-      };
-    }
-    const sftp = new SftpClient();
+  async _withSftp(callback, { retry = false } = {}) {
+    const attempt = async () => {
+      const config = { ...this.sshConfig };
+      if (!config.debug) {
+        config.debug = (msg) => {
+          if (msg.includes('Error') || msg.includes('Warning')) {
+            this.log.debug(`SFTP Debug: ${msg}`);
+          }
+        };
+      }
+      const sftp = new SftpClient();
+      try {
+        await sftp.connect(config);
+        return await callback(sftp);
+      } finally {
+        // The channel may already be gone; never mask the original error.
+        try { await sftp.end(); } catch { /* ignore */ }
+      }
+    };
+
     try {
-      await sftp.connect(config);
-      return await callback(sftp);
-    } finally {
-      await sftp.end();
+      return await attempt();
+    } catch (err) {
+      if (!retry || !isTransientSftpError(err)) throw err;
+      this.log.warn?.(`SFTP transient error, retrying once: ${err.message}`);
+      return attempt();
     }
+  }
+
+  /** Read-only SFTP work: safe to retry once on a dropped channel. */
+  _withSftpRead(callback) {
+    return this._withSftp(callback, { retry: true });
   }
 
   async _list(sftp, pathParam, names) {
@@ -72,19 +98,19 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
   }
 
   async listFiles(pathParam) {
-    return this._withSftp(async (sftp) => {
+    return this._withSftpRead(async (sftp) => {
       return { files: await this._list(sftp, normalizeRemotePath(pathParam || '/')) };
     });
   }
 
   async readFile(filePath) {
-    return this._withSftp(async (sftp) => {
+    return this._withSftpRead(async (sftp) => {
       return sftp.get(filePath);
     });
   }
 
   async stat(filePath) {
-    return this._withSftp(async (sftp) => {
+    return this._withSftpRead(async (sftp) => {
       const st = await sftp.stat(filePath);
       return {
         size: st.size,
@@ -106,7 +132,7 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
     const offset = Math.max(0, Number(opts.offset) || 0);
     const limit = opts.limit == null ? null : Math.max(0, Number(opts.limit) || 0);
 
-    return this._withSftp(async (sftp) => {
+    return this._withSftpRead(async (sftp) => {
       const st = await sftp.stat(filePath);
       const totalBytes = st.size;
       const start = Math.min(offset, totalBytes);
@@ -242,7 +268,7 @@ class ScpFileExplorer extends FileExplorerRuntimeApi {
   }
 
   async search(pathParam, searchString, options) {
-    return this._withSftp(async (sftp) => {
+    return this._withSftpRead(async (sftp) => {
       const files = await sftp.list(normalizeRemotePath(pathParam || '/'));
       const regexFlags = (options && options.caseSensitive) ? '' : 'i';
       const escaped = _.escapeRegExp(searchString).replace(/\\\*/g, '.*');

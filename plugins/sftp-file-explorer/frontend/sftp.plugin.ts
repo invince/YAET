@@ -1,12 +1,12 @@
 import {Injector} from '@angular/core';
-import {PluginRegistryService} from '../../../src/app/plugin/services/plugin-registry.service';
-import {Profile, ProfileCategory} from '../../../src/app/domain/profile/Profile';
-import {TabService} from '../../../src/app/services/tab.service';
+import {PluginRegistryService} from '../../../front/src/app/plugin/services/plugin-registry.service';
+import {Profile, ProfileCategory} from '../../../front/src/app/domain/profile/Profile';
+import {TabService} from '../../../front/src/app/services/tab.service';
 import {SftpService} from './services/sftp.service';
 import {SftpSession} from './main/sftp-session';
 import {
   RemoteTerminalProfileFormComponent
-} from '../../../src/app/components/menu/profile-form/remote-terminal-profile-form/remote-terminal-profile-form.component';
+} from '../../../front/src/app/components/menu/profile-form/remote-terminal-profile-form/remote-terminal-profile-form.component';
 
 export const SFTP_FILE_EXPLORER = 'SFTP_FILE_EXPLORER';
 

@@ -1,43 +1,80 @@
-﻿# YAET AI Integration Architecture
+# YAET AI Integration Architecture
 
 > How YAET exposes its capabilities to AI Agents via MCP, ACP, and built-in AI Chat.
-> Last updated: 2026-12-02
+> Last updated: 2026-12-06
 
 ---
 
 ## Architecture Overview
 
-YAET uses a **4-layer architecture** that separates concerns and enables multi-protocol access:
+YAET layers **five concerns**, and the adapters split into two families that reach the OS by **different routes**:
+
+- **Agent-facing** — `ai/`, `mcp/`, `acp/` go through the shared **Tool Layer** (schema, credential-blind contract, result envelope)
+- **Human / ops-facing** — `ipc/` (the Electron UI plus the IPC handlers each plugin registers in `createRoutes`) and `cli/` (`doctor`, `hostkey`, `masterkey`, `cloud`, `upgrade`) call **`ops/` directly**, with no tool wrapper
+
+That split is why the policy is applied by the **Execution Layer** on the agent routes only — the human routes are audited, not judged. See the note below.
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Interface Layer (Adapters)                    │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
-│  │ Electron  │  │AI Chat   │  │MCP Server│  │ACP Server    │   │
-│  │ IPC Adapter│ │(36 tools)│  │(stdio)   │  │(stdin/stdout)│   │
-│  └─────┬─────┘  └─────┬────┘  └─────┬────┘  └──────┬───────┘   │
-│        └───────────────┴─────────────┴──────────────┘           │
-├─────────────────────────────────────────────────────────────────┤
-│                    Runtime Layer (Logic)                         │
-│  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
-│  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
-│  │(facade)    │ │(AI context)   │ │(command approval)    │     │
-│  └─────┬──────┘ └───────────────┘ └──────────────────────┘     │
-├─────────────────────────────────────────────────────────────────┤
-│                    Plugin Layer (Connectors)                     │
-│  ┌──────┐┌──────┐┌──────┐┌──────┐┌─────┐┌─────┐┌─────┐       │
-│  │ SSH  ││Telnet││WinRM ││Serial││SCP  ││FTP  ││VNC  │ ...   │
-│  └──────┘└──────┘└──────┘└──────┘└─────┘└─────┘└─────┘       │
-├─────────────────────────────────────────────────────────────────┤
-│                    Services Layer (Infrastructure)               │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐  │
-│  │ConfigService│ │SecuritySvc │ │ProxyService│ │CloudService│  │
-│  │JSON I/O     │ │Encryption  │ │SOCKS/HTTP  │ │Git sync    │  │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Interface Layer — back/src/adapter/                (5 adapters)          │
+│                                                                          │
+│  AGENT-FACING ─────────────────────────┐  HUMAN / OPS-FACING ──────────┐ │
+│   ai/            mcp/          acp/    │   ipc/               cli/      │ │
+│   Chat loop      stdio         stdio   │   Electron UI        doctor    │ │
+│   36 tools       21 tools      21 tools│   + plugin routes    hostkey   │ │
+│  via Execution Layer (policy+audit)    │   (createRoutes)     masterkey │ │
+│  via Execution Layer (audit only)      │                      cloud     │ │
+│                                        │                      upgrade   │ │
+└──────────────────┼─────────────────────┴───────────┬────────────────────┘
+                   ▼                                 ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Execution Layer — runtime/execution/   (docs/execution-lifecycle.md)     │
+│   toolRunner (dispatch bridge) → agentExecution.run / humanExecution.run │
+│   agent: ingress → decision → approval → result                          │
+│   human: ingress ───────────────────────→ result   (audited, not judged) │
+│   privilege refuses to run unaudited · deny stops after the decision     │
+└──────────────────┬───────────────────────────────────────────────────────┘
+                   ▼  (the lifecycle calls the tool / op)
+┌────────────────────────────────────┐               │
+│ Tool Layer — runtime/tools/        │               │
+│   shared/      21 protocol tools   │               │
+│   builtin-ai/  36 chat handlers    │               │
+│   schema · credential-blind        │               │
+│   no policy, no audit: the         │               │
+│   lifecycle runs above this layer  │               │
+└──────────────────┬─────────────────┘               │
+                   ▼                                 ▼  direct call, no tools
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Ops Layer — back/src/runtime/ops/                                        │
+│   exec · files · sessions · profiles · config · security · cloud ·       │
+│   knownHosts · tunnels        "No JSON Schema, no policy, no envelope."  │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Core · Services · Connectors · Platform                                  │
+│   core/        runtimeAPI · pluginHost · sessionRegistry · approvalManager│
+│   services/    config · secret · profile · knownHosts · proxy · socks ·   │
+│                cloud · tunnel · envConfig                                │
+│   connectors/  local + registry     audit/  auditLog (writers only)      │
+│   exec/        toolResult · outputSpill · pathUtil       credentials/    │
+│   session/     sessionAttach · sshPool     platform/  logger · paths     │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Plugins — plugins/*   (outside back/, a capability boundary)             │
+│   terminal: ssh · telnet · winrm · serial · docker                       │
+│   explorer: scp · sftp · ftp · samba · s3 · webdav                       │
+│   desktop:  rdp · vnc                                                    │
+│   createConnector(ctx) = capability · createRoutes(ctx) = IPC transport   │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
-> Note: `AI Chat (36 tools)` refers to Electron built-in AI Chat only. MCP and ACP each expose the same 21 protocol tools.
+> **Two asymmetries the diagram is meant to expose.**
+> 1. **Security:** the built-in AI Chat has an approval gate and (since #276) an audit trail; MCP and ACP are audited but still not approval-gated. #275/#276 landed the shared policy + audit; #277 closes the remaining approval gap.
+>
+>    **Entry points are not covered equally on purpose.** The agent paths (MCP / ACP / built-in AI) go through the policy, so each call writes `ingress → decision → result`. IPC and the CLI deliberately bypass the policy — a human clicking a menu item or running `known-hosts pin` is the principal, not a subject of the agent rules — but they are still audited: `runtime/execution/entries/ipc.js` wraps `ipcMain.handle` / `ipcMain.on` once at boot, and `runtime/execution/entries/cli.js` wraps every CLI subcommand, both writing `ingress → result` with `caller: ipc | plugin | cli`. Credential-bearing channels (`masterkey.*`, `crypto.*`, `secrets.*`, …) never record their arguments, and privilege channels refuse to run when the log cannot be written. Privilege classification is not duplicated per entry point: it comes from the single `TOOL_VERBS` / `ENTRY_VERBS` table in `runtime/policy/action.js`, so the agent, IPC, and CLI callers no longer each carry their own list. Skipping the policy is a decision; skipping the trail is not.
+>    Full walkthrough (lifecycle, log format, fail-closed rules, how to add a step): **[docs/execution-lifecycle.md](docs/execution-lifecycle.md)**.
+> 2. **Routing:** the agent lifecycle is applied at the **dispatch point** — `adapter/mcp/server.js` (`_handleToolCall`), `adapter/acp/server.js` (`tools/call`, `session/prompt`) and `adapter/ai/toolDefinitions.js` (`executeTool`) each call `runtime/execution/toolRunner.runTool()` — not by wrapping the tool collection, so a tool handler is plain and can only be reached from inside the lifecycle. IPC and CLI skip the Tool Layer entirely, so a decision point placed there governs the agent surface only. The CLI's commands mutate configuration and credentials (`masterkey`, `hostkey`, `cloud setup`), not remote hosts, and the IPC path is driven by the human — but neither is policy-gated today, and that must be stated rather than implied (see #275).
 
 ### Design Principles
 
@@ -52,22 +89,29 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 
 ## Layer Details
 
-### 1. Runtime Layer (`src-electron/runtime/`)
+### 1. Runtime Layer (`back/src/runtime/`)
 
 The core business logic, implemented as plain Node.js classes. **Zero Electron dependencies** — no `ipcMain`, no `BrowserWindow`, no `require('electron')`.
 
 ```
 runtime/
-├── runtimeAPI.js              ← Facade: listProfiles(), getConnector(), _resolveRemoteConfig()
-├── sessionRegistry.js         ← Session tracking + output buffering for AI context
-├── approvalManager.js         ← AI command approval (dangerous command detection)
-├── connectors/
-│   └── terminal/
-│       └── local.js           ← Local terminal (node-pty) — only non-plugin connector
-└── interfaces/
-    ├── terminalRuntimeApi.js  ← Base class: connect(), write(), resize(), close(), exec()
-    ├── fileExplorerRuntimeApi.js ← Base class: listFiles(), readFile(), writeFile(), ...
-    └── remoteDesktopRuntimeApi.js ← Base class: connect(), disconnect()
+├── core/            runtimeAPI.js · pluginHost.js · sessionRegistry.js · approvalManager.js
+├── tools/           shared/ (21 protocol tools) · builtin-ai/ (36 chat handlers)
+├── ops/             exec · files · sessions · profiles · config · security · cloud ·
+│                    knownHosts · tunnels  (+ index.js)
+├── execution/       the lifecycle: decision · audit · agent · human · result ·
+│                    toolRunner (dispatch bridge) · entries/ (ipc, cli)
+│                    — see docs/execution-lifecycle.md
+├── audit/           auditLog.js (the writers; nobody else writes rows)
+│                    IPC/CLI entry wrappers live in execution/entries/
+├── exec/            toolResult.js · outputSpill.js · pathUtil.js (caps + spill-to-disk)
+├── connectors/      local.js · registry.js
+├── credentials/     credentialResolver · masterKey
+├── session/         sessionAttach · sshPool
+├── interfaces/      terminalRuntimeApi · fileExplorerRuntimeApi · remoteDesktopRuntimeApi
+├── services/        configService · proxyService · cloudService · tunnelService · envConfig
+├── platform/        logger · paths
+└── boundary.spec.js ← the import-boundary contract (adapters ↔ plugins ↔ runtime)
 ```
 
 **RuntimeAPI** is the central facade:
@@ -93,9 +137,12 @@ runtimeAPI
 ### 2. Plugin Layer (`plugins/`)
 
 All connection types are plugins. Each plugin provides:
-- **Backend**: IPC handler + runtime connector (Node.js, main process)
+- **Backend** (`backend/index.js`): exports `{ id, profileTypes, createConnector(ctx), createRoutes(context) }`
+  - `createConnector(ctx) → (log, config) => session` — the **capability**: registered into `runtime/connectors/registry`, so MCP, ACP, CLI and the built-in AI get a session without touching this file
+  - `createRoutes(context)` — the **transport**: registers the plugin's IPC handlers; only meaningful inside the Electron host (`context` carries `ipcMain`, `logger`, `runtimeAPI`, `terminalMap`)
+  - `register(context)` is a legacy alias — the host accepts either, and warns once if a plugin exports **neither** (all of that plugin's channels then go unanswered)
 - **Frontend**: profile form component (Angular or Web Component)
-- **Manifest**: metadata (IPC channels, profile type, category)
+- **Manifest**: metadata (`ipc.send` / `ipc.invoke` / `ipc.on` channels, profile type, category, `enabled`)
 
 **10 bundled plugins:**
 
@@ -110,37 +157,52 @@ All connection types are plugins. Each plugin provides:
 | `ftp-file-explorer` | FILE_EXPLORER | FTP_FILE_EXPLORER | basic-ftp |
 | `samba-file-explorer` | FILE_EXPLORER | SAMBA_FILE_EXPLORER | v9u-smb2 |
 | `vnc-remote-desktop` | REMOTE_DESKTOP | VNC_REMOTE_DESKTOP | WebSocket proxy |
-| `rdp-remote-desktop` | REMOTE_DESKTOP | RDP_REMOTE_DESKTOP | External process (mstsc) |
+| `rdp-remote-desktop` | REMOTE_DESKTOP | RDP_REMOTE_DESKTOP | `rdp.proxy.js` TCP/TLS→WS bridge + `ironrdp-wasm` client in the renderer |
 
-**4 external plugin examples:**
+**3 external plugin examples:**
 
 | Plugin | Category | ProfileType |
 |--------|----------|-------------|
-| `docker-terminal` | TERMINAL | DOCKER_TERMINAL |
 | `s3-file-explorer` | FILE_EXPLORER | S3_FILE_EXPLORER |
 | `spice-remote-desktop` | REMOTE_DESKTOP | SPICE_REMOTE_DESKTOP |
 | `webdav-file-explorer` | FILE_EXPLORER | WEBDAV_FILE_EXPLORER |
 
-Plugins register connectors with RuntimeAPI at startup:
+Plugins are wired in two separate halves — capability and transport:
+
 ```javascript
-// In plugin backend/index.js
-const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
-if (api) {
-  api.registerConnector('SSH_TERMINAL', (log, config) => {
-    return new SshTerminalSession(log, config);
-  });
-}
+// plugins/<id>/backend/index.js
+module.exports = {
+  id: 'ssh-terminal',
+  profileTypes: ['SSH_TERMINAL'],
+
+  // Capability: the host registers this into runtime/connectors/registry.
+  // Used by MCP, ACP, CLI and the built-in AI — no Electron needed.
+  createConnector(ctx) {
+    const opts = sessionOpts(ctx);                  // injected knownHosts / proxy services
+    return (log, config) => new SshTerminalSession(log, config, opts);
+  },
+
+  // Transport: IPC handlers, only inside the Electron host.
+  createRoutes(context) {
+    const { ipcMain, logger } = context;
+    const api = resolveMaybe(context.runtimeAPI);
+    api.registerConnector('SSH_TERMINAL', createConnector(context));  // scoped to profileTypes
+    ipcMain.on('session.open.terminal.ssh', /* ... */);
+  },
+};
 ```
 
-### 3. Services Layer (`src-electron/services/`)
+`ctx` injection is not optional: a plugin that cannot obtain `knownHostsService` or `proxyTunnel` from `ctx` must **throw**, not silently skip host-key verification or proxy routing.
+
+### 3. Services Layer (`back/src/runtime/services/`)
 
 Infrastructure services — these are NOT protocol-specific:
 
 | Service | File | Purpose |
 |---------|------|---------|
 | `ConfigService` | `configService.js` | JSON config read/write (profiles, settings, secrets, cloud, proxies) |
-| `SecurityService` | `securityService.js` | AES encryption/decryption via master key + keytar |
-| `PluginManager` | `pluginManager.js` | Plugin discovery, loading, manifest generation |
+| `SecretService` | `secretService.js` | Secret CAS + AES encryption/decryption via the master key (keytar lives in `credentials/masterKey.js`) |
+| `PluginHost` | `../core/pluginHost.js` | Plugin discovery, loading, route/handler registration, merged manifest (not a service) |
 | `ProfileService` | `profileService.js` | SSH config resolution by profile name/ID |
 | `ProxyService` | `proxyService.js` | HTTP CONNECT / SOCKS4/5 proxy tunneling |
 | `CloudService` | `cloudService.js` | Git-based cloud sync |
@@ -152,9 +214,9 @@ Infrastructure services — these are NOT protocol-specific:
 
 ### 4. Interface Layer (Adapters)
 
-#### 4a. Electron IPC Adapter (`src-electron/adapter/ipc/`)
+#### 4a. Electron IPC Adapter (`back/src/adapter/ipc/`)
 
-Thin adapters that bridge the Runtime Layer to Electron's IPC system:
+Handlers that bridge the Electron UI to the runtime. They call **`runtime/ops/*` directly** (`ops/sessions`, `ops/security`, `ops/exec`) — there is no tool wrapper and therefore no schema/envelope/policy in this path. They are **audited**: `runtime/execution/entries/ipc.js` wraps `ipcMain.handle`/`ipcMain.on` once at boot and routes every channel through `humanExecution.run` (`ingress → result`, `caller: ipc | plugin`). Plugin IPC channels arrive the same way: each plugin's `createRoutes()` registers `ipcMain` handlers that call `api.createConnector()` / the session APIs itself.
 
 ```
 adapter/ipc/
@@ -180,7 +242,7 @@ adapter/ipc/
     └── acpClient.js           ← IPC: ACP client
 ```
 
-#### 4b. AI Adapter (`src-electron/adapter/ai/`)
+#### 4b. AI Adapter (`back/src/adapter/ai/`)
 
 ```
 adapter/ai/
@@ -189,12 +251,12 @@ adapter/ai/
 └── functionLoop.js            ← Recursive function calling loop (max 10 depth)
 ```
 
-#### 4c. Protocol Servers (`src-protocol/`)
+#### 4c. Protocol Servers (`back/src/adapter/`)
 
 Standalone servers — can run without Electron:
 
 ```
-src-protocol/
+back/src/adapter/
 ├── cli.js                     ← Unified CLI entry point
 ├── common/
 │   ├── credentialResolver.js  ← Decrypt YAET profiles/secrets from ~/.yaet/
@@ -219,7 +281,7 @@ src-protocol/
 
 ## AI Tool Surfaces
 
-The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 21 tools, built from the same factories (`src-protocol/acp/tools.js`), so they cannot drift apart.
+The Electron built-in AI Chat exposes 36 tools. The standalone protocol servers expose a different surface: MCP and ACP both expose the same 21 tools, built from the same factories (`back/src/adapter/acp/tools.js`), so they cannot drift apart.
 
 ### Built-in AI Chat Tools (36)
 
@@ -275,11 +337,11 @@ Detached exec tools are available on both MCP and ACP. `exec_detach` starts a lo
 
 PTY session tools are available to both MCP and ACP. `session_attach` opens a YAET SSH or local terminal session and returns a process-local `sessionId`; `session_send` and `session_read` advance a byte-offset cursor and return only newly captured PTY output, while `session_close` releases the session and `session_list` shows the sessions still tracked by the current server process. SSH attach uses the same credential/profile rules as `ssh_execute`; manual plaintext passwords obey `YAET_MCP_ALLOW_PLAINTEXT`. The session registry is in-memory, caps the current process at 50 tracked sessions, prunes closed sessions after 60 minutes, and stores each session's retained output buffer under `YAET_MCP_SESSION_MAX_BUFFER_BYTES` (default 1 MiB).
 
-### ACP Server Tools (11)
+### ACP Server Tools (21)
 
-ACP exposes `ssh_execute`, `ssh_sudo_execute`, and `local_execute`, plus `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` through the shared PTY session tools. These exec-style tools use the same structured result envelope, `timeoutSeconds`, and output caps as MCP, and they accept `profileId` (preferred) or `profileName` (alias). PTY sessions use process-local `sessionId` values; ACP protocol session management remains separate from that tool family and includes `session/new`, `session/prompt`, and `session/close`.
+ACP exposes the **same 21 tools as MCP**, built from the same factory (`createSharedTools()` in `back/src/runtime/tools/shared`) via `back/src/adapter/acp/tools.js`: `ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`, the 8 `scp_*` tools, `local_execute`, the 3 `exec_*` detached-exec tools, `yaet_known_hosts`, and the 5 session tools. A parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again — an ACP-driven agent can move files, discover profiles and use detached exec exactly like an MCP one.
 
-ACP does not expose MCP SCP tools, `yaet_profiles`, `yaet_known_hosts`, or detached exec tools; use MCP for those capabilities.
+Exec-style tools use the same structured result envelope, `timeoutSeconds` and output caps as MCP, and accept `profileId` (preferred) or `profileName` (alias). PTY sessions use process-local `sessionId` values; ACP protocol session management remains separate from that tool family and includes `session/new`, `session/prompt` and `session/close`.
 
 ---
 
@@ -355,7 +417,7 @@ Key guarantees:
 - **Encrypted storage** — `profiles.json` and `secrets.json` use AES encryption + master key (OS keychain via keytar)
 - **AI can't access directly** — even with a malicious prompt, AI can only call 36 tools with limited parameters; it can't enumerate secretId or read files directly
 - **AI privilege escalation blocked** — `executeTool` ignores AI-passed `secretId`/`proxyId`, uses only profile-bound credentials; 36 tool schemas enforce this at the schema level
-- **AI command approval** — dangerous commands and destructive file operations require user approval; regex rules pre-compiled with ReDoS protection
+- **AI command approval** — dangerous commands and destructive file operations require user approval; regex rules pre-compiled with ReDoS protection. Scope: the **built-in Chat path only** (`adapter/ai/toolDefinitions.js` → `approvalManager`). MCP/ACP calls are not approval-gated today; they are audited instead (see #275/#276/#277 for the unified policy + approval queue)
 - **AI download sandbox** — `localPath` restricted to configurable download directory; base64 inline capped at 512KB
 - **Proxy support** — SSH/SCP connections can route through configured proxies
 
@@ -376,8 +438,8 @@ npm run acp
 ```
 
 `--mcp` and `--acp` are symmetric packaged entry points: both are intercepted in
-`src-electron/electronMain.js` before any Electron/GUI require, both ship
-`src-protocol/` inside the asar, and both re-exec as pure Node on Windows (a
+`back/src/host/electron/electronMain.js` before any Electron/GUI require, both ship
+`back/src/adapter/` inside the asar, and both re-exec as pure Node on Windows (a
 GUI-subsystem `.exe` never receives stdin). Without `--acp` the packaged binary
 falls through to the GUI, which dies with `Missing X server or $DISPLAY` in a
 headless shell — that is the tell that you are running a build that predates it.
@@ -391,7 +453,7 @@ Add to your `claude_desktop_config.json`:
   "mcpServers": {
     "yaet": {
       "command": "node",
-      "args": ["/path/to/yaet/src-protocol/cli.js", "mcp"]
+      "args": ["/path/to/yaet/back/src/adapter/cli/index.js", "mcp"]
     }
   }
 }
@@ -408,9 +470,12 @@ After configuration, Claude can directly execute commands on your servers:
 
 | Layer | Directory | Key Files |
 |-------|-----------|-----------|
-| **Runtime** | `src-electron/runtime/` | `runtimeAPI.js`, `sessionRegistry.js`, `approvalManager.js` |
-| **Plugins** | `plugins/` | 10 bundled plugins with backend + frontend + manifest |
-| **Services** | `src-electron/services/` | `configService.js`, `securityService.js`, `pluginManager.js`, `proxyService.js`, `cloudService.js` |
-| **IPC Adapter** | `src-electron/adapter/ipc/` | `backend.js`, `configFiles.js`, `security.js`, `terminal/`, `ai/` |
-| **AI Adapter** | `src-electron/adapter/ai/` | `aiClient.js`, `toolDefinitions.js`, `functionLoop.js` |
-| **Protocol** | `src-protocol/` | `mcp/server.js`, `acp/server.js`, `common/credentialResolver.js` |
+| **Adapters** | `back/src/adapter/` | `ipc/backend.js` · `ai/{aiClient,toolDefinitions,functionLoop}.js` · `mcp/server.js` · `acp/{server,tools}.js` · `cli/index.js` |
+| **Tools** | `back/src/runtime/tools/` | `shared/` (21 protocol tools) · `builtin-ai/` (36 chat handlers) |
+| **Ops** | `back/src/runtime/ops/` | `exec`, `files`, `sessions`, `profiles`, `config`, `security`, `cloud`, `knownHosts`, `tunnels` |
+| **Execution** | `back/src/runtime/execution/` | `agent.js`, `human.js`, `decision.js`, `audit.js`, `result.js`, `context.js`, `toolRunner.js` — the policy/approval/audit lifecycle |
+| **Core** | `back/src/runtime/core/` | `runtimeAPI.js`, `pluginHost.js`, `sessionRegistry.js`, `approvalManager.js` |
+| **Audit** | `back/src/runtime/audit/` | `auditLog.js` — the writers (ingress/decision/result). Entry coverage for IPC/CLI lives in `runtime/execution/entries/` |
+| **Credentials** | `back/src/runtime/credentials/` | `credentialResolver.js`, `masterKey.js`, `sshHandshake.js` |
+| **Services** | `back/src/runtime/services/` | `configService`, `secretService`, `profileService`, `knownHostsService`, `proxyService`, `socksServer`, `cloudService`, `tunnelService`, `envConfig` |
+| **Plugins** | `plugins/` | 10 bundled plugins, each with `backend/`, `frontend/` and `manifest.json` |

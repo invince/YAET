@@ -11,11 +11,11 @@ import init, {
   SessionTerminationInfo,
   setup,
 } from 'ironrdp-wasm';
-import {AuthType} from '../../../../src/app/domain/Secret';
-import {RdpProfile} from '../../../../src/app/domain/profile/RdpProfile';
-import {ElectronRemoteDesktopService} from '../../../../src/app/services/electron/electron-remote-desktop.service';
-import {LogService} from '../../../../src/app/services/log.service';
-import {SecretStorageService} from '../../../../src/app/services/secret-storage.service';
+import {AuthType} from '../../../../front/src/app/domain/Secret';
+import {RdpProfile} from '../../../../front/src/app/domain/profile/RdpProfile';
+import {ElectronRemoteDesktopService} from '../../../../front/src/app/services/electron/electron-remote-desktop.service';
+import {LogService} from '../../../../front/src/app/services/log.service';
+import {SecretStorageService} from '../../../../front/src/app/services/secret-storage.service';
 
 const WASM_URL = 'assets/ironrdp/rdp_client_bg.wasm';
 

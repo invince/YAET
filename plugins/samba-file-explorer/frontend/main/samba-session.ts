@@ -1,6 +1,6 @@
-import {Session} from '../../../../src/app/domain/session/Session';
-import {Profile} from '../../../../src/app/domain/profile/Profile';
-import {TabService} from '../../../../src/app/services/tab.service';
+import {Session} from '../../../../front/src/app/domain/session/Session';
+import {Profile} from '../../../../front/src/app/domain/profile/Profile';
+import {TabService} from '../../../../front/src/app/services/tab.service';
 import {SambaService} from '../services/samba.service';
 
 export class SambaSession extends Session {

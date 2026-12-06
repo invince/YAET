@@ -106,13 +106,14 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Built-in AI Chat (36 tools)**: profile management, terminal execution, SCP/FTP/Samba file operations, session management, tunnel control
 - **Context Awareness**: Ask questions about your active terminal output or specific session context
 - **Command Approval**: Dangerous commands require user approval before execution
+- **Execution Policy + Audit Trail**: every agent call is checked against a verb/effect policy and recorded as `ingress → decision → result`; human actions (UI, CLI) are recorded too. See [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
 - **Persistent Chat History**: Manage multiple chat sessions with persistent storage, renaming, and history tracking
 - **Draggable Chat Panel**: Resizable, repositionable floating chat window
 
 ### 🔌 MCP / ACP Protocol Servers
 
 **MCP Server (Model Context Protocol)**:
-- **From source**: run `npm run mcp` (i.e. `node src-protocol/cli.js mcp`) to start an MCP server via stdio transport
+- **From source**: run `npm run mcp` (i.e. `node back/src/adapter/cli/index.js mcp`) to start an MCP server via stdio transport
 - **Packaged app**: the installed binary handles it directly — no wrapper script needed (source stays inside asar): `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
 - **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
@@ -201,10 +202,10 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 
 **ACP Server (Agent Communication Protocol)**:
 - **Packaged app**: the installed binary serves ACP directly, exactly like `--mcp`: `~/.local/bin/YetAnotherElectronTerm.AppImage --acp` (add `--no-sandbox --ozone-platform=headless` for agent/headless use). Before this, ACP only existed as the source entry `npm run acp`.
-- **From source**: run `npm run acp` (i.e. `node src-protocol/cli.js acp`) to start the same server
+- **From source**: run `npm run acp` (i.e. `node back/src/adapter/cli/index.js acp`) to start the same server
 - **Sessions**: create, prompt, close sessions with tools
 - **Tools (21)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `session_*`
-- **One tool source**: ACP and MCP build their tools from the same factories (`src-protocol/mcp/tools/*`, `common/execDetached.js`, `common/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
+- **One tool source**: ACP and MCP build their tools from the same factories (`back/src/adapter/mcp/tools/*`, `back/src/runtime/exec/*`, `back/src/runtime/session/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
 - **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
 The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
@@ -296,6 +297,10 @@ YAET uses a **4-layer architecture** that separates concerns and enables multi-p
 │        └───────────────┴─────────────┴──────────────┘           │
 ├─────────────────────────────────────────────────────────────────┤
 │                    Runtime Layer (Logic)                         │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Execution (agent/human lifecycle): ingress → decision →   │  │
+│  │ approval → result · policy tables · audit trail           │  │
+│  └──────────────────────────────────────────────────────────┘  │
 │  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
 │  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
 │  │(facade)    │ │(AI context)   │ │(command approval)    │     │
@@ -406,6 +411,25 @@ Electron main-process units (runtime, tunnels, SOCKS server, MCP server) run on 
 npm run test:main
 ```
 
+### Integration Tests (Docker, manual)
+
+Protocol-level tests run against **real servers in containers** (OpenSSH, vsftpd, Samba, telnetd, x11vnc, xrdp) — not against in-process fakes. They are **not** part of `npm test`, `npm run test:main` or any build/PR workflow: run them by hand, and before/after a large refactor.
+
+```bash
+npm run test:integration:docker   # build + wait for sshd, then run the specs
+npm run test:integration:down     # tear containers and volumes down
+```
+
+**Why real servers:** the same library's `ssh2.Server` and `ssh2.Client` only prove that ssh2 agrees with itself — KEX, password auth, PTY line discipline and the sftp subsystem are only trustworthy when OpenSSH is on the other end (SMB/FTP cannot be hand-written at all). Edge cases a real server is bad at (half-open sockets, host-key rotation mid-run, timeouts) use a small in-process harness instead.
+
+**Isolation:** the test container mounts the repo **read-only** (`.:/src:ro`) with `/tmp` on tmpfs and `YAET_HOME=/tmp/yaet`, so a test that tries to write the repo fails loudly with `EROFS` and your real `~/.yaet` is unreachable. Verify it yourself:
+
+```bash
+docker compose -f test/integration/docker-compose.yml run --rm test touch /src/x   # → Read-only file system
+```
+
+Everything under `test/` is split by contract: `test/e2e/` (Playwright + Electron) and `test/integration/` (real servers in containers). The rules for writing either layer — real server, no green paint, server-side assertions, mutation verification, serial runs — are in [`test/README.md`](test/README.md); the harness internals and its pitfalls are in [`test/integration/README.md`](test/integration/README.md). Case inventory: [`test/Integration-TestPlan.md`](test/Integration-TestPlan.md).
+
 ### E2E Tests
 
 E2E tests use **Playwright + Electron** and run a full Electron app instance against the compiled Angular build. Tests verify UI interactions, IPC communication, and CRUD flows.
@@ -418,7 +442,7 @@ npm run test:e2e
 npm run test:e2e:headed
 
 # Run a single test file
-npx playwright test e2e/_2_master_key_secrets.spec.ts
+npx playwright test test/e2e/_2_master_key_secrets.spec.ts
 
 # Run tests matching a pattern
 npx playwright test -g "add Password Only"
@@ -427,11 +451,11 @@ npx playwright test -g "add Password Only"
 **How it works:**
 - Angular is built first (`ng build`), then Electron loads the built files
 - Each test gets a fresh Electron instance with an isolated temp directory
-- Mock keychain ([`security.mock.js`](src-electron/adapter/ipc/security.mock.js)) replaces the OS keychain — no system creds touched. It is loaded **only during e2e tests** via [`electronMain.e2e.js`](src-electron/electronMain.e2e.js), which intercepts `require.cache` before the real `security.js` loads; the production app always uses the real OS keychain (keytar).
+- Mock keychain ([`security.mock.js`](back/src/adapter/ipc/security.mock.js)) replaces the OS keychain — no system creds touched. It is loaded **only during e2e tests** via [`electronMain.e2e.js`](back/src/host/electron/electronMain.e2e.js), which intercepts `require.cache` before the real `security.js` loads; the production app always uses the real OS keychain (keytar).
 - Tests run **headless** by default. Set `YAET_SHOW_WINDOW=1` for a visible window
 - CI runs the e2e suite on every version tag (`v*`) before release ([`.github/workflows/build.yml`](.github/workflows/build.yml)); the suite also runs under the sandboxed renderer, so it covers the production security posture
 
-**Current coverage (164 E2E tests):**
+**Current coverage (168 E2E tests):**
 | Section | Tests | Status |
 |---------|-------|--------|
 | 1. Application Startup | 7 | ✅ |
@@ -450,6 +474,8 @@ npx playwright test -g "add Password Only"
 | 12. Command Palette & Search | 6 | ✅ |
 | 13. SSH Tunnels | 12 | ✅ |
 | 14. Known Hosts (host-key approval) | 3 | ✅ |
+| 15. Profile Form Refactor | 3 | ✅ |
+| 16. Plugin Terminal (route wiring + failure path) | 1 | ✅ |
 
 See [TestPlanE2E.md](./TestPlanE2E.md) for the full test plan.
 

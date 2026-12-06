@@ -1,0 +1,36 @@
+# Overlay for `npm run test:integration:host` — sshd only, driven by the HOST's node.
+#
+# Same image, same entrypoint, same key rules as the base file; two things
+# change so a host-side `node --test` can dial it:
+#
+#   1. the SSH port is published — on the loopback interface ONLY
+#      (`127.0.0.1:2222:22`). A bare `2222:22` would bind 0.0.0.0 and hand the
+#      whole LAN a password-auth test box, so the address is pinned.
+#   2. /keys and /authkeys become bind mounts instead of named volumes: a host
+#      process cannot see into a named volume, and in host mode it must both
+#      read the published host key (pin) and write the generated client key
+#      that sshd reads from /authkeys/%u.
+#
+# Compose merges `volumes` by container path, so each entry below *replaces* the
+# same-path entry in test/integration/docker-compose.yml instead of adding a second
+# mount. The `test` service is untouched: in host mode nothing runs it, the
+# repo's own node_modules is the client.
+#
+# The host path is /tmp/..., NOT ./tmp/... under the repo, and that is an
+# OpenSSH StrictModes fact rather than taste: sshd's secure_filename() refuses an
+# authorized_keys if ANY path component above it is group- or world-writable
+# (world-writable is tolerated only with the sticky bit). This working tree is
+# `drwxrwxr-x` and /workspace is `drwxrwxrwx`, so a repo-local bind mount fails
+# publickey auth with the useless client-side error "All configured
+# authentication methods failed" (/tmp is 1777 = sticky, so it passes).
+# Create the dirs as the invoking user before `up` so ownership is uid 1000,
+# which is `tester` inside the container and therefore an accepted owner.
+#
+# Unused by `test:integration:docker`; see test/integration/README.md.
+services:
+  sshd:
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - /tmp/yaet-it-host/keys:/keys
+      - /tmp/yaet-it-host/authkeys:/authkeys

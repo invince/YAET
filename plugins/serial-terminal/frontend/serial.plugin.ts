@@ -1,6 +1,6 @@
 import {Injector} from '@angular/core';
-import {PluginRegistryService} from '../../../src/app/plugin/services/plugin-registry.service';
-import {ProfileCategory} from '../../../src/app/domain/profile/Profile';
+import {PluginRegistryService} from '../../../front/src/app/plugin/services/plugin-registry.service';
+import {ProfileCategory} from '../../../front/src/app/domain/profile/Profile';
 import {SerialProfileFormComponent} from './serial-profile-form.component';
 
 export const SERIAL_TERMINAL = 'SERIAL_TERMINAL';

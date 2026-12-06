@@ -1,26 +1,74 @@
 /**
- * SSH Terminal Plugin - Backend Entry
+ * SSH Terminal Plugin — backend entry (final shape).
  *
- * Registers IPC handlers for SSH terminal sessions.
- * Migrated from src-electron/adapter/ipc/terminal/sshHandler.js
+ * Contract (2027 structure doc, Phase 2):
+ *
+ *   module.exports = {
+ *     id: 'ssh-terminal',
+ *     profileTypes: ['SSH_TERMINAL'],
+ *     createConnector(ctx) -> (log, config) => session,   // capability
+ *     createRoutes(ctx)    -> registers IPC handlers,     // transport
+ *   }
+ *
+ * `createConnector` is what the host / headless bootstrap registers into
+ * `runtime/connectors/registry`, so MCP, ACP, CLI and the built-in AI build SSH
+ * sessions without requiring this file. `createRoutes` only makes sense inside
+ * the Electron host, where IPC channels are turned into runtime calls.
+ *
+ * `register(ctx)` is kept as a one-line alias for the current pluginHost call
+ * path; remove it once every plugin has moved to createRoutes.
  */
 const { SshTerminalSession } = require('./ssh.connector');
 
-function register(context) {
-  const { ipcMain, logger, sessionRegistry, runtimeAPI } = context;
+const ID = 'ssh-terminal';
+const PROFILE_TYPES = ['SSH_TERMINAL'];
 
-  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
-  if (api) {
-    api.registerConnector('SSH_TERMINAL', (log, config) => {
-      return new SshTerminalSession(log, config);
-    });
+/**
+ * Capability: how to build an SSH session. No Electron, no IPC.
+ *
+ * Stateful runtime services are injected by the composition root, not required
+ * from `runtime/services/**` (2027 layering rule; GitHub #271 / #272):
+ *   - proxyTunnel       — SOCKS/HTTP CONNECT tunnelling (ProxyService)
+ *   - knownHostsService — the pinned host-key store (KnownHostsService)
+ * Each accepts an instance or a `(log) => instance` factory.
+ */
+function sessionOpts(ctx) {
+  return {
+    proxyTunnel: (ctx && ctx.proxyTunnel) || null,
+    knownHostsService: (ctx && ctx.knownHostsService) || null,
+  };
+}
+
+function createConnector(ctx) {
+  const opts = sessionOpts(ctx);
+  return (log, config) => new SshTerminalSession(log, config, opts);
+}
+
+function resolveMaybe(value) {
+  return typeof value === 'function' ? value() : value;
+}
+
+/** Transport: the IPC channels behind an SSH tab. */
+function createRoutes(context) {
+  const { ipcMain, logger } = context;
+  const api = resolveMaybe(context.runtimeAPI);
+  const terminalMap = context.terminalMap;
+  const opts = sessionOpts(context);
+
+  // runtime.getConnector(profileId) needs the same factory the headless
+  // bootstrap registers in runtime/connectors/registry.
+  if (api && typeof api.registerConnector === 'function') {
+    api.registerConnector('SSH_TERMINAL', (log, config) => new SshTerminalSession(log, config, opts));
   }
 
-  // terminalMap is the shared map used by terminalHandler.js for resize/input routing
-  const terminalMap = context.terminalMap;
+  // Sessions are built through the runtime, not by `new`-ing the connector here.
+  const newSession = () => {
+    if (api && typeof api.createConnector === 'function') return api.createConnector('SSH_TERMINAL', logger);
+    return new SshTerminalSession(logger, null, opts);
+  };
 
   ipcMain.on('session.open.terminal.ssh', async (event, data) => {
-    const session = new SshTerminalSession(logger);
+    const session = newSession();
 
     session.on('output', ({ data: output }) => {
       event.sender.send('terminal.output', { id: data.id, data: output });
@@ -37,13 +85,13 @@ function register(context) {
     try {
       let proxy = null;
       if (data.proxyId && context.proxyService) {
-        const proxies = typeof context.proxyService === 'function' ? context.proxyService() : context.proxyService;
+        const proxies = resolveMaybe(context.proxyService);
         if (proxies && proxies.proxies) {
           proxy = proxies.proxies.find(p => p.id === data.proxyId);
         }
       }
 
-      const secretRepo = typeof context.secretService === 'function' ? context.secretService() : context.secretService;
+      const secretRepo = resolveMaybe(context.secretService);
 
       await session.connect({
         ...data.config,
@@ -58,7 +106,7 @@ function register(context) {
         cols: data.cols ?? terminalMap?.get(data.id)?.cols,
       });
 
-      const registry = typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry;
+      const registry = resolveMaybe(context.sessionRegistry);
       if (registry) registry.register(data.id, 'ssh', 'user', session);
 
       // Also register in terminalMap for shared terminalHandler.js (resize/input)
@@ -107,7 +155,7 @@ function register(context) {
   // Live resource metrics for the bottom bar. Reuses the tab's existing SSH
   // connection (see SshTerminalSession.getSystemMetrics) — no reconnect.
   ipcMain.handle('session.metrics.ssh', async (_event, data) => {
-    const registry = typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry;
+    const registry = resolveMaybe(context.sessionRegistry);
     const entry = registry && data && data.id ? registry.get(data.id) : null;
     const session = entry ? entry.session : null;
     if (!session || typeof session.getSystemMetrics !== 'function') {
@@ -125,14 +173,15 @@ function register(context) {
   });
 
   ipcMain.on('session.close.terminal.ssh', (event, data) => {
-    const registry = typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry;
+    const registry = resolveMaybe(context.sessionRegistry);
     const entry = registry ? registry.get(data.id) : null;
     const session = entry ? entry.session : null;
     if (session) session.close();
     if (registry) registry.unregister(data.id);
+    if (terminalMap) terminalMap.delete(data.id);
   });
 
-  logger.info('[ssh-terminal] Plugin registered');
+  logger.info('[ssh-terminal] routes registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };

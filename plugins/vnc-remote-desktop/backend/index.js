@@ -2,7 +2,21 @@ const { VncDesktop } = require('./vnc.connector');
 
 const sessionSenders = new Map();
 
-function register(context) {
+const ID = 'vnc-remote-desktop';
+const PROFILE_TYPES = ['VNC_REMOTE_DESKTOP'];
+
+/**
+ * VNC is a desktop, not a connector: `VncDesktop` is a local WebSocket <-> TCP
+ * relay feeding the noVNC client in the renderer (connect + connected/
+ * disconnected events, no exec/execSudo). It is therefore registered through
+ * the desktop capability (`runtime.createDesktop`), never through
+ * `createConnector`, so shell tools cannot pretend a desktop is a shell.
+ */
+function createDesktop(_ctx) {
+  return (log, config) => new VncDesktop(log, config);
+}
+
+function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, runtimeAPI } = context;
 
   const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
@@ -57,4 +71,4 @@ function register(context) {
   logger.info('[vnc-remote-desktop] Plugin registered');
 }
 
-module.exports = { register };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createDesktop, createRoutes };

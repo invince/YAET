@@ -1,6 +1,6 @@
 import {AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild, ChangeDetectionStrategy} from '@angular/core';
-import {Session} from '../../../../src/app/domain/session/Session';
-import {TabService} from '../../../../src/app/services/tab.service';
+import {Session} from '../../../../front/src/app/domain/session/Session';
+import {TabService} from '../../../../front/src/app/services/tab.service';
 
 @Component({
   selector: 'app-rdp',

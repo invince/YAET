@@ -247,6 +247,31 @@ Keep the key file at `0600`, owned by the user running the server.
 Back it up together with `~/.yaet` — losing it means the encrypted
 JSONs cannot be decrypted.
 
+## Policy and audit on the headless path
+
+Everything a headless agent (or a headless human running a CLI subcommand) does
+goes through the same lifecycle as the GUI — see
+[`execution-lifecycle.md`](execution-lifecycle.md).
+
+- **MCP / ACP tool calls** are audited as `ingress → decision → result` in
+  `~/.yaet/audit-YYYY-MM-DD.log`. A dangerous command is refused and leaves
+  **two** lines (no `result`) — that asymmetry is the evidence that the call was
+  denied rather than crashed.
+- **`ask` never waits on a headless caller.** There is no UI to approve an
+  interactive prompt, so a rule that would ask the user is resolved as a denial
+  immediately instead of blocking until a timeout.
+- **CLI subcommands** (`masterkey`, `known-hosts`, `cloud`, `doctor`, `upgrade`)
+  are audited as `caller: "cli"`, `tool: "cli:<name>"`. `masterkey` and
+  `known-hosts` are privilege actions: if the audit line cannot be written, the
+  command refuses to run (`AUDIT_UNAVAILABLE`, exit code 78).
+- Credentials never reach the log: `masterkey.*` channels record their arguments
+  as `[REDACTED]`.
+
+```bash
+# see what the server did, and under which rule
+tail -n 20 ~/.yaet/audit-$(date +%F).log | grep -E '"phase":"decision"'
+```
+
 ## 4. Troubleshooting
 
 | Symptom | Likely cause |
