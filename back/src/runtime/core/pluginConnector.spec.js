@@ -1,7 +1,8 @@
 /**
  * #306 D1-d — connector factory proxying for out-of-process plugin backends.
  *
- * In `inproc` mode an external plugin's `runtimeAPI.registerConnector()` writes
+ * In the in-process path (tests only; bundled plugins in production) an external
+ * plugin's `runtimeAPI.registerConnector()` writes
  * straight into the shared connector registry, which is how the built-in AI and
  * the session tools reach S3/WebDAV style connectors. With the plugin child
  * owning the factory, main has to register a proxy instead.
@@ -18,8 +19,6 @@ const path = require('node:path');
 const registry = require('../connectors/registry');
 const { PluginManager } = require('./pluginHost');
 const { resetConnectorOwners } = require('./pluginRuntime/connectorBridge');
-
-const RUNTIME_FLAG = 'YAET_PLUGIN_RUNTIME';
 
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
@@ -154,10 +153,7 @@ async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver 
   const log = makeLog();
   const ipc = makeFakeIpc();
 
-  if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else process.env[RUNTIME_FLAG] = 'inproc';
-
-  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc, processRuntime });
   pm.discover();
 
   const context = {
@@ -182,7 +178,6 @@ async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver 
       }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   };
 
   try {
@@ -210,7 +205,6 @@ beforeEach(() => {
 afterEach(() => {
   registry.resetConnectors();
   resetConnectorOwners();
-  delete process.env[RUNTIME_FLAG];
 });
 
 // ── tests ──────────────────────────────────────────────────────────────

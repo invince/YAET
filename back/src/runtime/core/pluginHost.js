@@ -33,22 +33,13 @@ class PluginManager {
     this.appRoot = appRoot;
     this.logger = logger;
     this.ipc = options.ipc || null;
-    // #306 D1: external plugin backends run out of process by default.
-    //
-    // `YAET_PLUGIN_RUNTIME=inproc` survives for development only: a packaged
-    // build refuses it (the adapter passes `packaged: app.isPackaged`). The
-    // issue that introduced this said "no escape hatch that keeps the backend in
-    // main" - so a released app has no downgrade switch at all, while a dev
-    // build can still bisect a plugin that misbehaves under the process runtime.
-    const wantsInproc = process.env.YAET_PLUGIN_RUNTIME === 'inproc';
-    const packaged = options.packaged === true;
-    this.processRuntime = !(wantsInproc && !packaged);
-    if (wantsInproc && packaged) {
-      this.logger.warn(
-        '[PluginManager] YAET_PLUGIN_RUNTIME=inproc ignored in a packaged build: '
-        + 'external plugin backends always run out of process',
-      );
-    }
+    // #306: external plugin backends always run out of process. There is no
+    // runtime switch - no environment variable, no packaged/dev difference, no
+    // "degrade to main" for a plugin that misbehaves. `processRuntime: false` is
+    // a constructor option the unit suites use to keep exercising the legacy
+    // in-process loading path (which bundled plugins use in production anyway);
+    // nothing in the app passes it.
+    this.processRuntime = options.processRuntime !== false;
     // One line an operator can grep to know which mode is live.
     this.logger.info(
       `[PluginManager] external plugin runtime: ${this.processRuntime ? 'process' : 'inproc'}`,

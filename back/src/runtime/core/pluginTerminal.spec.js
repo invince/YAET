@@ -15,8 +15,6 @@ const { PluginManager } = require('./pluginHost');
 const { SessionRegistry } = require('./sessionRegistry');
 const { RemoteSession } = require('./pluginRuntime/remoteSession');
 
-const RUNTIME_FLAG = 'YAET_PLUGIN_RUNTIME';
-
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-terminal-'));
@@ -200,10 +198,7 @@ async function boot({ processRuntime = true, backend = BACKEND_SOURCE } = {}) {
   const terminalMap = new Map();
   const sessionRegistry = new SessionRegistry();
 
-  if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else process.env[RUNTIME_FLAG] = 'inproc';
-
-  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc, processRuntime });
   pm.discover();
 
   const context = {
@@ -227,7 +222,6 @@ async function boot({ processRuntime = true, backend = BACKEND_SOURCE } = {}) {
       }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   };
 
   try {

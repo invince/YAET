@@ -243,13 +243,12 @@ not cover the network, so a plugin can still send out whatever it is allowed to
 read — which for a remote-desktop plugin includes live session data. Do not call
 this "plugin security".
 
-**Process runtime (default since #306 D1)**: each **external** plugin backend
-runs in its own child process instead of being `require()`d in main. A **packaged
-build has no downgrade switch**; `YAET_PLUGIN_RUNTIME=inproc` is honoured only in
-an unpackaged dev build (it is ignored, with a warning, when `app.isPackaged`),
-where it exists to bisect a plugin that misbehaves under the process runtime.
-Bundled plugins always run in main; the switch only affects third-party
-backends. In the process runtime the backend no longer receives live `ipcMain`,
+**Process runtime (#306 D1)**: each **external** plugin backend runs in its own
+child process instead of being `require()`d in main. This is the only runtime —
+there is no environment variable, flag, or packaged/dev difference that moves an
+external backend back into main, and no fallback for a plugin that misbehaves
+under it (a plugin that cannot run out of process does not run). Bundled plugins
+are app-shipped and keep running in main. In the process runtime the backend no longer receives live `ipcMain`,
 `expressApp`, `terminalMap`, `sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
 IPC registration and invocation go through a main-process gate
 (`pluginChannels.checkChannel()` + the privilege table), and only an explicit

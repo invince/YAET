@@ -24,7 +24,6 @@ const { CROWN_JEWELS, checkChannel } = require('./pluginChannels');
 const { encryptString, decryptString } = require('../services/cipherFormat');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
-const RUNTIME_FLAG = 'YAET_PLUGIN_RUNTIME';
 const ROUTES = Symbol.for('yaet.pluginExpress.routes');
 
 // ── fixtures ───────────────────────────────────────────────────────────
@@ -339,9 +338,6 @@ async function boot({
   const ipc = makeFakeIpc();
   if (preloadIpc) preloadIpc(ipc);
 
-  if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else process.env[RUNTIME_FLAG] = 'inproc';
-
   let app = null;
   let server = null;
   let port = null;
@@ -355,7 +351,7 @@ async function boot({
   }
 
   const registry = sessionRegistry || new SessionRegistry();
-  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc, processRuntime });
   pm.discover();
 
   const context = {
@@ -380,7 +376,6 @@ async function boot({
     }
     if (server) await closeServer(server);
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
     if (sandbox.previousHome === undefined) delete process.env.YAET_HOME;
     else process.env.YAET_HOME = sandbox.previousHome;
   };

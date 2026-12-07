@@ -18,7 +18,6 @@ const { PluginManager } = require('./pluginHost');
 const { ExpressBridge } = require('./pluginRuntime/expressBridge');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
-const RUNTIME_FLAG = 'YAET_PLUGIN_RUNTIME';
 
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
@@ -131,10 +130,7 @@ async function boot({ id = 'express-fixture', backend, manifestOver = {}, proces
   app.use(express.urlencoded({ extended: true }));
   const { server, port } = await listen(app);
 
-  if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else process.env[RUNTIME_FLAG] = 'inproc';
-
-  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc, processRuntime });
   pm.discover();
 
   const context = {
@@ -159,7 +155,6 @@ async function boot({ id = 'express-fixture', backend, manifestOver = {}, proces
     }
     await closeServer(server);
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   };
 
   try {

@@ -12,9 +12,9 @@ const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-plugin-'));
 process.env.YAET_HOME = tmp;
 // This suite asserts the *in-process* loading semantics (the plugin module is
-// visible, handlers register synchronously). The process runtime is the default
-// now and has its own suite (pluginRuntime.spec.js); opt this one into inproc.
-process.env.YAET_PLUGIN_RUNTIME = 'inproc';
+// visible, handlers register synchronously), which only bundled plugins use in
+// production. External plugins always run out of process (#306) and have their
+// own suite (pluginRuntime.spec.js), so opt this one in via the constructor.
 delete process.env.NODE_ENV;
 
 const { PluginManager } = require('./pluginHost');
@@ -49,7 +49,7 @@ function setup({ enabled, rawEnabled } = {}) {
     fs.writeFileSync(path.join(externalDir, 'enabled.json'), rawEnabled);
   }
   const log = fakeLog();
-  const pm = new PluginManager(appRoot, log);
+  const pm = new PluginManager(appRoot, log, { processRuntime: false });
   return { root, home, appRoot, bundledDir, externalDir, log, pm };
 }
 
@@ -75,22 +75,22 @@ function warnings(log) {
 }
 
 describe('external plugin runtime mode', () => {
-  it('refuses the inproc downgrade in a packaged build', () => {
+  it('always runs external backends out of process, whatever the environment says', () => {
     const { appRoot, log } = setup();
-    // This suite sets YAET_PLUGIN_RUNTIME=inproc globally (see the top of the
-    // file); a packaged build must ignore it, so an operator cannot turn the
-    // in-process fallback back on in a released app (#306: no escape hatch).
-    const pm = new PluginManager(appRoot, log, { packaged: true });
-    assert.equal(pm.processRuntime, true);
-    assert.ok(
-      log.calls.some(([level, msg]) => level === 'warn' && /inproc ignored in a packaged build/.test(msg)),
-      'a refused downgrade must be logged, not silent',
-    );
+    // #306 removed the escape hatch: there is no environment variable that puts
+    // an external backend back in main, in a dev build or anywhere else.
+    for (const value of ['inproc', 'process', '', undefined]) {
+      if (value === undefined) delete process.env.YAET_PLUGIN_RUNTIME;
+      else process.env.YAET_PLUGIN_RUNTIME = value;
+      const pm = new PluginManager(appRoot, log);
+      assert.equal(pm.processRuntime, true, `YAET_PLUGIN_RUNTIME=${value} must not change the runtime`);
+    }
+    delete process.env.YAET_PLUGIN_RUNTIME;
   });
 
-  it('honours it in an unpackaged dev build', () => {
+  it('has no switch at all - only the constructor option the suites use', () => {
     const { appRoot, log } = setup();
-    const pm = new PluginManager(appRoot, log, { packaged: false });
+    const pm = new PluginManager(appRoot, log, { processRuntime: false });
     assert.equal(pm.processRuntime, false);
   });
 });

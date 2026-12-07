@@ -13,8 +13,6 @@ const path = require('node:path');
 
 const { PluginManager } = require('./pluginHost');
 
-const RUNTIME_FLAG = 'YAET_PLUGIN_RUNTIME';
-
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-runtime-'));
@@ -202,7 +200,6 @@ async function boot({ manifest = baseManifest(), backend = BACKEND_SOURCE, secre
   const shell = makeShell();
   const webContents = makeWebContents();
 
-  process.env[RUNTIME_FLAG] = 'process';
   const pm = new PluginManager(sandbox.appRoot, log, {
     ipc,
     shell,
@@ -231,7 +228,6 @@ async function boot({ manifest = baseManifest(), backend = BACKEND_SOURCE, secre
       }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   };
 
   try {
@@ -457,7 +453,6 @@ module.exports = {
 
   const log = makeLog();
   const ipc = makeFakeIpc();
-  process.env[RUNTIME_FLAG] = 'process';
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();
   t.after(async () => {
@@ -465,7 +460,6 @@ module.exports = {
       if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   });
 
   const started = pm.plugins.get('rt-both-kinds');
@@ -498,7 +492,6 @@ module.exports = {
 
   const log = makeLog();
   const ipc = makeFakeIpc();
-  process.env[RUNTIME_FLAG] = 'process';
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();
   t.after(async () => {
@@ -506,7 +499,6 @@ module.exports = {
       if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   });
 
   const started = pm.plugins.get('rt-send-declared');
@@ -538,7 +530,6 @@ module.exports = {
   // Somebody else (core, or a bundled plugin) already listens here.
   ipc.on('core.owned', () => {});
 
-  process.env[RUNTIME_FLAG] = 'process';
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();
   t.after(async () => {
@@ -546,7 +537,6 @@ module.exports = {
       if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   });
 
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
@@ -565,7 +555,6 @@ module.exports = {
 `);
   const log = makeLog();
   const ipc = makeFakeIpc();
-  process.env[RUNTIME_FLAG] = 'process';
   process.env.YAET_MASTER_KEY = 'should-not-cross';
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();
@@ -574,7 +563,6 @@ module.exports = {
       if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
     }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
     delete process.env.YAET_MASTER_KEY;
   });
 
@@ -592,7 +580,6 @@ module.exports = {
 });
 
 test('runs external plugin backends out of process by default', async (t) => {
-  delete process.env[RUNTIME_FLAG];
 
   const sandbox = makeSandbox();
   const manifest = {
@@ -620,7 +607,6 @@ module.exports = {
     const plugin = pm.plugins.get('default-mode-fixture');
     if (plugin && plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   });
 
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
@@ -632,8 +618,7 @@ module.exports = {
   assert.match(logText(log), /external plugin runtime: process/);
 });
 
-test('leaves the in-process path untouched when the runtime is inproc', async (t) => {
-  process.env[RUNTIME_FLAG] = 'inproc';
+test('leaves the in-process path untouched when the constructor disables the process runtime', async (t) => {
 
   const sandbox = makeSandbox();
   const manifest = {
@@ -654,11 +639,10 @@ module.exports = {
 
   const log = makeLog();
   const ipc = makeFakeIpc();
-  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc, processRuntime: false });
   pm.discover();
   t.after(async () => {
     fs.rmSync(sandbox.root, { recursive: true, force: true });
-    delete process.env[RUNTIME_FLAG];
   });
 
   await pm.loadAll({

@@ -319,7 +319,6 @@ app.on('ready', () => {
   pluginManager = initPluginHandler(log, platform, {
     utilityProcess,
     getWebContents: () => mainWindow && mainWindow.webContents,
-    packaged: app.isPackaged,
   });
 
   runtime = new RuntimeAPI(log, { platform });
