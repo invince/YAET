@@ -30,4 +30,29 @@ function policyDenialResult(action, verdict) {
   };
 }
 
-module.exports = { hintFor, policyDenialResult };
+/**
+ * A refusal that came from the approval step, not from policy.
+ *
+ * The agent must be able to tell "policy said no" from "a human said no" from
+ * "nobody answered in time": the remediation is different (change the request vs
+ * ask the user vs retry when someone is watching), and lumping them under
+ * POLICY_DENIED teaches an autonomous agent that asking is pointless.
+ */
+const APPROVAL_CODES = {
+  expired: 'APPROVAL_EXPIRED',
+  cancelled: 'APPROVAL_CANCELLED',
+};
+
+function approvalDenialResult(action, verdict, reason) {
+  const code = APPROVAL_CODES[reason] || 'APPROVAL_DENIED';
+  return {
+    ok: false,
+    code,
+    error: `Approval ${reason || 'denied'} for ${action.tool}: ${verdict.reason}`,
+    policyId: verdict.policyId,
+    verb: action.verb,
+    hint: hintFor(action),
+  };
+}
+
+module.exports = { hintFor, policyDenialResult, approvalDenialResult };

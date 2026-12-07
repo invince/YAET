@@ -236,6 +236,31 @@ function recordDecision({ requestId, parentRequestId, caller, agent, tool, decis
   return writeEntry(entry);
 }
 
+/**
+ * The human-in-the-loop step. Without this line the trail can say "we asked"
+ * (decision: ask) and "what happened" (result), but never *who answered and
+ * when* — and a human refusal is indistinguishable from a policy refusal.
+ *
+ * `decision` is one of granted | denied | expired | cancelled; `via` says which
+ * mechanism answered (ui | ui-allow | headless-allow).
+ */
+function recordApproval({ requestId, parentRequestId, caller, agent, tool, decision, via, reason, policyId, verb, effect, target } = {}) {
+  return writeEntry(baseEntry('approval', {
+    requestId,
+    parentRequestId,
+    caller,
+    agent,
+    tool,
+    decision,
+    via,
+    reason,
+    policyId,
+    verb,
+    effect,
+    target,
+  }));
+}
+
 function recordResult({ requestId, parentRequestId, caller, agent, tool, ok, exitCode, errorCode, durationMs } = {}) {
   return writeEntry(baseEntry('result', {
     requestId,
@@ -293,6 +318,7 @@ module.exports = {
   recordIngress,
   recordDecision,
   recordResult,
+  recordApproval,
   getAuditHealth,
   MAX_ARGS_BYTES,
   MAX_BYTES: MAX_ARGS_BYTES,

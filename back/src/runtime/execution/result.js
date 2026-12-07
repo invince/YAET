@@ -6,11 +6,16 @@
  * added once here instead of in two near-identical try/catch blocks that will
  * drift apart.
  */
-const { policyDenialResult } = require('../policy/denial');
+const { policyDenialResult, approvalDenialResult } = require('../policy/denial');
 const trail = require('./audit');
 
 function denied(action, verdict) {
   return policyDenialResult(action, verdict);
+}
+
+/** Same shape, different code: the decision came from a human, not from policy. */
+function approvalDenied(action, verdict, reason) {
+  return approvalDenialResult(action, verdict, reason);
 }
 
 function succeeded(result) {
@@ -64,4 +69,4 @@ async function finish({ context, action, execute }) {
   }
 }
 
-module.exports = { denied, succeeded, failed, finish };
+module.exports = { denied, approvalDenied, succeeded, failed, finish };

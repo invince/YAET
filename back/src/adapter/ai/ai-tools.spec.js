@@ -131,12 +131,14 @@ test('ai: a rejected queue approval denies before the handler runs', async () =>
 
     assert.equal(asked, 1);
     assert.equal(res.ok, false);
-    assert.equal(res.code, 'POLICY_DENIED');
+    // The queue's rejection is an approval refusal, not a policy refusal.
+    assert.equal(res.code, 'APPROVAL_DENIED');
     assert.equal(res.policyId, 'ask-dangerous-command');
 
-    // Deny stops at the decision line: no result, no handler.
+    // Deny stops before the handler, but the trail records who refused.
     const entries = fs.readFileSync(process.env.YAET_AUDIT_LOG_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision']);
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'approval']);
+    assert.equal(entries[2].decision, 'denied');
   } finally {
     if (prevLog === undefined) delete process.env.YAET_AUDIT_LOG_PATH; else process.env.YAET_AUDIT_LOG_PATH = prevLog;
     if (prevDisable === undefined) delete process.env.YAET_AUDIT_LOG_DISABLE; else process.env.YAET_AUDIT_LOG_DISABLE = prevDisable;

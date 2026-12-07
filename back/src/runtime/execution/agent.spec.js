@@ -99,7 +99,7 @@ describe('execution: AgentExecution', () => {
     assert.deepEqual(readEntries().map((e) => e.phase), ['ingress', 'decision']);
   });
 
-  it('ask with approval passes executes once and writes three entries', async () => {
+  it('ask with approval passes executes once and writes four entries', async () => {
     const action = normalizeAction({ tool: 'local_execute', args: { command: 'ls' } });
     const context = agentContext('acp', { command: 'ls' });
     context.rules = [{ id: 'ask-exec', decision: 'ask', reason: 'review', match: { verb: 'exec' } }];
@@ -115,7 +115,14 @@ describe('execution: AgentExecution', () => {
     assert.equal(calls, 1);
     assert.equal(approvals, 1);
     assert.deepEqual(res, { ok: true });
-    assert.deepEqual(readEntries().map((e) => e.phase), ['ingress', 'decision', 'result']);
+    // The approval row is what makes "a human said yes" auditable at all.
+    const entries = readEntries();
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'approval', 'result']);
+    const approval = entries.find((e) => e.phase === 'approval');
+    assert.equal(approval.decision, 'granted');
+    assert.equal(approval.policyId, 'ask-exec');
+    assert.equal(approval.tool, 'local_execute');
+    assert.equal(approval.requestId, entries[0].requestId, 'the approval row joins the same execution');
   });
 
   it('ask without an approval channel fails closed', async () => {
@@ -131,8 +138,13 @@ describe('execution: AgentExecution', () => {
     });
     assert.equal(called, false);
     assert.equal(res.ok, false);
-    assert.equal(res.code, 'POLICY_DENIED');
+    // Policy said "ask"; nobody could answer. That is an approval refusal, not a
+    // policy refusal — the agent's remediation differs.
+    assert.equal(res.code, 'APPROVAL_DENIED');
     assert.equal(res.policyId, 'ask-exec');
+    const approval = readEntries().find((e) => e.phase === 'approval');
+    assert.equal(approval.decision, 'denied');
+    assert.equal(approval.via, 'headless');
   });
 
   it('headless ask runs only with headless:"allow" AND acknowledgeRisk', async () => {
@@ -198,6 +210,51 @@ describe('execution: AgentExecution', () => {
     assert.equal(called, false);
     assert.equal(res.ok, false);
     assert.equal(res.policyId, 'ask-exec');
+    assert.equal(res.code, 'APPROVAL_DENIED', 'a human refusal must not read as POLICY_DENIED');
+    const entries = readEntries();
+    assert.deepEqual(entries.map((e) => e.phase), ['ingress', 'decision', 'approval']);
+    assert.equal(entries[2].decision, 'denied');
+    assert.equal(entries[2].policyId, 'ask-exec');
+  });
+
+  it('distinguishes expired and cancelled approvals from a denial', async () => {
+    const cases = [
+      [{ approved: false, reason: 'expired' }, 'APPROVAL_EXPIRED', 'expired'],
+      [{ approved: false, reason: 'cancelled' }, 'APPROVAL_CANCELLED', 'cancelled'],
+      // An unknown reason must not invent a code: fall back to denied.
+      [{ approved: false, reason: 'bored' }, 'APPROVAL_DENIED', 'denied'],
+    ];
+    for (const [answer, code, decision] of cases) {
+      const context = agentContext('acp', { command: 'ls' });
+      context.rules = [{ id: 'ask-exec', decision: 'ask', reason: 'review', match: { verb: 'exec' } }];
+      context.approval = async () => answer;
+      const res = await agentExecution.run({
+        action: normalizeAction({ tool: 'local_execute', args: { command: 'ls' } }),
+        args: { command: 'ls' },
+        context,
+        execute: async () => ({ ok: true }),
+      });
+      assert.equal(res.code, code, `answer ${JSON.stringify(answer)}`);
+      // Same file for all three iterations: read the row this run just wrote.
+      const approvals = readEntries().filter((e) => e.phase === 'approval');
+      assert.equal(approvals.at(-1).decision, decision, `answer ${JSON.stringify(answer)}`);
+    }
+  });
+
+  it('a throwing approval channel fails closed as cancelled', async () => {
+    const context = agentContext('acp', { command: 'ls' });
+    context.rules = [{ id: 'ask-exec', decision: 'ask', reason: 'review', match: { verb: 'exec' } }];
+    context.approval = async () => { throw new Error('ipc gone'); };
+    let called = false;
+    const res = await agentExecution.run({
+      action: normalizeAction({ tool: 'local_execute', args: { command: 'ls' } }),
+      args: { command: 'ls' },
+      context,
+      execute: async () => { called = true; return {}; },
+    });
+    assert.equal(called, false);
+    assert.equal(res.code, 'APPROVAL_CANCELLED');
+    assert.equal(readEntries().filter((e) => e.phase === 'approval').at(-1).decision, 'cancelled');
   });
 
   it('rethrows execute errors after writing a failed result', async () => {
