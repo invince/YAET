@@ -412,6 +412,46 @@ test('filters secrets by the manifest secretTypes in the main process', async (t
   assert.equal(result.forbidden, null);
 });
 
+test('removes both the handler and the listener of a channel on exit', async (t) => {
+  const sandbox = makeSandbox();
+  const manifest = baseManifest({
+    id: 'rt-both-kinds',
+    ipc: { invoke: ['both.kinds'], send: [], on: ['both.kinds'] },
+  });
+  writeExternalPlugin(sandbox, manifest, `
+const { ipcMain } = require('electron');
+
+module.exports = {
+  createRoutes() {
+    ipcMain.handle('both.kinds', async () => 'handled');
+    ipcMain.on('both.kinds', () => {});
+  },
+};
+`);
+
+  const log = makeLog();
+  const ipc = makeFakeIpc();
+  process.env[RUNTIME_FLAG] = 'process';
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  pm.discover();
+  t.after(async () => {
+    for (const [, plugin] of pm.plugins) {
+      if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
+    }
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+    delete process.env[RUNTIME_FLAG];
+  });
+
+  const started = pm.plugins.get('rt-both-kinds');
+  await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+  await waitFor(() => ipc.handlers.has('both.kinds') && ipc.listenerCount('both.kinds') === 1);
+
+  started.runtime.transport.kill('SIGKILL');
+  await waitFor(() => started.loaded === false);
+  await waitFor(() => !ipc.handlers.has('both.kinds'));
+  await waitFor(() => ipc.listenerCount('both.kinds') === 0);
+});
+
 test('accepts an on-listener for a channel declared under ipc.send', async (t) => {
   const sandbox = makeSandbox();
   // docker-terminal does exactly this: the renderer *sends* the channel, the

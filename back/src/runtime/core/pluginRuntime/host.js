@@ -72,7 +72,7 @@ class PluginRuntimeHost {
 
     this.plugin = null;
     this.transport = null;
-    this._channels = new Map(); // channel -> 'handle' | 'on'
+    this._channels = new Map(); // channel -> Set<'handle' | 'on'>
     this._pending = new Map(); // call id -> {resolve, reject}
     this._nextId = 0;
     this._expressBridge = null;
@@ -379,11 +379,17 @@ class PluginRuntimeHost {
         case 'platform.get':
           return reply(true, platformSnapshot());
 
-        default:
+        default: {
+          const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+          this.log.warn(
+            `[pluginRuntime] ${pluginId} requested unknown capability '${msg.cap}' `
+            + '(PLUGIN_CAPABILITY_UNKNOWN)',
+          );
           return reply(false, undefined, {
             code: 'PLUGIN_CAPABILITY_UNKNOWN',
             message: `Unknown plugin capability: ${msg.cap}`,
           });
+        }
       }
     } catch (err) {
       return reply(false, undefined, {
@@ -503,7 +509,12 @@ class PluginRuntimeHost {
           });
         });
       }
-      this._channels.set(channel, kind);
+      // A channel can be used both ways (handle + on). Keying by channel alone
+      // dropped one of the two, so cleanup left a handler pointing at a dead
+      // child after the plugin exited.
+      const kinds = this._channels.get(channel) || new Set();
+      kinds.add(kind);
+      this._channels.set(channel, kinds);
       this._replyRegister(id, true);
     } catch (err) {
       this._replyRegister(id, false, {
@@ -680,10 +691,10 @@ class PluginRuntimeHost {
 
   _cleanupChannels() {
     if (this.ipcMain) {
-      for (const [channel, kind] of this._channels) {
+      for (const [channel, kinds] of this._channels) {
         try {
-          if (kind === 'handle') this.ipcMain.removeHandler(channel);
-          else this.ipcMain.removeAllListeners(channel);
+          if (kinds.has('handle')) this.ipcMain.removeHandler(channel);
+          if (kinds.has('on')) this.ipcMain.removeAllListeners(channel);
         } catch {}
       }
     }
