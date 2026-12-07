@@ -95,10 +95,32 @@ work — they are timing bugs waiting for a deterministic wait:
 |---|---|---|
 | Startup | Dev-mode menu visibility | Needs `ng serve`; CI runs the built bundle |
 | Settings | `CUSTOM` terminal exec path | Not offered by the UI, would test a path a user cannot reach |
-| Profiles | Every profile type beyond SSH (Telnet/WinRM/VNC/RDP/SCP/FTP/Samba) | Form flow is identical; the protocol side is covered by the container suite |
+| Profiles | ~~Every profile type beyond SSH~~ | Superseded by §6: Telnet/SCP/FTP/WinRM and the external plugins now have GUI e2e; SFTP list, Samba list and Serial are still `test.fixme` |
 | Profiles | Edit → type change, group assignment | Low value, verbose UI steps |
 | UI | Drag & drop across split panes | Drag automation is brittle in Playwright-Electron |
 | Secrets | Dropdown refresh after quick-add | Product gap (`afterClosed()` not subscribed), not a test gap |
 | Cloud | Real upload/download | Needs a reachable git remote + credentials |
 | Remote desktop | RDP with NLA (CredSSP) | xrdp 0.9.21 offers TLS only; the container logs in over TLS with real PAM |
 | SSH tab | Terminal against the containerised sshd (#284) | Queued — `_17` did the same for VNC/RDP first |
+
+## 6. Profile types and external plugins (container-backed, gated)
+
+Each spec skips cleanly when its gate is unset, so a bare checkout stays green.
+
+| Spec | Gate | Covers |
+|---|---|---|
+| `_21_webdav_plugin.spec.ts` | wsgidav in `/home/invince/.venvs/agent` | external WebDAV plugin: profile form inside the plugin frame, real listing, failed listing on bad auth |
+| `_22_s3_plugin.spec.ts` | moto+boto3 in the same venv | external S3 plugin: real bucket listing, missing-bucket failure |
+| `_23_spice_plugin.spec.ts` | — (`test.fixme`) | blocked: the external-plugin session frame renders nothing at all (blank tab) |
+| `_24_telnet_tab.spec.ts` | `YAET_E2E_TELNET_CONTAINER=1` | telnet login + shell, refused port shows an error |
+| `_25_sftp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SFTP failed-listing path; **list case is `fixme`** |
+| `_26_scp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SCP listing + failed-listing path |
+| `_27_ftp_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | FTP listing (passive range published on loopback) |
+| `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | **`fixme`**: seed into the root-owned `ro` share never lands |
+| `_29_serial_terminal.spec.ts` | `YAET_E2E_SERIAL=1` | **`fixme`**: pty master marker never reaches xterm |
+| `_30_winrm_terminal.spec.ts` | — | negative only: no WinRM server on a Linux dev box; failure must be visible |
+
+Servers come from `test/integration/docker-compose.yml` + the `.e2e.yml` overlay, which
+publishes `sshd 2222`, `ftp 2021` + passive `30000-30010`, `samba 1445`, `telnetd 2323`.
+**Recreate the containers after editing the overlay** (`up -d --force-recreate`): port
+mappings are only applied at container creation.

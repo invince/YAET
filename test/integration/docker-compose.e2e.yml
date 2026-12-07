@@ -15,6 +15,20 @@ services:
     ports:
       - "127.0.0.1:2222:22"
 
+  ftp:
+    ports:
+      - "127.0.0.1:2021:21"
+      # proftpd PassivePorts 30000-30010 — without this the data channel never opens
+      - "127.0.0.1:30000-30010:30000-30010"
+
+  samba:
+    ports:
+      - "127.0.0.1:1445:445"
+
+  telnetd:
+    ports:
+      - "127.0.0.1:2323:23"
+
   vnc:
     ports:
       - "127.0.0.1:15900:5900"
