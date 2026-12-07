@@ -16,6 +16,12 @@
 # the integration specs never touch keytar or the patched modules.
 FROM node:22-slim
 
+# The settings-sync suite (#303) drives the production CloudService, which
+# shells out to `git`; the spec also clones the remote to inspect the commit.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /deps
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
@@ -29,4 +35,5 @@ CMD ["node", "--test", "--test-reporter=spec", \
      "test/integration/telnet/telnet.connector.integration.spec.js", \
      "test/integration/files/fileExplorer.integration.spec.js", \
      "test/integration/vnc/vnc.desktop.integration.spec.js", \
-     "test/integration/rdp/rdp.proxy.integration.spec.js"]
+     "test/integration/rdp/rdp.proxy.integration.spec.js", \
+     "test/integration/cloud/cloudSync.integration.spec.js"]

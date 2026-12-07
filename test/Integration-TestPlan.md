@@ -11,8 +11,8 @@ or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (tha
 on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
 the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
 
-Total today: **75 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP), all green in
-`npm run test:integration:docker`. The file-explorer suite injects the production explorer through
+Total today: **76 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP · 1 settings
+sync), all green in `npm run test:integration:docker`. The file-explorer suite injects the production explorer through
 the tools' supported `getExplorer` seam instead of passing manual credentials to the agent surface
 (which refuses them with `MANUAL_CREDENTIALS_FORBIDDEN`); it is coverage again, not a red block.
 The UI half of the same servers lives in
@@ -108,7 +108,21 @@ proxy → real xrdp, asserting the real self-signed chain and a valid X.224 resp
 and would close the "is our TLS client compatible with xrdp, not just with node:tls" question.
 Not done yet; the renderer-side login (ironrdp-wasm) stays e2e-only by construction.
 
-## 5. Cross-cutting invariants (must hold for every suite)
+## 5. Settings sync — real Git remote (`test/integration/cloud/`)
+
+Grounding: the remote is a bare repository served by `git-http-backend` over smart
+HTTP with Basic auth (`docker-compose.cloud.yml`), and the spec inspects the pushed
+commit with a real `git clone`. Two isolated `YAET_HOME` directories run in separate
+processes because `APP_CONFIG_PATH` is fixed at require time.
+
+- [x] Upload from an isolated `YAET_HOME`: encrypted `settings.json`, `profiles.json` and `secrets.json` reach the remote and are committed (`Sync JSON files`)
+- [x] The remote commit contains exactly the selected files, byte-identical to the upload, and `secrets.json` is ciphertext (the plaintext password is absent)
+- [x] Download into a **second, clean** `YAET_HOME`: every file is restored byte-identically and decrypts to the original fixture
+- [x] A wrong password fails the sync and the error is masked (the password never appears in the response)
+
+Form validation and the native save dialog stay in E2E/manual ([`TestPlanManual.md`](../TestPlanManual.md) §7).
+
+## 6. Cross-cutting invariants (must hold for every suite)
 
 - [x] The test container mounts the repo read-only: `touch /src/x` → `Read-only file system`
 - [x] `YAET_HOME=/tmp/yaet` and `/tmp` is tmpfs — the real `~/.yaet` is unreachable (`mtime` unchanged after a full run)
