@@ -163,7 +163,7 @@ All connection types are plugins. Each plugin provides:
 | `scp-file-explorer` | FILE_EXPLORER | SCP_FILE_EXPLORER | ssh2 SFTP |
 | `sftp-file-explorer` | FILE_EXPLORER | SFTP_FILE_EXPLORER | ssh2 SFTP |
 | `ftp-file-explorer` | FILE_EXPLORER | FTP_FILE_EXPLORER | basic-ftp |
-| `samba-file-explorer` | FILE_EXPLORER | SAMBA_FILE_EXPLORER | v9u-smb2 |
+| `samba-file-explorer` | FILE_EXPLORER | SAMBA_FILE_EXPLORER | @winlinux/smb2 |
 | `vnc-remote-desktop` | REMOTE_DESKTOP | VNC_REMOTE_DESKTOP | WebSocket proxy |
 | `rdp-remote-desktop` | REMOTE_DESKTOP | RDP_REMOTE_DESKTOP | `rdp.proxy.js` TCP/TLS→WS bridge + `ironrdp-wasm` client in the renderer |
 

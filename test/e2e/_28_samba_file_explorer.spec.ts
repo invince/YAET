@@ -107,18 +107,9 @@ test.describe('28. Samba file explorer against the containerized samba', () => {
     await mainWindow.waitForTimeout(500);
   });
 
-  // FIXME(#306): product limitation, not a fixture bug. Verified on this machine:
-  //   * the seed DOES land (/data/smb/ro/e2e-*.txt exists, 644)
-  //   * `smbclient -L localhost -U tester%tester` inside the container lists the
-  //     shares and accepts the harness credentials
-  //   * the bundled client (v9u-smb2) cannot authenticate: without
-  //     --openssl-legacy-provider Node 22 refuses MD4 ("digital envelope routines
-  //     ::unsupported"); with the flag it reaches session setup and Samba answers
-  //     STATUS_INVALID_PARAMETER (v9u-smb2 only speaks NTLMv1, modern Samba
-  //     rejects it). The failure is swallowed and the pane shows "No files found."
-  // Fixing this needs a client upgrade or a deliberate security tradeoff
-  // (process-wide legacy OpenSSL provider), so it stays out of an e2e commit.
-  test.fixme('lists the seeded file through the Samba explorer over the containerized samba', async ({mainWindow}) => {
+  // The client is @winlinux/smb2 (SMB 2/3 + NTLMv2), so this speaks to a stock
+  // modern Samba: no legacy OpenSSL provider and no `ntlm auth = yes` needed.
+  test('lists the seeded file through the Samba explorer over the containerized samba', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
     const marker = crypto.randomBytes(6).toString('hex');
     const fileName = `e2e-${marker}.txt`;

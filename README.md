@@ -525,7 +525,7 @@ Application logs can be found at:
 - **Frontend**: Angular 22, Angular Material
 - **Desktop**: Electron 42
 - **Terminal**: xterm.js
-- **File Transfer**: ssh2 (SFTP), basic-ftp (FTP), v9u-smb2 (SMB)
+- **File Transfer**: ssh2 (SFTP), basic-ftp (FTP), @winlinux/smb2 (SMB)
 - **Remote Desktop**: @novnc/novnc (VNC)
 - **AI Integration**: OpenAI-compatible API, built-in function calling (36 tools)
 - **Protocols**: MCP (Model Context Protocol), ACP (Agent Communication Protocol)

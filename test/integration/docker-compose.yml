@@ -160,7 +160,7 @@ services:
       - YAET_IT_SMB_USER=tester
       - YAET_IT_SMB_PASSWORD=tester
       - YAET_IT_SMB_DOMAIN=WORKGROUP
-      # raw value is \\samba\rw (v9u-smb2 expects the \\host\share form)
+      # SHARE_PATH form is <host>/<share>; the backend also accepts \\host\share
       - YAET_IT_SMB_SHARE=\\samba\rw
       - YAET_IT_SMB_RO_SHARE=\\samba\ro
       - YAET_IT_TELNET_HOST=telnetd
@@ -173,8 +173,6 @@ services:
       # manual host/username/password is test-only; the production path is a
       # YAET profile (see credentialResolver.PLAINTEXT_PASSWORD_ENV)
       - YAET_MCP_ALLOW_PLAINTEXT=1
-      # v9u-smb2 -> ntlm2 uses MD4, which OpenSSL 3 disables by default
-      - NODE_OPTIONS=--openssl-legacy-provider
 
 volumes:
   ssh-keys:

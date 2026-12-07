@@ -4,7 +4,7 @@
  * Shared logic lives in src-electron/utils/fileExplorerBackendFactory.js.
  * Migrated from src-electron/adapter/ipc/file-explorer/sambaHandler.js
  */
-const { SambaFileExplorer } = require('./samba');
+const { SambaFileExplorer, splitShareLocation } = require('./samba');
 const { registerFileExplorerBackend } = require('../../../back/src/host/electron/utils/fileExplorerBackendFactory');
 
 function fixPath(pathParam) {
@@ -22,9 +22,10 @@ function sambaConfigResolver(connProfile, { secretId, secretRepo }) {
     password: connProfile.password || '',
     port: connProfile.port || 445,
   };
-  // Set host for proxy support
-  const shareParts = (connProfile.share || '').split('/');
-  config.host = shareParts[0] || '';
+  // The form has no separate host field: SHARE_PATH carries `<host>/<share>`.
+  // Keep the raw value (SambaFileExplorer normalizes it) but expose the host
+  // separately so proxy connections dial the server, not the share.
+  config.host = splitShareLocation(connProfile.share, connProfile.host).host;
   const sid = secretId || connProfile.secretId;
   if ((connProfile.authType === 'secret' || connProfile.authType === 'SECRET' || secretId) && sid) {
     const secrets = typeof secretRepo === 'function' ? secretRepo() : secretRepo;
@@ -60,7 +61,7 @@ function createRoutes(context) {
     ipcChannel: 'session.fe.samba.register',
     ExplorerClass: SambaFileExplorer,
     defaultPort: 445,
-    sockHost: (cfg) => cfg.share,
+    sockHost: (cfg) => cfg.host,
     configResolver: sambaConfigResolver,
     supportsSearch: false,
     fixPath,

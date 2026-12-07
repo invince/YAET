@@ -137,7 +137,7 @@ Fixed throw-away accounts live in the compose file (`tester`/`tester`) and in th
 
 - `test/integration/<protocol-or-area>/<subject>.integration.spec.js`
 - One `describe` per protocol, one `it` per behaviour; case names say **what is being proven**, not which function is called.
-- Known protocol quirks (FTP passive ports, SMB path separators, `v9u-smb2`'s 64 KiB read limit) belong in a comment at the top of the spec, so the next reader does not "fix" them.
+- Known protocol quirks (FTP passive ports, SMB path separators and share-relative paths) belong in a comment at the top of the spec, so the next reader does not "fix" them.
 
 ---
 

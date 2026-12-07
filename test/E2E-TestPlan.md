@@ -116,7 +116,7 @@ Each spec skips cleanly when its gate is unset, so a bare checkout stays green.
 | `_25_sftp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SFTP real listing + failed-listing path |
 | `_26_scp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SCP listing + failed-listing path |
 | `_27_ftp_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | FTP listing (passive range published on loopback) |
-| `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | **`fixme`**: the bundled client (`v9u-smb2`) cannot authenticate against modern Samba — MD4 blocked by OpenSSL 3, and NTLMv1 rejected (`STATUS_INVALID_PARAMETER`); needs a client upgrade or a deliberate legacy-OpenSSL tradeoff |
+| `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | lists the seeded file over the containerized Samba (client is `@winlinux/smb2`: SMB 2/3 + NTLMv2) |
 | `_29_serial_terminal.spec.ts` | `YAET_E2E_SERIAL=1` | **`fixme`**: pty master marker never reaches xterm |
 | `_30_winrm_terminal.spec.ts` | — | negative only: no WinRM server on a Linux dev box; failure must be visible |
 

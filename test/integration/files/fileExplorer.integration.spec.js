@@ -16,8 +16,9 @@
  * - FTP: passive data ports are the fixed 30000-30010 range; paths are chrooted
  *   to the user's home, and rename/delete concatenate the parent path, so the
  *   adapter always passes a trailing slash.
- * - SMB: paths are share-relative and use `path.join` server-side; the explorer
- *   strips the leading `/`. The share string must keep the `\\host\share` form.
+ * - SMB: paths are share-relative and use `path.join` server-side. SHARE_PATH is
+ *   `<host>/<share>` (or `\\host\share`); the backend splits it into a server and
+ *   a share before connecting.
  * - FTP/SMB have no chmod or stat tool: permissions/metadata are asserted via
  *   the list entry (size/mtime) and chmod is SFTP-only by design.
  */
@@ -270,7 +271,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Real servers drop connections under burst churn (one fresh connection per
 // tool call). These are transport failures, not YAET contract failures:
 // SFTP returns {ok:false, code:'READ_FAILED', hint:'Unexpected end event'},
-// v9u-smb2 throws STATUS_PENDING, FTP resets the control socket. The spec
+// SMB can throw a pending-status error, FTP resets the control socket. The spec
 // retries them only because every test asserts the server-side filesystem
 // afterward, so an idempotent re-run cannot hide a wrong result.
 const TRANSIENT = /(STATUS_PENDING|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ETIMEDOUT|Unexpected end event|No response from server|Channel open failure|client is closed|Connection lost)/i;
@@ -319,8 +320,7 @@ function smbAdapter(profileId, name, serverBase) {
   });
   const dir = (p) => path.posix.dirname(p);
   const base = (p) => path.posix.basename(p);
-  // SMB paths are share-relative: the explorer passes them straight to
-  // v9u-smb2, so a leading '/' is an invalid parameter (STATUS_INVALID_PARAMETER).
+  // SMB paths are share-relative; strip a leading '/' the same way the UI does.
   const smbPath = (p) => String(p == null ? '' : p).replace(/^\/+/, '');
   return {
     name,
@@ -589,11 +589,9 @@ function runSuite(makeAdapter) {
     });
 
     it('large reads are capped and report the real total', async () => {
-      // SMB: v9u-smb2 answers a >64 KiB read with STATUS_PENDING (unfinished
-      // request) and the read fails, so the SMB file stays under one read.
-      // FTP/SFTP use 300 KiB to cross the 64 KiB MCP capture cap.
-      const size = a.name.startsWith('smb') ? 48 * 1024 : 300 * 1024;
-      const cap = a.name.startsWith('smb') ? 32 * 1024 : 256 * 1024;
+      // 300 KiB crosses the 64 KiB MCP capture cap so paging is exercised.
+      const size = 300 * 1024;
+      const cap = 256 * 1024;
       // ASCII so byte length === string length while paging.
       const line = '0123456789abcdef\n';
       const big = Buffer.from(line.repeat(Math.ceil(size / line.length)).slice(0, size), 'utf8');

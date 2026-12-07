@@ -1,27 +1,142 @@
 const path = require('path');
-const SMB2 = require('v9u-smb2');
 const { FileExplorerRuntimeApi } = require('../../../back/src/runtime/interfaces/fileExplorerRuntimeApi');
 
 /**
- * The profile form has no host field: SHARE_PATH carries `<host>/<share>`.
- * Every caller (UI registration, AI tools, bulk download) hands us that raw
- * string, so split it here - otherwise SMB2 is asked for a share literally named
- * "127.0.0.1/ro" and the explorer just shows an empty folder.
+ * Split the profile's SHARE_PATH into the server and the share name.
+ *
+ * The profile form has no separate host field: SHARE_PATH carries
+ * `<host>/<share>` (or a UNC `\\host\share`). Older configs may also carry the
+ * host on its own field with a bare share name, so accept all three.
  */
+function splitShareLocation(sharePath, fallbackHost) {
+  const raw = String(sharePath || '').trim();
+  let host = fallbackHost || '';
+  let share = raw;
+
+  const unc = raw.match(/^\\\\+([^\\]+)\\+?(.*)$/) || raw.match(/^\/\/([^/]+)\/?(.*)$/);
+  if (unc) {
+    host = unc[1] || host;
+    share = unc[2] || '';
+  } else if (raw.includes('/')) {
+    const parts = raw.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      host = host || parts[0];
+      share = parts.slice(1).join('/');
+    } else {
+      share = parts[0] || '';
+    }
+  }
+  return { host, share: share.replace(/^\\+/, '').replace(/\\+$/, '') };
+}
+
 function normalizeSambaConfig(config) {
   const out = { ...(config || {}) };
-  const share = String(out.share || '');
-  // v9u-smb2 parses the UNC string itself (`\\host\share`) and ignores
-  // opt.host, so the value handed to it MUST be UNC - a bare "ro" throws
-  // "the share is not valid", and "host/ro" parses to ip "host/ro".
-  if (!share.includes('\\')) {
-    const parts = share.split('/').filter(Boolean);
-    // "host/share" -> host from the field, "share" alone -> the configured host.
-    const host = out.host || (parts.length > 1 ? parts[0] : '');
-    const shareName = parts.length > 1 ? parts[parts.length - 1] : parts[0] || '';
-    if (host && shareName) out.share = `\\\\${host}\\${shareName}`;
-  }
+  const { host, share } = splitShareLocation(out.share, out.host);
+  out.host = host;
+  out.share = share;
+  if (!out.domain) out.domain = 'WORKGROUP';
   return out;
+}
+
+/** Relative path inside the share, in the forward-slash form the client wants. */
+function toRelative(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+}
+
+// @winlinux/smb2 and @winlinux/auth are ESM-only. The plugin backend is
+// CommonJS, so load them lazily through dynamic import (once per process).
+let smbModules;
+function loadSmbModules() {
+  if (!smbModules) {
+    smbModules = Promise.all([import('@winlinux/smb2'), import('@winlinux/auth')])
+      .then(([smb, auth]) => ({ connect: smb.connect, createAuthProvider: auth.createAuthProvider }));
+  }
+  return smbModules;
+}
+
+/**
+ * Adapt one SMBSession to the small client surface the explorer methods use.
+ * The session is bound to a single share; every path is relative to it.
+ */
+function bindShare(session, share) {
+  async function removeDirectory(dir) {
+    const target = toRelative(dir);
+    let entries;
+    try {
+      entries = await session.list(share, target);
+    } catch (error) {
+      if (error && (error.name === 'SmbNotFoundError' || error.code === 'ENOENT')) {
+        throw new Error('Folder does not exist');
+      }
+      throw error;
+    }
+    for (const entry of entries) {
+      const child = target ? `${target}/${entry.name}` : entry.name;
+      if (entry.isDirectory) await removeDirectory(child);
+      else await session.deleteFile(share, child);
+    }
+    await session.deleteDirectory(share, target);
+  }
+
+  return {
+    async readdir(dir, opts) {
+      const entries = await session.list(share, toRelative(dir));
+      const mapped = entries.map(e => ({
+        name: e.name,
+        isDirectory: () => e.isDirectory,
+        size: Number(e.sizeBytes),
+        mtime: e.mtime,
+      }));
+      return opts && opts.stats ? mapped : mapped.map(e => e.name);
+    },
+    readFile(file) {
+      return session.readFile(share, toRelative(file));
+    },
+    writeFile(file, data) {
+      return session.writeFile(share, toRelative(file), data);
+    },
+    async mkdir(dir, recursive) {
+      const target = toRelative(dir);
+      if (!recursive) return session.mkdir(share, target);
+      let current = '';
+      for (const segment of target.split('/').filter(Boolean)) {
+        current = current ? `${current}/${segment}` : segment;
+        try {
+          await session.mkdir(share, current);
+        } catch (error) {
+          // mkdir is not "create if missing": an existing directory is fine.
+          try {
+            const stat = await session.stat(share, current);
+            if (stat.isDirectory) continue;
+          } catch { /* fall through to the original error */ }
+          throw error;
+        }
+      }
+    },
+    async exists(target) {
+      try {
+        await session.stat(share, toRelative(target));
+        return true;
+      } catch (error) {
+        if (error && (error.name === 'SmbNotFoundError' || error.code === 'ENOENT')) return false;
+        throw error;
+      }
+    },
+    unlink(file) {
+      return session.deleteFile(share, toRelative(file));
+    },
+    rmdir(dir) {
+      // Recursive on purpose: the explorer's "delete folder" removes the whole
+      // tree, matching the old patched client.
+      return removeDirectory(dir);
+    },
+    rename(from, to) {
+      return session.rename(share, toRelative(from), toRelative(to));
+    },
+    disconnect() {
+      return session.close();
+    },
+  };
 }
 
 class SambaFileExplorer extends FileExplorerRuntimeApi {
@@ -40,13 +155,26 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
   }
 
   async _withSamba(callback) {
-    const config = { ...this.config };
-    if (!config.domain) config.domain = 'WORKGROUP';
-    const smbClient = new SMB2(config);
+    const { connect, createAuthProvider } = await loadSmbModules();
+    const { host, share } = this.config;
+    if (!host || !share) {
+      throw new Error('Samba connection needs a host and a share (fill SHARE_PATH as <host>/<share>)');
+    }
+    const session = await connect({
+      host,
+      port: this.config.port || 445,
+      authProvider: createAuthProvider('ntlm'),
+      credentials: {
+        username: this.config.username || '',
+        password: this.config.password || '',
+        domain: this.config.domain || 'WORKGROUP',
+      },
+    });
+    const smbClient = bindShare(session, share);
     try {
       return await callback(smbClient);
     } finally {
-      smbClient.disconnect();
+      await smbClient.disconnect();
     }
   }
 
@@ -69,8 +197,8 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
     await smbClient.mkdir(targetDir, true);
     const items = await smbClient.readdir(sourceDir, { stats: true });
     for (const item of items) {
-      const src = path.join(sourceDir, item.name);
-      const dst = path.join(targetDir, item.name);
+      const src = path.posix.join(sourceDir, item.name);
+      const dst = path.posix.join(targetDir, item.name);
       if (item.isDirectory()) {
         await this._copyDirectory(smbClient, src, dst);
       } else {
@@ -82,12 +210,12 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
 
   async _avoidDuplicateName(smbClient, targetFilePathOg) {
     let fp = targetFilePathOg;
-    const dir = path.dirname(fp);
-    const ext = path.extname(fp);
-    const base = path.basename(fp, ext);
+    const dir = path.posix.dirname(fp);
+    const ext = path.posix.extname(fp);
+    const base = path.posix.basename(fp, ext);
     let idx = 1;
     while (await smbClient.exists(fp)) {
-      fp = dir === '.' ? `${base}_${idx}${ext}` : path.join(dir, `${base}_${idx}${ext}`);
+      fp = dir === '.' ? `${base}_${idx}${ext}` : path.posix.join(dir, `${base}_${idx}${ext}`);
       idx++;
     }
     return fp;
@@ -119,7 +247,7 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
     pathParam = this._fixPath(pathParam);
     return this._withSamba(async (smbClient) => {
       for (const item of items) {
-        const abs = path.join(pathParam, item.name);
+        const abs = path.posix.join(pathParam, item.name);
         if (item.type === 'folder') {
           await smbClient.rmdir(abs);
         } else {
@@ -133,7 +261,7 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
   async renameFile(pathParam, name, newName) {
     pathParam = this._fixPath(pathParam);
     return this._withSamba(async (smbClient) => {
-      await smbClient.rename(path.join(pathParam, name), path.join(pathParam, newName));
+      await smbClient.rename(path.posix.join(pathParam, name), path.posix.join(pathParam, newName));
       return { files: await this._list(smbClient, pathParam) };
     });
   }
@@ -143,8 +271,8 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
     targetPath = this._fixPath(targetPath);
     return this._withSamba(async (smbClient) => {
       for (const name of names) {
-        const srcPath = path.join(pathParam, name);
-        const dstPath = await this._avoidDuplicateName(smbClient, path.join(targetPath, name));
+        const srcPath = path.posix.join(pathParam, name);
+        const dstPath = await this._avoidDuplicateName(smbClient, path.posix.join(targetPath, name));
         let srcIsDir = false;
         try {
           const stat = await smbClient.readdir(srcPath, { stats: true });
@@ -166,8 +294,8 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
     targetPath = this._fixPath(targetPath);
     return this._withSamba(async (smbClient) => {
       for (const name of names) {
-        const srcPath = path.join(pathParam, name);
-        const dstPath = await this._avoidDuplicateName(smbClient, path.join(targetPath, name));
+        const srcPath = path.posix.join(pathParam, name);
+        const dstPath = await this._avoidDuplicateName(smbClient, path.posix.join(targetPath, name));
         try {
           await smbClient.rename(srcPath, dstPath);
         } catch {
@@ -183,7 +311,7 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
   async createFolder(pathParam, name) {
     pathParam = this._fixPath(pathParam);
     return this._withSamba(async (smbClient) => {
-      const newPath = path.join(pathParam, name);
+      const newPath = path.posix.join(pathParam, name);
       const exists = await smbClient.exists(newPath);
       if (exists) {
         return { error: { code: 416, message: 'folder already exists' } };
@@ -222,4 +350,4 @@ class SambaFileExplorer extends FileExplorerRuntimeApi {
   }
 }
 
-module.exports = { SambaFileExplorer };
+module.exports = { SambaFileExplorer, splitShareLocation };

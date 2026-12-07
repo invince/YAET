@@ -515,7 +515,7 @@ npm run build
 - **前端**：Angular 22、Angular Material
 - **桌面**：Electron 42
 - **终端**：xterm.js
-- **文件传输**：ssh2 (SFTP)、basic-ftp (FTP)、v9u-smb2 (SMB)
+- **文件传输**：ssh2 (SFTP)、basic-ftp (FTP)、@winlinux/smb2 (SMB)
 - **远程桌面**：@novnc/novnc (VNC)
 - **AI 集成**：OpenAI 兼容 API、函数调用（36 工具）
 - **协议**：MCP (Model Context Protocol)、ACP (Agent Communication Protocol)

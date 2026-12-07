@@ -145,6 +145,8 @@
     "@novnc/novnc": "1.6.0",
     "@types/lodash": "^4.17.13",
     "@types/novnc__novnc": "^1.5.0",
+    "@winlinux/auth": "^1.1.0",
+    "@winlinux/smb2": "^1.1.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-web-links": "^0.11.0",
@@ -182,12 +184,12 @@
     "telnet-client": "^2.2.2",
     "tslib": "^2.3.0",
     "uuid": "^14.0.1",
-    "v9u-smb2": "^1.0.6",
     "ws": "^8.21.3",
     "yazl": "^3.3.1",
     "zone.js": "~0.15.1"
   },
   "devDependencies": {
+    "@angular/build": "~22.3.0",
     "@angular/cli": "~22.3.0",
     "@angular/compiler-cli": "~22.3.2",
     "@playwright/test": "^1.65.0",
@@ -207,7 +209,6 @@
     "karma-jasmine-html-reporter": "~2.1.0",
     "rimraf": "^6.0.1",
     "typescript": "~6.0.3",
-    "wait-on": "^8.0.1",
-    "@angular/build": "~22.3.0"
+    "wait-on": "^8.0.1"
   }
 }
