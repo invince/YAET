@@ -53,7 +53,9 @@ function runtimeModulesRoot() {
  * @param {string} [opts.tmpRoot] - base for the per-plugin temp dir
  * @returns {{execArgv: string[], tmpDir: string, supported: boolean}}
  */
-function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [] }) {
+function planSandbox({
+  pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [], allowAddons = false,
+}) {
   const tmpDir = path.join(tmpRoot, 'yaet-plugins', pluginId);
   fs.mkdirSync(tmpDir, { recursive: true });
 
@@ -71,6 +73,28 @@ function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), 
   if (runtimeModules && runtimeModules !== projectModules) {
     execArgv.push(`--allow-fs-read=${runtimeModules}`);
   }
+
+  // Native addons are disabled outright under the permission model
+  // (`ERR_DLOPEN_DISABLED`). A plugin that declares a native dependency
+  // (`manifest.nativeDependencies`) gets `--allow-addons`; the host decides, the
+  // planner only encodes the decision. Node warns that this flag can undercut
+  // the model, which is why it is per-plugin and declared, never global.
+  if (allowAddons) execArgv.push('--allow-addons');
+
+  // `node-gyp-build` (used by serialport and every prebuild-based package) calls
+  // `fs.existsSync('/etc/alpine-release')` while resolving its binary. The
+  // permission model denies the read even when the file does not exist, so a
+  // native plugin dies inside its own loader with ERR_ACCESS_DENIED unless the
+  // probe path is readable. These two files are read-only distro markers.
+  for (const probe of ['/etc/alpine-release', '/etc/os-release']) {
+    execArgv.push(`--allow-fs-read=${probe}`);
+  }
+
+  // The host-key comparison rules are plain string matching on entries the child
+  // fetches over a capability. The child requires this one file (it is runtime
+  // code, not plugin code), so it must stay readable for every plugin.
+  const knownHostsMatch = path.join(__dirname, '..', '..', 'services', 'knownHostsMatch.js');
+  if (fs.existsSync(knownHostsMatch)) execArgv.push(`--allow-fs-read=${knownHostsMatch}`);
 
   // Bundled plugins are app code and import the app's own modules
   // (`back/src/runtime/interfaces/...`), which live outside both the plugin

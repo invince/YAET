@@ -14,6 +14,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { compare: verifyAgainst } = require('./knownHostsMatch');
 const crypto = require('crypto');
 const { getAppConfigPath } = require('./envConfig');
 
@@ -147,15 +148,9 @@ class KnownHostsService {
    * possible MITM) | 'UNKNOWN' (no entry for host, or new key type).
    */
   verify(host, port, keyType, base64) {
-    const token = hostToken(host, port);
-    const bare = String(host);
-    const candidates = this.entries().filter(
-      (e) => e.hosts.includes(token) || (Number(port) === 22 && e.hosts.includes(bare)),
-    );
-    if (candidates.length === 0) return 'UNKNOWN';
-    const sameType = candidates.filter((e) => e.keyType === keyType);
-    if (sameType.length === 0) return 'UNKNOWN';
-    return sameType.some((e) => e.base64 === base64) ? 'MATCH' : 'CHANGED';
+    // Rules live in knownHostsMatch so the plugin child (#311) can apply exactly
+    // the same comparison to entries it fetched over a capability.
+    return verifyAgainst(this.entries(), host, port, keyType, base64);
   }
 
   /**

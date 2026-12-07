@@ -257,6 +257,52 @@ function capabilityStub(name) {
   });
 }
 
+/**
+ * #311: pinned host keys live in main (it owns the file). The child gets a thin
+ * async proxy with the shape the connectors expect - `verify(host, port,
+ * keyType, base64)`, `add({...})`, `list()`, `filePath()` - each call a
+ * capability round-trip to the real `KnownHostsService`.
+ *
+ * Fail-closed: an unsupported method throws `CAPABILITY_NOT_IMPLEMENTED`
+ * instead of returning undefined, so a typo in a connector cannot silently turn
+ * "verify the key" into "trust anything".
+ */
+function createKnownHostsProxy() {
+  // ssh2's hostVerifier is synchronous - it cannot await a capability. So the
+  // child pulls the parsed entries once (and after every `add`) and then applies
+  // the host's own comparison rules locally. Until the first fetch lands,
+  // verify() answers UNKNOWN, which fails closed.
+  const { compare } = require('../../services/knownHostsMatch');
+  let entries = null;
+  let inflight = null;
+  const refresh = () => {
+    if (inflight) return inflight;
+    inflight = capRequest('knownHosts', 'entries', [])
+      .then((list) => { entries = Array.isArray(list) ? list : []; return entries; })
+      .catch(() => entries || [])
+      .finally(() => { inflight = null; });
+    return inflight;
+  };
+  refresh();
+
+  return {
+    verify(host, port, keyType, base64) {
+      if (entries === null) { refresh(); return 'UNKNOWN'; }
+      return compare(entries, host, port, keyType, base64);
+    },
+    async add(params) {
+      const result = await capRequest('knownHosts', 'add', [params]);
+      entries = null;
+      refresh();
+      return result;
+    },
+    /** Pull a fresh snapshot; awaitable, used right before a connect. */
+    refresh: () => refresh(),
+    list: () => capRequest('knownHosts', 'list', []),
+    filePath: () => capRequest('knownHosts', 'filePath', []),
+  };
+}
+
 async function fetchCapSafe(cap) {
   try {
     return await capRequest(cap);
@@ -327,7 +373,7 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     sessionRegistry,
     proxyService: capabilityStub('proxyService'),
     proxyTunnel: capabilityStub('proxyTunnel'),
-    knownHostsService: capabilityStub('knownHostsService'),
+    knownHostsService: createKnownHostsProxy(),
     expressApp,
     settings: () => settings,
     ipcMain: ipcShim,

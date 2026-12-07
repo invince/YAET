@@ -93,6 +93,15 @@ function createRoutes(context) {
 
       const secretRepo = resolveMaybe(context.secretService);
 
+      // #311: the pinned keys are verified synchronously inside the child, so the
+      // snapshot has to be fresh at connect time - the store may have changed
+      // since the plugin started (a key was approved, or another process wrote
+      // known_hosts). `refresh` is a no-op for an in-process service.
+      const knownHosts = resolveMaybe(context.knownHostsService);
+      if (knownHosts && typeof knownHosts.refresh === 'function') {
+        await knownHosts.refresh();
+      }
+
       await session.connect({
         ...data.config,
         proxy,

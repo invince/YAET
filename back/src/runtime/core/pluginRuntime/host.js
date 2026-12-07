@@ -46,6 +46,7 @@ class PluginRuntimeHost {
    * @param {Function} [deps.getWebContents] - () => webContents-like ({send})
    * @param {object|Function} [deps.terminalMap] - shared Map or getter
    * @param {object|Function} [deps.sessionRegistry] - registry or getter
+   * @param {object|Function} [deps.knownHosts] - pinned host-key store or getter (#311)
    * @param {Function} [deps.sandboxPlanner] - (opts) => {execArgv, tmpDir, supported}
    */
   constructor({
@@ -59,6 +60,7 @@ class PluginRuntimeHost {
     expressApp,
     terminalMap,
     sessionRegistry,
+    knownHosts,
     connectorRegistry,
     sandboxPlanner,
   }) {
@@ -74,6 +76,7 @@ class PluginRuntimeHost {
     this.getSessionRegistry = typeof sessionRegistry === 'function'
       ? sessionRegistry
       : () => sessionRegistry || null;
+    this.getKnownHosts = typeof knownHosts === 'function' ? knownHosts : () => knownHosts || null;
     this.connectorRegistry = connectorRegistry || null;
     this.planSandbox = typeof sandboxPlanner === 'function' ? sandboxPlanner : planSandbox;
 
@@ -120,7 +123,13 @@ class PluginRuntimeHost {
     delete env.YAET_MASTER_KEY;
     delete env.YAET_MASTER_KEY_FILE;
 
-    const plan = this.planSandbox({ pluginId, pluginDir, projectRoot, extraRead: options.readPaths || [] });
+    const plan = this.planSandbox({
+      pluginId,
+      pluginDir,
+      projectRoot,
+      extraRead: options.readPaths || [],
+      allowAddons: options.allowAddons === true,
+    });
     this.sandboxPlan = plan;
 
     this.transport = this.transportFactory({
@@ -431,6 +440,23 @@ class PluginRuntimeHost {
           return reply(true, { secret: found });
         }
 
+        // #311: the ssh connector verifies the presented host key against the
+        // pinned store the host owns. Without this the child had a stub and the
+        // handshake could never be trusted, so the session never opened.
+        case 'knownHosts': {
+          const raw = this.getKnownHosts();
+          // The composition root may hand over the service or a getter for it.
+          const svc = typeof raw === 'function' ? raw() : raw;
+          if (!svc || typeof svc[msg.method] !== 'function') {
+            return reply(false, undefined, {
+              code: 'PLUGIN_CAPABILITY_UNAVAILABLE',
+              message: `known_hosts store has no ${msg.method}()`,
+            });
+          }
+          const value = await svc[msg.method](...args);
+          return reply(true, value);
+        }
+
         case 'settings.get':
           return reply(true, jsonSnapshot(this.getSettings()));
 
@@ -465,7 +491,9 @@ class PluginRuntimeHost {
     // `error`; those are not the plugin's own channel names, so no manifest
     // declares them. They only reach the app window's terminal/notification
     // components - they cannot mutate anything - so they stay allowed.
-    const HOST_RENDERER_CHANNELS = new Set(['terminal.output', 'error']);
+    // `ssh.hostkey.prompt` is the same kind of channel: the renderer's host-key
+    // dialog listens on it, no plugin invents the name.
+    const HOST_RENDERER_CHANNELS = new Set(['terminal.output', 'error', 'ssh.hostkey.prompt']);
     const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
     if (!declared.includes(channel) && !HOST_RENDERER_CHANNELS.has(channel)) {
       this.log.warn(

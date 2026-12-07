@@ -645,6 +645,9 @@ class PluginManager {
       connectorRegistry: require('../../runtime/connectors/registry'),
       terminalMap: terminalMapGetter,
       sessionRegistry: sessionRegistryGetter,
+      // #311: ssh verifies host keys against the store main owns; the child only
+      // gets a capability proxy, never the file.
+      knownHosts: () => context.knownHostsService,
     });
     plugin.runtime = runtime;
 
@@ -655,6 +658,10 @@ class PluginManager {
       // plugin directory alone would deny those reads. External plugins get
       // nothing extra - their code must be self-contained.
       readPaths: plugin.source === 'bundled' ? [this.appRoot] : [],
+      // Declared, per-plugin: a backend that ships a native addon needs
+      // `--allow-addons`, which the permission model otherwise refuses.
+      allowAddons: Array.isArray(plugin.manifest.nativeDependencies)
+        && plugin.manifest.nativeDependencies.length > 0,
     }).catch((err) => {
       this.logger.error(`[PluginManager] Failed to start plugin ${id} in process runtime: ${err.message}`);
       throw err;
