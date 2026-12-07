@@ -158,6 +158,9 @@ const ENTRY_VERBS = Object.freeze({
   'plugins.listExamples': VERB.FILES_READ,
   'plugins.getExternalDir': VERB.FILES_READ,
   'plugins.getMergedManifest': VERB.FILES_READ,
+  // Sync, because preload runs before the first navigation and cannot await.
+  // Returns bundled plugins' channels only — see pluginHandler.
+  'plugins.getMergedManifestSync': VERB.FILES_READ,
   'plugins.readFrontend': VERB.FILES_READ,
   'plugins.reloadExternal': VERB.FILES_WRITE,
   'plugins.installExamples': VERB.FILES_WRITE,

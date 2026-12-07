@@ -71,6 +71,24 @@ function initPluginHandler(log, platform) {
 
   ipcMain.handle('plugins.getMergedManifest', () => readMergedManifest());
 
+  // The sandboxed preload has no fs, so it asks synchronously, before the first
+  // navigation, which channels the *bundled* plugins need in the app document.
+  //
+  // Bundled only, on purpose: external plugin code never runs in the app
+  // document any more (#289 step 2) — it runs in a `yaet-plugin://` frame and
+  // reaches main through `plugins.rpc`. Handing their channels to the app
+  // document would re-open the hole that refactor closed. Bundled plugins are
+  // app-shipped code, so their channels are app channels.
+  //
+  // Removing the union *entirely* (also in #289 step 2) silently cut the legs
+  // off every bundled plugin UI: `session.open.terminal.ssh` was no longer
+  // sendable, so the SSH tab opened, mounted xterm, and stayed black (#284).
+  ipcMain.on('plugins.getMergedManifestSync', (event) => {
+    event.returnValue = pluginManager
+      ? pluginManager.bundledIpcChannels()
+      : { send: [], invoke: [], on: [] };
+  });
+
   // P0-S3: sandboxed preload has no fs, so it fetches the plugin channel
   // allowlist synchronously at load time. initPluginHandler always runs (and
   // writeMergedManifest completes) before any renderer navigation commits,

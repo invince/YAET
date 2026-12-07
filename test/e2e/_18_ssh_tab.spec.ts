@@ -160,12 +160,6 @@ function pasteText(): string {
 
 test.skip(!ENABLED, 'sshd container not started (see the compose command at the top of this file)');
 
-// Reproduced 2026-12-06 on master-2027: the tab opens, `app-terminal .xterm`
-// mounts, and the surface stays completely black — the server's prompt never
-// arrives (screenshot + log attached to #284). The spec is the reproduction, so
-// it stays red until the SSH output path is fixed; `fixme` keeps the harness
-// green in the meantime instead of hiding the failure behind a skip reason.
-test.fixme(ENABLED, 'black tab: xterm mounts but no server output arrives (#284)');
 
 test.describe('18. SSH tab against the containerized sshd', () => {
 

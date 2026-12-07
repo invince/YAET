@@ -132,14 +132,37 @@ const CORE_ON_CHANNELS = [
   'tunnels.status-changed',
 ];
 
-// #289: plugin channels are no longer part of this bridge. An external plugin
-// runs in a sandboxed iframe with no preload and reaches main only through
-// `plugins.rpc`, where the plugin id, its manifest and the crown-jewel rules are
-// checked. Keeping the union here meant installed plugin code in the app document
-// could use every core channel, which is the hole this closes.
-const ALLOWED_SEND_CHANNELS = CORE_SEND_CHANNELS;
-const ALLOWED_INVOKE_CHANNELS = CORE_INVOKE_CHANNELS;
-const ALLOWED_ON_CHANNELS = CORE_ON_CHANNELS;
+// ── Bundled plugin channels (loaded from main, synchronously) ───────────────
+// The sandboxed preload has no fs, so it asks the main process — which owns the
+// manifests — for the channels the *bundled* plugins declare. Bundled plugins
+// ship with the app and their frontends run in this document, so their channels
+// belong here.
+//
+// External (user-installed) plugins are deliberately absent (#289): their UI runs
+// in a `yaet-plugin://` frame with no preload and reaches main only through
+// `plugins.rpc`, where the plugin id, manifest and crown-jewel rules are checked
+// again. Adding their channels to this union is exactly the hole that refactor
+// closed — do not "simplify" by reading the merged manifest instead of the
+// bundled-only one.
+//
+// Fail closed: core channels only, if main is not ready.
+function loadPluginChannels() {
+  try {
+    const ipc = ipcRenderer.sendSync('plugins.getMergedManifestSync');
+    if (ipc && Array.isArray(ipc.send) && Array.isArray(ipc.invoke) && Array.isArray(ipc.on)) {
+      return ipc;
+    }
+  } catch {
+    // main handler not registered yet — core channels only
+  }
+  return { send: [], invoke: [], on: [] };
+}
+
+const pluginIpc = loadPluginChannels();
+
+const ALLOWED_SEND_CHANNELS = [...CORE_SEND_CHANNELS, ...pluginIpc.send];
+const ALLOWED_INVOKE_CHANNELS = [...CORE_INVOKE_CHANNELS, ...pluginIpc.invoke];
+const ALLOWED_ON_CHANNELS = [...CORE_ON_CHANNELS, ...pluginIpc.on];
 
 // ── Context Bridge ──────────────────────────────────────────────────────────
 

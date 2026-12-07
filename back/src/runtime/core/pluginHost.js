@@ -774,6 +774,30 @@ class PluginManager {
   /**
    * Get all discovered plugins (for the plugin manager UI).
    */
+  /**
+   * Union of the ipc declarations of the *bundled* plugins.
+   *
+   * The sandboxed preload asks for this synchronously so a bundled plugin's
+   * frontend (which runs in the app document) can send its channels. External
+   * plugins are excluded on purpose: their UI runs in a `yaet-plugin://` frame
+   * and reaches main through `plugins.rpc` only (#289).
+   */
+  bundledIpcChannels() {
+    const channels = { send: [], invoke: [], on: [] };
+    for (const [, plugin] of this.plugins) {
+      if (!plugin || plugin.source !== 'bundled') continue;
+      const manifest = plugin.manifest || {};
+      if (manifest.enabled === false) continue;
+      const ipc = manifest.ipc || {};
+      for (const kind of ['send', 'invoke', 'on']) {
+        for (const channel of ipc[kind] || []) {
+          if (!channels[kind].includes(channel)) channels[kind].push(channel);
+        }
+      }
+    }
+    return channels;
+  }
+
   getPluginList() {
     const list = [];
     for (const [id, plugin] of this.plugins) {
