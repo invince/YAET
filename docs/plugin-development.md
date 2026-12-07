@@ -3,7 +3,7 @@
 ## Overview
 
 YAET uses a plugin system to manage connection types (SSH, Telnet, FTP, etc.). Each plugin provides:
-- **Backend**: IPC handler + runtime connector (Node.js, runs in Electron main process)
+- **Backend**: IPC handler + runtime connector (Node.js process of its own, forked by the app; exports `createConnector` / `createRoutes` and reaches the app only through the capability RPC)
 - **Frontend**: profile form component (Web Component or Angular component)
 - **Manifest**: Metadata declaration (IPC channels, profile type, category)
 
@@ -62,9 +62,9 @@ User creates SSH connection
           → output streams back via 'terminal.output' ✓
 ```
 
-### How Backend Code Loads
+### How Backend Code Loads (child process)
 
-Backend code runs in Electron's **main process** (Node.js). It is loaded at runtime via `require()`.
+Backend code runs in a Node.js child process of its own, forked by the app. It is loaded at runtime via `require()` inside that child.
 
 ```
 electronMain.js
@@ -90,20 +90,23 @@ electronMain.js
   │   │
   │   └─ pluginManager.loadAll(context)
   │       └─ for each enabled plugin:
-  │           ├─ require(<plugin dir>/backend/index.js)      ← Node.js dynamic require
-  │           ├─ backendModule.createRoutes(context)         ← plugin registers its IPC handlers
-  │           │  (`register` is the legacy alias, kept while plugins migrate)
-  │           └─ done
+  │           └─ PluginRuntimeHost.start()
+  │               └─ child_process.fork(... --permission ...)
+  │                   └─ in the child:
+  │                       ├─ require(<plugin dir>/backend/index.js)   ← Node.js dynamic require
+  │                       ├─ backendModule.createRoutes(context)      ← frozen capability context
+  │                       │  (`register` is the legacy alias, kept while plugins migrate)
+  │                       └─ IPC registration/invocation is proxied to the app process
 ```
 
 **Key points about backend loading:**
 
-- `require()` is a synchronous Node.js call — plugins load one by one, in directory order
-- The `context` object provides access to core services (`ipcMain`, `logger`, `sessionRegistry`, etc.)
-- Some context values are lazy getters (functions) because they aren't initialized yet at load time
-- A plugin's `createRoutes(context)` function typically calls `ipcMain.on(...)` or `ipcMain.handle(...)` to listen for IPC events
+- `require()` happens **in the child**, not in the app process
+- `createRoutes()` receives a frozen capability context: there is no live `ipcMain`, `expressApp`, `terminalMap`, `sessionRegistry` or `runtimeAPI`
+- IPC registration and invocation are proxied to the app process
 - Those channels are wrapped by the audit layer at boot (`back/src/runtime/execution/entries/ipc.js`): every call is recorded as `ingress → result`. The caller is derived from the channel name — channels prefixed `plugin` get `caller: "plugin"`, everything else (including the usual `session.*` / `fe.*` plugin channels) gets `caller: "ipc"`. Plugin channels are not in the policy verb table (`ENTRY_VERBS` in `back/src/runtime/policy/action.js` unless they are core channels like `plugins.list`), so they audit as verb `unknown` (effect unknown). If a channel needs a meaningful verb (and therefore effect/fail-closed behaviour), add it to `ENTRY_VERBS`.
-- If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws and that plugin is skipped (other plugins continue loading)
+- If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws in the child and that plugin is skipped (other plugins continue loading)
+- A child that fails to start is SIGKILLed
 - `context.projectRequire(moduleName)` resolves npm dependencies from the project's `node_modules`, restricted to Node builtins plus the modules listed in the plugin manifest's `dependencies` array
 
 ```
@@ -219,11 +222,11 @@ to load (`front/src/index.html`).
 
 | Aspect | Backend | Frontend (Bundled) | Frontend (External) |
 |---|---|---|---|
-| Runtime | Node.js (**main process**) | renderer (app document) | renderer (**sandboxed iframe**) |
-| Loading | `require()` at app startup | compiled into the bundle | frame document, built at runtime |
-| Trust | **full app privileges** (see below) | app code | untrusted: declared channels only |
+| Runtime | Node.js (**child process** under `--permission`) | renderer (app document) | renderer (**sandboxed iframe**) |
+| Loading | `require()` in the child at fork time | compiled into the bundle | frame document, built at runtime |
+| Trust | separate process, same OS user (see below) | app code | untrusted: declared channels only |
 | Discovery | `PluginManager` scans `plugins/` and `~/.yaet/plugins/` | `tsconfig.app.json` | merged manifest (metadata only) |
-| Registration | `ipcMain.on/handle()` in `createRoutes()` | `PluginRegistryService.register()` | registry entry + iframe host |
+| Registration | `ipcMain.on/handle()` in `createRoutes()` (a shim in the child; the app process registers the real handler) | `PluginRegistryService.register()` | registry entry + iframe host |
 | npm deps | `context.projectRequire()` (manifest `dependencies`) | N/A | N/A |
 
 ### What is and is not isolated today
@@ -231,24 +234,27 @@ to load (`front/src/index.html`).
 | | Isolated? |
 |---|---|
 | Plugin **frontend** | ✅ sandboxed iframe, no bridge of its own, declared channels only |
-| Plugin **backend** | 🟡 external: own child process under Node's `--permission` — fs reads limited to its own dir/`node_modules`/runtime/tmp, writes to tmp only, `child_process` refused (`ERR_ACCESS_DENIED`, asserted in `pluginSandbox.spec.js`). Bundled: still `require()`d in main. Network is **not** restricted |
+| Plugin **backend** | 🟡 every backend (bundled included) runs in its own child process under Node's `--permission` — fs reads limited to its own dir/`node_modules`/runtime/tmp, writes to tmp only, `child_process` refused (`ERR_ACCESS_DENIED`, asserted in `pluginSandbox.spec.js`). Network is **not** restricted; when the permission model is off the plugin is reported `sandboxed: false` and the app logs an error |
 | Privileged builtins (`child_process`, `net`, `http`, `https`, `tls`, `dns`, `dgram`, `worker_threads`) | ⚠️ external plugins must declare them in `manifest.dependencies`; bundled plugins get them implicitly |
 
-**Installing an external plugin is a trust decision, and the blast radius is
-now bounded (#306 D1 + D2)**: the backend runs in its own child process under
-Node's `--permission` model, so it can read only its own directory, the project's
-`node_modules`, the runtime and its own temp dir, write only that temp dir, and
-cannot spawn processes. It is **not** a full sandbox: Node's permission model does
-not cover the network, so a plugin can still send out whatever it is allowed to
-read — which for a remote-desktop plugin includes live session data. Do not call
-this "plugin security".
+**Installing a plugin is still a trust decision, and the blast radius is
+bounded (#306 D1 + D2)**: every plugin backend, bundled included, runs in its
+own child process under Node's `--permission` model, so it can read only its own
+directory, the project's `node_modules`, the runtime and its own temp dir, write
+only that temp dir, and cannot spawn processes. It still runs as the same OS user
+as the app. It is **not** a full sandbox: Node's permission model does not cover
+the network, so a plugin can still send out whatever it is allowed to read —
+which for a remote-desktop plugin includes live session data. When the permission
+model is not in effect (for example a Node build without the flags), the plugin is
+reported as `sandboxed: false` in `getPluginList()` and the main process writes an
+error log; do not treat that as isolation. Do not call this "plugin security".
 
-**Process runtime (#306 D1)**: each **external** plugin backend runs in its own
-child process instead of being `require()`d in main. This is the only runtime —
-there is no environment variable, flag, or packaged/dev difference that moves an
-external backend back into main, and no fallback for a plugin that misbehaves
-under it (a plugin that cannot run out of process does not run). Bundled plugins
-are app-shipped and keep running in main. In the process runtime the backend no longer receives live `ipcMain`,
+**Process runtime (#306 D1)**: every plugin backend, bundled included, runs in
+its own child process instead of being `require()`d in main. This is the only
+runtime for every plugin (bundled included, since #310) — there is no environment
+variable, flag, or packaged/dev difference that moves a backend back into main,
+and no fallback for a plugin that misbehaves under it (a plugin that cannot run
+out of process does not run). In the process runtime the backend no longer receives live `ipcMain`,
 `expressApp`, `terminalMap`, `sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
 IPC registration and invocation go through a main-process gate
 (`pluginChannels.checkChannel()` + the privilege table), and only an explicit
@@ -910,10 +916,10 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
       `ipc.on` — undeclared channels are refused before they reach main
 - [ ] privileged Node builtins (`child_process`, `net`, `http`, `https`, `tls`,
       `dns`, `dgram`, `worker_threads`) are declared in `manifest.dependencies`
-      — note this is a **declaration, not a boundary**: the backend runs in the
-      app process, so plain `require()` is not constrained (see below)
-- [ ] your backend only needs what the manifest declares — as of today the
-      backend still runs in the app process with the app's privileges (#306)
+      — note this is a **declaration, not a boundary**: the backend runs in its
+      own child process under Node's `--permission`, which can only read its own
+      directory, `node_modules`, the runtime and its tmp dir, and cannot spawn
+      processes (it can still use the network)
 - [ ] `manifest.json` with correct `id`, `category`, `profileType`
 - [ ] Directory name matches `manifest.id`
 - [ ] `backend/index.js` exports `id`, `profileTypes`, `createConnector(ctx)` (or `createDesktop(ctx)`) and `createRoutes(ctx)` (`register` is only the legacy alias)

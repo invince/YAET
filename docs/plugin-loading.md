@@ -80,7 +80,7 @@ External plugins live at `~/.yaet/plugins/<id>/` and are loaded entirely at runt
 
 **Security**: External plugins are disabled by default and must be explicitly enabled. IPC channels are restricted to manifest declarations. `secretService`, `projectRequire`, and `runtimeAPI` are all sandboxed.
 
-#### Backend loading flow (Electron main process)
+#### Backend loading flow (app process → child process)
 
 ```
 electronMain.js → app.on('ready')
@@ -98,8 +98,11 @@ electronMain.js → app.on('ready')
   │
   └─ pluginManager.loadAll(context)
       └─ For each enabled plugin:
-          require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
-          → registers IPC handlers (ipcMain.on/handle)
+          PluginRuntimeHost.start() → child_process.fork(... --permission ...)
+          └─ in the child:
+              require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
+              → IPC handlers are reached through the capability RPC
+                (undeclared channels are refused in the app process)
 ```
 
 #### Frontend loading flow (Angular renderer)

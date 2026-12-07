@@ -114,7 +114,7 @@
     "PLUGIN_BUNDLED_CANNOT": "内置插件无法禁用。",
     "PLUGIN_UNKNOWN": "未知插件。",
     "PLUGIN_OP_FAIL": "操作失败。",
-    "PLUGIN_TRUST_WARNING": "外部插件的权限等于本应用：它的后端在应用进程内加载，可以读写文件、启动进程。前端已沙箱化，后端没有。只安装你信任的插件。",
+    "PLUGIN_TRUST_WARNING": "插件后端不在应用进程内运行：它只能读取自己的插件目录、应用的 node_modules、运行时和临时目录，不能启动进程。网络访问不受限制，插件仍以你的身份运行。插件前端在沙箱 iframe 中隔离。只安装你信任的插件。",
     "PLUGIN_ENABLED_TRUST": "{name} 已启用 —— 其后端现在拥有与应用相同的权限。"
   },
   "LANGUAGES": {

@@ -114,7 +114,7 @@
     "PLUGIN_BUNDLED_CANNOT": "Les plugins intégrés ne peuvent pas être désactivés.",
     "PLUGIN_UNKNOWN": "Plugin inconnu.",
     "PLUGIN_OP_FAIL": "Opération échouée.",
-    "PLUGIN_TRUST_WARNING": "External plugins run with the same privileges as this app: their backend is loaded inside the app process, so it can read files and start processes. Frontend code is sandboxed, the backend is not. Only install plugins you trust.",
+    "PLUGIN_TRUST_WARNING": "Every plugin backend runs in its own process, not inside the app: it can read only its own plugin directory, the app's node_modules, the runtime and a temp directory, and it cannot start processes. Network access is not restricted, and the plugin still runs as you. Plugin frontend code is isolated in a sandboxed iframe. Only install plugins you trust.",
     "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
