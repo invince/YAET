@@ -11,8 +11,12 @@ or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (tha
 on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
 the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
 
-Total today: **53 cases** (11 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP), all green in
-`npm run test:integration:docker`. The UI half of the same servers lives in
+Total today: **56 cases** (14 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP).
+SSH (14), telnet (8), VNC (1) and RDP (2) are green in `npm run test:integration:docker`;
+the 31 file-explorer cases currently **fail before they reach the server**, because they
+still pass manual `host`/`username`/`password` to the agent tools, which now refuse those
+fields (`MANUAL_CREDENTIALS_FORBIDDEN` — the contract is `profileId`/`profileName`). Tracked
+separately; do not read that block as coverage until it is moved onto profiles. The UI half of the same servers lives in
 [`E2E-TestPlan.md`](E2E-TestPlan.md) — that is where "manual" means "a human starts the stack".
 
 ```bash
@@ -42,6 +46,9 @@ Grounding: the server answers `ssh -V` with `/OpenSSH_/`, so a fake cannot pass 
 - [x] A wrong password is refused by OpenSSH and surfaces as a classified `AUTHENTICATION_FAILED` (not the raw "All configured authentication methods failed")
 - [x] A client key generated in-process authenticates via publickey through the shared `/authkeys` volume; removing it must refuse the key
 - [x] A pinned-but-different host key is refused as `HOST_KEY_CHANGED`, not as an unknown key, and the store is not rewritten
+- [x] `initPath` (`cd` on connect) is sent through the session startup path: `pwd` reports that directory
+- [x] `initCmd` runs on connect: a server-side marker file contains its output
+- [x] A live PTY resize propagates: `stty size` on the remote goes from the connect-time size to the new one (an unsent window-change keeps the old size and fails)
 
 ## 2. Telnet connector — real telnetd + real SOCKS5 (`test/integration/telnet/`)
 

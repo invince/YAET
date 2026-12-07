@@ -31,9 +31,9 @@
 - [ ] `vi` / `nano` editors work
 - [ ] Scrollbar works
 - [ ] Clipboard: `Ctrl+Shift+C` copies selection, `Ctrl+V` / right-click pastes
-- [ ] Init path (`cd` on connect) works
-- [ ] Init command runs on connect
-- [ ] Resize propagates correctly to remote terminal
+- [x] Init path (`cd` on connect) works *(automated: test/integration/ssh/)*
+- [x] Init command runs on connect *(automated: test/integration/ssh/)*
+- [x] Resize propagates correctly to remote terminal *(automated: test/integration/ssh/)*
 - [ ] Reconnect: after network interruption, reconnect button appears and works
 - [ ] URL handling:
   - [ ] Click → copied to clipboard
