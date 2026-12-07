@@ -195,4 +195,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeAllListeners(channel);
     }
   },
+
+  // External plugin RPC (#306 D1): `plugins.rpc` / `plugins.rpcSend` are the
+  // only path an external plugin's session may use — the app document's channel
+  // allowlist holds bundled channels and nothing else. Default renderer code
+  // (PluginSession) calls these names, so they are exposed here rather than
+  // reached through the Angular ElectronService.
+  pluginRpc(request) {
+    if (ALLOWED_INVOKE_CHANNELS.includes('plugins.rpc')) {
+      return ipcRenderer.invoke('plugins.rpc', request);
+    }
+    return Promise.reject(new Error("Invoke channel 'plugins.rpc' is not allowed"));
+  },
+
+  pluginRpcSend(request) {
+    if (ALLOWED_SEND_CHANNELS.includes('plugins.rpcSend')) {
+      ipcRenderer.send('plugins.rpcSend', request);
+    }
+  },
 });

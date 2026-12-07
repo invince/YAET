@@ -479,6 +479,10 @@ class PluginRuntimeHost {
     }
     const webContents = this.getWebContents();
     if (!webContents || typeof webContents.send !== 'function') {
+      // Silent here meant a plugin's terminal output vanished with no trace at
+      // all; the plugin cannot see the failure either (its `send` is fire-and-
+      // forget). Say it out loud.
+      this.log.warn(`[pluginRuntime] ${pluginId} dropped webContents.send('${channel}'): no webContents (PLUGIN_WEB_CONTENTS_UNAVAILABLE)`);
       return reply(false, undefined, {
         code: 'PLUGIN_WEB_CONTENTS_UNAVAILABLE',
         message: 'No webContents available to send to',
