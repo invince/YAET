@@ -1,6 +1,6 @@
 /**
  * Integration: real SFTP / FTP / SMB servers behind the file-explorer tools
- * (GitHub #282, extended for #301 and #302).
+ * (GitHub #282, extended for #301, #302 and #307).
  *
  * Not a unit test. The explorers are the production classes and the servers are
  * real (OpenSSH sftp subsystem, vsftpd, Samba) from docker-compose.integration.yml.
@@ -39,6 +39,7 @@ const { ScpFileExplorer } = require('../../../plugins/scp-file-explorer/backend/
 const { createSocksServer } = require('../../../back/src/runtime/services/socksServer');
 const { ProxyService } = require('../../../back/src/runtime/services/proxyService');
 const { RuntimeAPI } = require('../../../back/src/runtime/core/runtimeAPI');
+const { resolveAgentProfileConfig } = require('../../../back/src/runtime/credentials/credentialResolver');
 const { getAppConfigPath } = require('../../../back/src/runtime/services/envConfig');
 const { encryptString, decryptString } = require('../../../back/src/runtime/services/cipherFormat');
 const ftpPlugin = require('../../../plugins/ftp-file-explorer/backend');
@@ -81,6 +82,67 @@ const SMB = {
 };
 const SMB_RO = { ...SMB, share: process.env.YAET_IT_SMB_RO_SHARE || '\\\\samba\\ro' };
 
+// ── Real profile store (encrypted) ─────────────────────────────────────────
+// The agent surface accepts only profileId/profileName. Mirror production by
+// writing encrypted profiles.json/secrets.json under $YAET_HOME/.yaet and
+// resolving through the real ConfigService + credential resolver.
+const PROFILE = {
+  sftp: 'it-sftp',
+  ftp: 'it-ftp',
+  smb: 'it-smb-rw',
+  smbRo: 'it-smb-ro',
+};
+
+const INTEGRATION_SECRETS = {
+  secrets: [
+    { id: 'it-ssh-secret', secretType: 'LOGIN_PASSWORD', login: SSH.username, password: SSH.password },
+    { id: 'it-ftp-secret', secretType: 'LOGIN_PASSWORD', login: FTP.user, password: FTP.password },
+    { id: 'it-smb-secret', secretType: 'LOGIN_PASSWORD', login: SMB.username, password: SMB.password },
+  ],
+};
+
+function writeIntegrationProfiles() {
+  const dir = getAppConfigPath();
+  fs.mkdirSync(dir, { recursive: true });
+  const profiles = [
+    {
+      id: PROFILE.sftp, name: 'integration-sftp', profileType: 'SSH_TERMINAL',
+      profileData: { SSH_TERMINAL: { host: SSH.host, port: SSH.port, authType: 'secret', secretId: 'it-ssh-secret' } },
+    },
+    {
+      id: PROFILE.ftp, name: 'integration-ftp', profileType: 'FTP_FILE_EXPLORER',
+      profileData: { FTP_FILE_EXPLORER: { host: FTP.host, port: FTP.port, authType: 'secret', secretId: 'it-ftp-secret' } },
+    },
+    {
+      id: PROFILE.smb, name: 'integration-smb-rw', profileType: 'SAMBA_FILE_EXPLORER',
+      profileData: { SAMBA_FILE_EXPLORER: { share: SMB.share, domain: SMB.domain, port: SMB.port, authType: 'secret', secretId: 'it-smb-secret' } },
+    },
+    {
+      id: PROFILE.smbRo, name: 'integration-smb-ro', profileType: 'SAMBA_FILE_EXPLORER',
+      profileData: { SAMBA_FILE_EXPLORER: { share: SMB_RO.share, domain: SMB_RO.domain, port: SMB_RO.port, authType: 'secret', secretId: 'it-smb-secret' } },
+    },
+  ];
+  fs.writeFileSync(path.join(dir, 'profiles.json'), encryptString(JSON.stringify({ profiles }), MASTER_KEY));
+  fs.writeFileSync(path.join(dir, 'secrets.json'), encryptString(JSON.stringify(INTEGRATION_SECRETS), MASTER_KEY));
+}
+
+writeIntegrationProfiles();
+
+// The built-in-AI file tools resolve a live connector from the profile through
+// runtime.getConnector(), so give them a real RuntimeAPI with the production
+// plugin factories and config resolvers (no getExplorer injection).
+const runtime = new RuntimeAPI(log, {
+  decrypt: async (encrypted) => decryptString(encrypted, MASTER_KEY),
+});
+runtime.setSecretRepo(() => INTEGRATION_SECRETS);
+runtime.setProxyRepo(() => ({ proxies: [] }));
+runtime.registerConnector('FTP_FILE_EXPLORER', ftpPlugin.createConnector({}));
+runtime.registerConfigResolver('FTP_FILE_EXPLORER', ftpPlugin.configResolver);
+runtime.registerConnector('SAMBA_FILE_EXPLORER', sambaPlugin.createConnector({}));
+runtime.registerConfigResolver('SAMBA_FILE_EXPLORER', sambaPlugin.configResolver);
+
+const getMasterKey = async () => MASTER_KEY;
+
 function byName(tools) {
   return Object.fromEntries(tools.map((tool) => [tool.name, tool.handler]));
 }
@@ -109,47 +171,42 @@ async function expectFailure(fn, label) {
 }
 
 function sftpAdapter() {
-  // The scp_* tools are agent-facing and now only accept a profile (#276).
-  // Inject the production explorer directly through the supported
-  // `options.getExplorer` seam so the suite still exercises the tool layer.
-  const explorer = makeExplorer(ScpFileExplorer, log, SSH);
-  const tools = byName(createSCPTools(
-    async () => null,
-    ScpFileExplorer,
-    { getExplorer: async () => explorer },
-  ));
-  const c = SSH;
+  // The scp_* tools resolve the encrypted profile by id — the production
+  // credential path — and build the explorer from the resolved SSH config.
+  const tools = byName(createSCPTools(getMasterKey, ScpFileExplorer));
   const dir = (p) => path.posix.dirname(p);
   const base = (p) => path.posix.basename(p);
+  const profileId = PROFILE.sftp;
+  // Folder delete / recursive copy / move have no agent tool; resolve the same
+  // profile and use the production explorer class directly.
+  const withExplorer = async (fn) => {
+    const config = await resolveAgentProfileConfig({ profileId }, getMasterKey);
+    return fn(new ScpFileExplorer(log, config));
+  };
   return {
     name: 'sftp',
     remoteBase: path.posix.join(DATA, 'sftp', 'yaet-it'),
     serverBase: path.join(DATA, 'sftp', 'yaet-it'),
     supports: { stat: true, chmod: true, copyDir: true },
     ops: {
-      list: (p) => tools.scp_list_files({ ...c, path: p }),
-      read: (p, opts = {}) => tools.scp_read_file({ ...c, path: p, ...opts }),
-      write: (p, content) => tools.scp_write_file({ ...c, path: p, content, overwrite: true }),
-      mkdir: (p) => tools.scp_mkdir({ ...c, path: p }),
-      rename: (from, to) => tools.scp_rename({ ...c, source: from, target: to }),
-      delete: (p) => tools.scp_delete_file({ ...c, path: p }),
-      deleteDir: (p) => explorer.deleteFiles(dir(p), [{ name: base(p), type: 'folder' }]),
-      copy: (fromDir, names, targetDir) => explorer.copyFiles(fromDir, names, targetDir),
-      move: (fromDir, names, targetDir) => explorer.moveFiles(fromDir, names, targetDir),
-      stat: (p) => tools.scp_stat({ ...c, path: p }),
-      chmod: (p, mode) => tools.scp_chmod({ ...c, path: p, mode }),
+      list: (p) => tools.scp_list_files({ profileId, path: p }),
+      read: (p, opts = {}) => tools.scp_read_file({ profileId, path: p, ...opts }),
+      write: (p, content) => tools.scp_write_file({ profileId, path: p, content, overwrite: true }),
+      mkdir: (p) => tools.scp_mkdir({ profileId, path: p }),
+      rename: (from, to) => tools.scp_rename({ profileId, source: from, target: to }),
+      delete: (p) => tools.scp_delete_file({ profileId, path: p }),
+      deleteDir: (p) => withExplorer((e) => e.deleteFiles(dir(p), [{ name: base(p), type: 'folder' }])),
+      copy: (fromDir, names, targetDir) => withExplorer((e) => e.copyFiles(fromDir, names, targetDir)),
+      move: (fromDir, names, targetDir) => withExplorer((e) => e.moveFiles(fromDir, names, targetDir)),
+      stat: (p) => tools.scp_stat({ profileId, path: p }),
+      chmod: (p, mode) => tools.scp_chmod({ profileId, path: p, mode }),
     },
   };
 }
 
 function ftpAdapter() {
-  const explorer = new FtpFileExplorer(log, FTP);
   const h = createBuiltinAiHandlers({
-    runtime: {
-      getConnector: async () => explorer,
-      listProfiles: async () => ({ profiles: [] }),
-      sessionRegistry: new Map(),
-    },
+    runtime,
     sessionContext: {},
     origin: TEST_ORIGIN,
     policyRules: PERMISSIVE_RULES,
@@ -157,48 +214,49 @@ function ftpAdapter() {
   const dir = (p) => `${path.posix.dirname(p)}/`;
   const base = (p) => path.posix.basename(p);
   const withSlash = (p) => (p.endsWith('/') ? p : `${p}/`);
+  const profileId = PROFILE.ftp;
   return {
     name: 'ftp',
     remoteBase: '/yaet-it',
     serverBase: path.join(DATA, 'ftp', 'yaet-it'),
     supports: { stat: false, chmod: false, copyDir: false },
     ops: {
-      list: (p) => h.ftp_list_files({ profileId: 'ftp', path: p }),
-      read: (p, opts = {}) => h.ftp_read_file({ profileId: 'ftp', path: p, ...opts }),
-      write: (p, content) => h.ftp_write_file({ profileId: 'ftp', path: p, content }),
-      mkdir: (p) => h.ftp_create_folder({ profileId: 'ftp', path: dir(p), name: base(p) }),
+      list: (p) => h.ftp_list_files({ profileId, path: p }),
+      read: (p, opts = {}) => h.ftp_read_file({ profileId, path: p, ...opts }),
+      write: (p, content) => h.ftp_write_file({ profileId, path: p, content }),
+      mkdir: (p) => h.ftp_create_folder({ profileId, path: dir(p), name: base(p) }),
       rename: (from, to) => {
         // Use the closest shared directory: ProFTPD rejects a `..` segment in
         // the RNTO path ("Rename permission denied").
         const parent = commonParent(from, to);
         const prefix = parent.endsWith('/') ? parent : `${parent}/`;
         return h.ftp_rename_file({
-          profileId: 'ftp',
+          profileId,
           path: prefix,
           name: path.posix.relative(parent, from),
           newName: path.posix.relative(parent, to),
         });
       },
       delete: (p) => h.ftp_delete_files({
-        profileId: 'ftp',
+        profileId,
         path: dir(p),
         items: [{ name: base(p), type: 'file' }],
       }),
       deleteDir: (p) => h.ftp_delete_files({
-        profileId: 'ftp',
+        profileId,
         path: dir(p),
         items: [{ name: base(p), type: 'folder' }],
       }),
       // FTP concatenates the parent path, so all three arguments need a
       // trailing slash (same reason the existing rename/delete helpers do).
       copy: (fromDir, names, targetDir) => h.ftp_copy_files({
-        profileId: 'ftp',
+        profileId,
         path: withSlash(fromDir),
         names,
         targetPath: withSlash(targetDir),
       }),
       move: (fromDir, names, targetDir) => h.ftp_move_files({
-        profileId: 'ftp',
+        profileId,
         path: withSlash(fromDir),
         names,
         targetPath: withSlash(targetDir),
@@ -252,14 +310,9 @@ function commonParent(a, b) {
   return out.join('/') || '/';
 }
 
-function smbAdapter(config, name, serverBase) {
-  const explorer = new SambaFileExplorer(log, config);
+function smbAdapter(profileId, name, serverBase) {
   const h = createBuiltinAiHandlers({
-    runtime: {
-      getConnector: async () => explorer,
-      listProfiles: async () => ({ profiles: [] }),
-      sessionRegistry: new Map(),
-    },
+    runtime,
     sessionContext: {},
     origin: TEST_ORIGIN,
     policyRules: PERMISSIVE_RULES,
@@ -275,37 +328,37 @@ function smbAdapter(config, name, serverBase) {
     serverBase,
     supports: { stat: false, chmod: false, copyDir: true },
     ops: {
-      list: (p) => h.samba_list_files({ profileId: 'smb', path: smbPath(p) }),
-      read: (p, opts = {}) => h.samba_read_file({ profileId: 'smb', path: smbPath(p), ...opts }),
-      write: (p, content) => h.samba_write_file({ profileId: 'smb', path: smbPath(p), content }),
-      mkdir: (p) => h.samba_create_folder({ profileId: 'smb', path: smbPath(dir(p)), name: base(p) }),
+      list: (p) => h.samba_list_files({ profileId, path: smbPath(p) }),
+      read: (p, opts = {}) => h.samba_read_file({ profileId, path: smbPath(p), ...opts }),
+      write: (p, content) => h.samba_write_file({ profileId, path: smbPath(p), content }),
+      mkdir: (p) => h.samba_create_folder({ profileId, path: smbPath(dir(p)), name: base(p) }),
       rename: (from, to) => {
         const parent = commonParent(from, to);
         return h.samba_rename_file({
-          profileId: 'smb',
+          profileId,
           path: smbPath(parent),
           name: path.posix.relative(parent, from),
           newName: path.posix.relative(parent, to),
         });
       },
       delete: (p) => h.samba_delete_files({
-        profileId: 'smb',
+        profileId,
         path: smbPath(dir(p)),
         items: [{ name: base(p), type: 'file' }],
       }),
       deleteDir: (p) => h.samba_delete_files({
-        profileId: 'smb',
+        profileId,
         path: smbPath(dir(p)),
         items: [{ name: base(p), type: 'folder' }],
       }),
       copy: (fromDir, names, targetDir) => h.samba_copy_files({
-        profileId: 'smb',
+        profileId,
         path: smbPath(fromDir),
         names,
         targetPath: smbPath(targetDir),
       }),
       move: (fromDir, names, targetDir) => h.samba_move_files({
-        profileId: 'smb',
+        profileId,
         path: smbPath(fromDir),
         names,
         targetPath: smbPath(targetDir),
@@ -607,7 +660,7 @@ describe('file-explorer integration (real SFTP / FTP / SMB in docker)', () => {
 
   runSuite(sftpAdapter);
   runSuite(ftpAdapter);
-  runSuite(() => smbAdapter(SMB, 'smb-rw', path.join(DATA, 'smb', 'rw', 'yaet-it')));
+  runSuite(() => smbAdapter(PROFILE.smb, 'smb-rw', path.join(DATA, 'smb', 'rw', 'yaet-it')));
 
   describe('sftp explorer through a real SOCKS5 proxy', () => {
     let socksServer;
@@ -693,7 +746,7 @@ describe('file-explorer integration (real SFTP / FTP / SMB in docker)', () => {
 
   describe('samba read-only share', () => {
     it('lists but refuses to write', async () => {
-      const a = smbAdapter(SMB_RO, 'smb-ro', path.join(DATA, 'smb', 'ro'));
+      const a = smbAdapter(PROFILE.smbRo, 'smb-ro', path.join(DATA, 'smb', 'ro'));
       await fsp.mkdir(a.serverBase, { recursive: true });
       await fsp.writeFile(path.join(a.serverBase, 'ro.txt'), 'ro\n');
       const listed = namesOf(await retryTransient(() => a.ops.list('/')));

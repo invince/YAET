@@ -63,10 +63,12 @@ Grounding: the server answers `ssh -V` with `/OpenSSH_/`, so a fake cannot pass 
 ## 3. Remote file explorer — real SFTP / FTP / SMB (`test/integration/files/`)
 
 The shared suite runs per protocol (sftp 17 · ftp 14 · smb-rw 15), each asserting the **server's**
-filesystem through the shared `fe-data` volume. Two standalone cases plus two SOCKS5 proxy cases
-bring the total to 50. FTP's backend `copyFiles` is file-only, so recursive directory copy is
-covered for SFTP/SMB and left to the renderer (e2e/manual) for FTP; directory delete and move are
-backend-owned everywhere.
+filesystem through the shared `fe-data` volume. The tools are called with a real `profileId` resolved
+from an encrypted `profiles.json`/`secrets.json` under a temp `YAET_HOME` (master key in env) — the
+production credential path, not a test-only explorer injection (#307). Two standalone cases plus two
+SOCKS5 proxy cases bring the total to 50. FTP's backend `copyFiles` is file-only, so recursive
+directory copy is covered for SFTP/SMB and left to the renderer (e2e/manual) for FTP; directory
+delete and move are backend-owned everywhere.
 
 - [x] `list` returns seeded files, the hidden file and the empty dir
 - [x] `read` returns the seeded bytes

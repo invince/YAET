@@ -58,4 +58,4 @@ function createRoutes(context) {
   });
 }
 
-module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes };
+module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createRoutes, configResolver: ftpConfigResolver };
