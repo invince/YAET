@@ -697,6 +697,23 @@ describe('merged manifest', () => {
     }, 'the host mounts external plugin UI from these names; they must survive the merge');
   });
 
+  it('carries the auth declaration the profile form needs to render credentials', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('dav', {
+      name: 'DAV', enabled: true,
+      supportedAuthTypes: ['N/A', 'login', 'secret'],
+      secretTypes: ['LOGIN_PASSWORD'],
+      frontend: { entry: './frontend/index.js', profileFormElement: 'dav-form' },
+    }));
+    pm.discover();
+    pm.writeMergedManifest();
+    const merged = JSON.parse(fs.readFileSync(path.join(pm.externalDir, 'generated-plugin-manifest.json'), 'utf8'));
+    // Without these the renderer's hasExternalPluginAuth() is false and the
+    // profile form silently drops the whole auth section.
+    assert.deepEqual(merged.plugins.dav.supportedAuthTypes, ['N/A', 'login', 'secret']);
+    assert.deepEqual(merged.plugins.dav.secretTypes, ['LOGIN_PASSWORD']);
+  });
+
   it('overwrites a hand-edited copy on the next start', () => {
     const { pm, bundledDir, externalDir } = setup();
     addPlugin(bundledDir, manifest('ui', { name: 'UI', enabled: true, ipc: { invoke: ['ui:x'] } }));

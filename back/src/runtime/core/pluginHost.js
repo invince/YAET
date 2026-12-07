@@ -903,6 +903,12 @@ class PluginManager {
           invoke: ipc.invoke || [],
           on: ipc.on || [],
         },
+        // The renderer builds the auth section from these two lists: without
+        // them `hasExternalPluginAuth()` is false and a plugin that needs
+        // credentials (WebDAV/S3/SPICE all declare login/secret) gets no auth
+        // form at all - the profile is then saved without a password.
+        supportedAuthTypes: plugin.manifest.supportedAuthTypes || [],
+        secretTypes: plugin.manifest.secretTypes || [],
       };
     }
 
