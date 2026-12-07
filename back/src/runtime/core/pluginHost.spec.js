@@ -11,6 +11,10 @@ const path = require('node:path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-plugin-'));
 process.env.YAET_HOME = tmp;
+// This suite asserts the *in-process* loading semantics (the plugin module is
+// visible, handlers register synchronously). The process runtime is the default
+// now and has its own suite (pluginRuntime.spec.js); opt this one into inproc.
+process.env.YAET_PLUGIN_RUNTIME = 'inproc';
 delete process.env.NODE_ENV;
 
 const { PluginManager } = require('./pluginHost');

@@ -201,7 +201,7 @@ async function boot({ processRuntime = true, backend = BACKEND_SOURCE } = {}) {
   const sessionRegistry = new SessionRegistry();
 
   if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else delete process.env[RUNTIME_FLAG];
+  else process.env[RUNTIME_FLAG] = 'inproc';
 
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();

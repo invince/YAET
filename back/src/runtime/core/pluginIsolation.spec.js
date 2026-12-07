@@ -335,7 +335,7 @@ async function boot({
   if (preloadIpc) preloadIpc(ipc);
 
   if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else delete process.env[RUNTIME_FLAG];
+  else process.env[RUNTIME_FLAG] = 'inproc';
 
   let app = null;
   let server = null;

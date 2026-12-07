@@ -132,7 +132,7 @@ async function boot({ id = 'express-fixture', backend, manifestOver = {}, proces
   const { server, port } = await listen(app);
 
   if (processRuntime) process.env[RUNTIME_FLAG] = 'process';
-  else delete process.env[RUNTIME_FLAG];
+  else process.env[RUNTIME_FLAG] = 'inproc';
 
   const pm = new PluginManager(sandbox.appRoot, log, { ipc });
   pm.discover();

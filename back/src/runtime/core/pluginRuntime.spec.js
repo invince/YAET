@@ -565,8 +565,49 @@ module.exports = {
   assert.equal(entries.some((kv) => kv.startsWith('YAET_PLUGIN_ID=rt-env')), true);
 });
 
-test('leaves the in-process path untouched when the flag is off', async (t) => {
+test('runs external plugin backends out of process by default', async (t) => {
   delete process.env[RUNTIME_FLAG];
+
+  const sandbox = makeSandbox();
+  const manifest = {
+    id: 'default-mode-fixture',
+    name: 'Default Mode Fixture',
+    version: '1.0.0',
+    category: 'TEST',
+    profileType: 'TEST',
+    ipc: { invoke: ['default.pid'], send: [], on: [] },
+  };
+  writeExternalPlugin(sandbox, manifest, `
+const { ipcMain } = require('electron');
+module.exports = {
+  createRoutes() {
+    ipcMain.handle('default.pid', async () => process.pid);
+  },
+};
+`);
+
+  const log = makeLog();
+  const ipc = makeFakeIpc();
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  pm.discover();
+  t.after(async () => {
+    const plugin = pm.plugins.get('default-mode-fixture');
+    if (plugin && plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+    delete process.env[RUNTIME_FLAG];
+  });
+
+  await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+  const plugin = pm.plugins.get('default-mode-fixture');
+
+  assert.equal(plugin.loaded, true);
+  assert.equal(plugin.module, null, 'the default mode must not require the backend in main');
+  assert.notEqual(await ipc.invoke('default.pid'), process.pid);
+  assert.match(logText(log), /external plugin runtime: process/);
+});
+
+test('leaves the in-process path untouched when the runtime is inproc', async (t) => {
+  process.env[RUNTIME_FLAG] = 'inproc';
 
   const sandbox = makeSandbox();
   const manifest = {

@@ -239,11 +239,13 @@ anything the app can. The installer and the plugin settings say so. Closing that
 gap (child-process backend + Node's `--permission` model) is tracked in #306 and
 is a project of its own, not a flag.
 
-**Opt-in process runtime (`YAET_PLUGIN_RUNTIME=process`)**: with the flag set,
-each **external** plugin backend runs in its own child process instead of being
-`require()`d in main; the default stays `inproc` and changes nothing. In that
-mode the backend no longer receives live `ipcMain`, `expressApp`, `terminalMap`,
-`sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
+**Process runtime (default since #306 D1)**: each **external** plugin backend
+runs in its own child process instead of being `require()`d in main. Set
+`YAET_PLUGIN_RUNTIME=inproc` to go back to the old in-process path — one
+environment variable, no rebuild, for a plugin that misbehaves under the process
+runtime. Bundled plugins always run in main; the switch only affects third-party
+backends. In the process runtime the backend no longer receives live `ipcMain`,
+`expressApp`, `terminalMap`, `sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
 IPC registration and invocation go through a main-process gate
 (`pluginChannels.checkChannel()` + the privilege table), and only an explicit
 capability list (`log.write`, `shell.openPath`, `webContents.send` for declared
