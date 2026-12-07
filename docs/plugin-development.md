@@ -231,19 +231,24 @@ to load (`front/src/index.html`).
 | | Isolated? |
 |---|---|
 | Plugin **frontend** | ✅ sandboxed iframe, no bridge of its own, declared channels only |
-| Plugin **backend** | ❌ runs `require()`d inside the main process — plain `require('child_process')` works; `dependencies` declarations do not restrict it (verified: an external plugin with an empty manifest spawned a process and read `/etc/hostname`) |
+| Plugin **backend** | 🟡 external: own child process under Node's `--permission` — fs reads limited to its own dir/`node_modules`/runtime/tmp, writes to tmp only, `child_process` refused (`ERR_ACCESS_DENIED`, asserted in `pluginSandbox.spec.js`). Bundled: still `require()`d in main. Network is **not** restricted |
 | Privileged builtins (`child_process`, `net`, `http`, `https`, `tls`, `dns`, `dgram`, `worker_threads`) | ⚠️ external plugins must declare them in `manifest.dependencies`; bundled plugins get them implicitly |
 
-**Installing an external plugin is a full-trust decision**: its backend can do
-anything the app can. The installer and the plugin settings say so. Closing that
-gap (child-process backend + Node's `--permission` model) is tracked in #306 and
-is a project of its own, not a flag.
+**Installing an external plugin is a trust decision, and the blast radius is
+now bounded (#306 D1 + D2)**: the backend runs in its own child process under
+Node's `--permission` model, so it can read only its own directory, the project's
+`node_modules`, the runtime and its own temp dir, write only that temp dir, and
+cannot spawn processes. It is **not** a full sandbox: Node's permission model does
+not cover the network, so a plugin can still send out whatever it is allowed to
+read — which for a remote-desktop plugin includes live session data. Do not call
+this "plugin security".
 
 **Process runtime (default since #306 D1)**: each **external** plugin backend
-runs in its own child process instead of being `require()`d in main. Set
-`YAET_PLUGIN_RUNTIME=inproc` to go back to the old in-process path — one
-environment variable, no rebuild, for a plugin that misbehaves under the process
-runtime. Bundled plugins always run in main; the switch only affects third-party
+runs in its own child process instead of being `require()`d in main. A **packaged
+build has no downgrade switch**; `YAET_PLUGIN_RUNTIME=inproc` is honoured only in
+an unpackaged dev build (it is ignored, with a warning, when `app.isPackaged`),
+where it exists to bisect a plugin that misbehaves under the process runtime.
+Bundled plugins always run in main; the switch only affects third-party
 backends. In the process runtime the backend no longer receives live `ipcMain`,
 `expressApp`, `terminalMap`, `sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
 IPC registration and invocation go through a main-process gate

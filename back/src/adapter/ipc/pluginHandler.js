@@ -62,7 +62,11 @@ function initPluginHandler(log, platform, options = {}) {
   initialized = true;
 
   const { ipcMain } = require('electron');
-  pluginManager = new PluginManager(path.resolve(__dirname, '../../..'), log, { ipc: ipcMain });
+  pluginManager = new PluginManager(path.resolve(__dirname, '../../..'), log, {
+    ipc: ipcMain,
+    // A released build has no in-process fallback for external plugin backends (#306).
+    packaged: options.packaged === true,
+  });
   Object.assign(pluginManager, { utilityProcess: options.utilityProcess || null, shell: require('electron').shell, getWebContents: options.getWebContents || (() => null) });
   pluginManager.platform = platform || null;
   pluginManager.discover();

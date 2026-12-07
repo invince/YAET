@@ -74,6 +74,27 @@ function warnings(log) {
   return log.calls.filter(([level]) => level === 'warn').map(([, msg]) => String(msg)).join('\n');
 }
 
+describe('external plugin runtime mode', () => {
+  it('refuses the inproc downgrade in a packaged build', () => {
+    const { appRoot, log } = setup();
+    // This suite sets YAET_PLUGIN_RUNTIME=inproc globally (see the top of the
+    // file); a packaged build must ignore it, so an operator cannot turn the
+    // in-process fallback back on in a released app (#306: no escape hatch).
+    const pm = new PluginManager(appRoot, log, { packaged: true });
+    assert.equal(pm.processRuntime, true);
+    assert.ok(
+      log.calls.some(([level, msg]) => level === 'warn' && /inproc ignored in a packaged build/.test(msg)),
+      'a refused downgrade must be logged, not silent',
+    );
+  });
+
+  it('honours it in an unpackaged dev build', () => {
+    const { appRoot, log } = setup();
+    const pm = new PluginManager(appRoot, log, { packaged: false });
+    assert.equal(pm.processRuntime, false);
+  });
+});
+
 describe('enabled list', () => {
   it('normalizes true and object entries, dropping anything else', () => {
     const { pm } = setup({ enabled: { a: true, b: { enabled: true, hash: 'h' }, c: false, d: 'x' } });
