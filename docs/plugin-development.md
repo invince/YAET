@@ -478,7 +478,7 @@ module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createR
 | `expressApp` | `() => Express` | Backend REST API (for file explorers) |
 | `settings` | `() => Settings` | App settings (lazy-loaded) |
 | `projectRequire` | Function | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
-| `appRoot` | string | Absolute path to the project root (for reference) |
+| `appRoot` | string | Absolute path to the project root — **bundled plugins only**; external plugins do not receive it. |
 
 ### Step 3: Write the Runtime Connector
 

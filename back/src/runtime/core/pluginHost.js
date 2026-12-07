@@ -460,14 +460,15 @@ class PluginManager {
     const restrictedRequire = this._createRestrictedRequire(projectRequire, plugin.manifest, plugin.source);
     const restrictedRuntime = this._createRestrictedRuntime(context.runtimeAPI, plugin.manifest);
 
-    const pluginContext = {
-      ...context,
+    const restricted = {
       ipcMain: restrictedIpc,
       secretService: restrictedSecrets,
       runtimeAPI: restrictedRuntime,
       projectRequire: restrictedRequire,
-      appRoot,
     };
+    const pluginContext = plugin.source === 'external'
+      ? this._externalPluginContext(context, restricted)
+      : { ...context, ...restricted, appRoot };
 
     try {
       const backendModule = require(backendPath);
@@ -491,6 +492,26 @@ class PluginManager {
     } catch (err) {
       this.logger.error(`[PluginManager] Failed to load plugin ${id}:`, err.message);
     }
+  }
+
+  /**
+   * The whole surface an external plugin backend can see. Deliberately a literal:
+   * a key added to the host context must not reach third-party code by default.
+   * `appRoot` is withheld — no plugin uses it, and it discloses the install path.
+   */
+  _externalPluginContext(context, restricted) {
+    return {
+      logger: context.logger,
+      platform: context.platform,
+      terminalMap: context.terminalMap,
+      sessionRegistry: context.sessionRegistry,
+      proxyService: context.proxyService,
+      proxyTunnel: context.proxyTunnel,
+      knownHostsService: context.knownHostsService,
+      expressApp: context.expressApp,
+      settings: context.settings,
+      ...restricted,
+    };
   }
 
   /**

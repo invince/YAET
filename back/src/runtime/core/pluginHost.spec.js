@@ -448,6 +448,102 @@ module.exports = {
     assert.equal(pm.plugins.get('nobackend').loaded, false);
     assert.match(warnings(log), /Backend entry not found/);
   });
+
+  it('external plugins see exactly the whitelisted context keys', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { keys: Object.keys(ctx) };
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', { enabled: true }), backend);
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('ext');
+    assert.equal(plugin.loaded, true);
+    assert.deepEqual(plugin.module.seen.keys.sort(), [
+      'expressApp', 'ipcMain', 'logger', 'knownHostsService', 'platform',
+      'projectRequire', 'proxyService', 'proxyTunnel', 'runtimeAPI',
+      'secretService', 'sessionRegistry', 'settings', 'terminalMap',
+    ].sort());
+  });
+
+  it('external plugins do not receive appRoot', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { hasAppRoot: 'appRoot' in ctx };
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', { enabled: true }), backend);
+    pm.discover();
+    pm.loadAll(ctx);
+
+    assert.equal(pm.plugins.get('ext').loaded, true);
+    assert.equal(pm.plugins.get('ext').module.seen.hasAppRoot, false);
+  });
+
+  it('does not leak host-added context keys to external plugins', () => {
+    const { pm, bundledDir, externalDir } = setup({ enabled: { ext: true } });
+    addPlugin(externalDir, manifest('ext', { enabled: true }), `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = {
+      mainWindow: ctx.mainWindow,
+      allSecrets: ctx.allSecrets,
+      hasMainWindow: 'mainWindow' in ctx,
+    };
+  }
+};`);
+    addPlugin(bundledDir, manifest('b', { enabled: true }), `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { hasMainWindow: 'mainWindow' in ctx };
+  }
+};`);
+    pm.discover();
+    pm.loadAll({ ...ctx, mainWindow: { secret: 1 }, allSecrets: () => [] });
+
+    const ext = pm.plugins.get('ext').module.seen;
+    assert.equal(ext.mainWindow, undefined);
+    assert.equal(ext.allSecrets, undefined);
+    assert.equal(ext.hasMainWindow, false);
+    assert.equal(pm.plugins.get('b').module.seen.hasMainWindow, true);
+  });
+
+  it('external plugins still get working restricted capabilities', () => {
+    const { pm, externalDir, log } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = {
+      ipc: typeof ctx.ipcMain.handle,
+      secrets: ctx.secretService().secrets.map(s => s.id),
+      sep: ctx.projectRequire('path').sep,
+    };
+    ctx.ipcMain.handle('ext:ok', () => 'ok');
+    ctx.ipcMain.handle('ext:bad', () => 'bad');
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', {
+      enabled: true, ipc: { invoke: ['ext:ok'] }, secretTypes: ['ssh'],
+    }), backend);
+    const handled = [];
+    pm.ipc = { handle: (c) => handled.push(c), on() {}, removeHandler() {}, removeAllListeners() {} };
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('ext');
+    assert.equal(plugin.loaded, true);
+    assert.equal(plugin.module.seen.ipc, 'function');
+    assert.deepEqual(plugin.module.seen.secrets, ['s1']);
+    assert.equal(typeof plugin.module.seen.sep, 'string');
+    assert.deepEqual(handled, ['ext:ok']);
+    assert.match(warnings(log), /undeclared channel: ext:bad/);
+  });
 });
 
 describe('manifest output', () => {
