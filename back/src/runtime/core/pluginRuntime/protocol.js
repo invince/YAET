@@ -23,6 +23,24 @@
  *     {t:'express.call', id, method, url, headers, params, bodyMode, body}
  *     {t:'express.body.chunk', id, data}     // Buffer, via __buf
  *     {t:'express.body.end', id}
+ *
+ * #306 D1-c added terminal and session proxying (append-only). The new
+ * messages are:
+ *
+ *   child -> main
+ *     {t:'terminal.register', id, meta:{type, cols, rows}}
+ *     {t:'terminal.unregister', id}
+ *     {t:'session.register', id, type, owner, events}
+ *     {t:'session.unregister', id}
+ *     {t:'session.event', id, name, payload}   // payload: {data,error,code}
+ *     {t:'session.call.result', id, callId, ok, value?, error?}
+ *
+ *   main -> child
+ *     {t:'terminal.input', id, data}
+ *     {t:'terminal.resize', id, cols, rows}
+ *     {t:'terminal.close', id}
+ *     {t:'terminal.meta', id, cols, rows}      // the core's queued resize
+ *     {t:'session.call', id, callId, method, args}
  */
 
 const VERSION = 1;

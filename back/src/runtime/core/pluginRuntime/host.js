@@ -13,6 +13,8 @@ const path = require('path');
 const { checkChannel } = require('../pluginChannels');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../../policy/action');
 const { ExpressBridge } = require('./expressBridge');
+const { RemoteSession } = require('./remoteSession');
+const { installTerminalBridge } = require('./terminalBridge');
 
 function jsonSnapshot(value) {
   if (value === undefined) return null;
@@ -40,8 +42,21 @@ class PluginRuntimeHost {
    * @param {Function} [deps.getSettings] - () => settings value
    * @param {Function} [deps.getSecrets] - () => secret list / {secrets}
    * @param {Function} [deps.getWebContents] - () => webContents-like ({send})
+   * @param {object|Function} [deps.terminalMap] - shared Map or getter
+   * @param {object|Function} [deps.sessionRegistry] - registry or getter
    */
-  constructor({ log, transportFactory, ipcMain, shell, getSettings, getSecrets, getWebContents, expressApp }) {
+  constructor({
+    log,
+    transportFactory,
+    ipcMain,
+    shell,
+    getSettings,
+    getSecrets,
+    getWebContents,
+    expressApp,
+    terminalMap,
+    sessionRegistry,
+  }) {
     this.log = log;
     this.transportFactory = transportFactory;
     this.ipcMain = ipcMain || null;
@@ -50,6 +65,10 @@ class PluginRuntimeHost {
     this.getSecrets = getSecrets || (() => []);
     this.getWebContents = getWebContents || (() => null);
     this.expressApp = typeof expressApp === 'function' ? expressApp : () => expressApp || null;
+    this.getTerminalMap = typeof terminalMap === 'function' ? terminalMap : () => terminalMap || null;
+    this.getSessionRegistry = typeof sessionRegistry === 'function'
+      ? sessionRegistry
+      : () => sessionRegistry || null;
 
     this.plugin = null;
     this.transport = null;
@@ -57,6 +76,10 @@ class PluginRuntimeHost {
     this._pending = new Map(); // call id -> {resolve, reject}
     this._nextId = 0;
     this._expressBridge = null;
+    this._terminal = null;
+    this._sessions = new Map(); // id -> RemoteSession
+    this._sessionCalls = new Map(); // callId -> {resolve, reject}
+    this._nextSessionCall = 0;
 
     this._readyResolve = null;
     this._readyReject = null;
@@ -94,6 +117,15 @@ class PluginRuntimeHost {
       this.log.warn(`[pluginRuntime] ${pluginId} stderr: ${String(text).trim()}`);
     });
     this.transport.onExit((code, signal) => this._onExit(code, signal));
+
+    const terminalMap = this.getTerminalMap();
+    this._terminal = terminalMap
+      ? installTerminalBridge(terminalMap, {
+        onInputMissing: (id, err) => this.log.warn(
+          `[pluginRuntime] ${pluginId} terminal input for ${id} failed: ${(err && err.message) || err}`,
+        ),
+      })
+      : null;
 
     const app = this.expressApp();
     this._expressBridge = app
@@ -172,7 +204,37 @@ class PluginRuntimeHost {
       this._expressBridge.dispose();
       this._expressBridge = null;
     }
+    this._cleanupTerminalAndSessions();
     this.transport = null;
+  }
+
+  /**
+   * Terminal proxy entry point used by `terminalBridge` (the bridge passes
+   * `this` as the host). `terminal.*` messages carry their own `id`.
+   */
+  call(method, payload) {
+    if (typeof method === 'string' && method.startsWith('terminal.')) {
+      try {
+        this.transport.send({ t: method, ...(payload || {}) });
+        return Promise.resolve();
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    }
+    return Promise.reject(new Error(`Unknown plugin runtime call: ${method}`));
+  }
+
+  _callSession(id, method, args) {
+    const callId = String(this._nextSessionCall++);
+    return new Promise((resolve, reject) => {
+      this._sessionCalls.set(callId, { resolve, reject });
+      try {
+        this.transport.send({ t: 'session.call', id, callId, method, args });
+      } catch (err) {
+        this._sessionCalls.delete(callId);
+        reject(err);
+      }
+    });
   }
 
   callIn(kind, channel, data, event) {
@@ -211,6 +273,24 @@ class PluginRuntimeHost {
         break;
       case 'express.register':
         this._onExpressRegister(msg);
+        break;
+      case 'terminal.register':
+        this._onTerminalRegister(msg);
+        break;
+      case 'terminal.unregister':
+        if (this._terminal) this._terminal.release(msg.id);
+        break;
+      case 'session.register':
+        this._onSessionRegister(msg);
+        break;
+      case 'session.unregister':
+        this._onSessionUnregister(msg.id);
+        break;
+      case 'session.event':
+        this._onSessionEvent(msg);
+        break;
+      case 'session.call.result':
+        this._onSessionCallResult(msg);
         break;
       case 'express.result':
       case 'express.chunk':
@@ -356,7 +436,14 @@ class PluginRuntimeHost {
     // Wire kinds are handle/on; the manifest/policy gate speaks invoke/on.
     const gateKind = kind === 'handle' ? 'invoke' : 'on';
 
-    const verdict = checkChannel({ pluginId, manifest, kind: gateKind, channel });
+    let verdict = checkChannel({ pluginId, manifest, kind: gateKind, channel });
+    // `manifest.ipc.send` describes what the *renderer* sends, and the plugin
+    // answers those with `ipcMain.on` — the in-process path accepts the union of
+    // send/invoke/on, so refusing a `send`-declared channel here would break
+    // plugins that work in `inproc` (docker-terminal declares exactly that).
+    if (!verdict.ok && kind === 'on') {
+      verdict = checkChannel({ pluginId, manifest, kind: 'send', channel });
+    }
     if (!verdict.ok) {
       this.log.warn(
         `[pluginRuntime] ${pluginId} refused ${kind}:${channel} (${verdict.code})`,
@@ -432,6 +519,78 @@ class PluginRuntimeHost {
     } catch {}
   }
 
+  _onTerminalRegister(msg) {
+    if (!this._terminal) {
+      const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+      this.log.warn(`[pluginRuntime] ${pluginId} registered a terminal with no terminalMap`);
+      return;
+    }
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    this._terminal.claim(msg.id, pluginId, this, msg.meta || {});
+  }
+
+  _onSessionRegister(msg) {
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    const registry = this.getSessionRegistry();
+    if (!registry) {
+      this.log.warn(`[pluginRuntime] ${pluginId} registered a session with no sessionRegistry`);
+      return;
+    }
+    if (this._sessions.has(msg.id)) this._onSessionUnregister(msg.id);
+
+    const proxy = new RemoteSession({
+      id: msg.id,
+      type: msg.type,
+      owner: msg.owner,
+      host: {
+        call: (method, args) => this._callSession(msg.id, method, args),
+        warn: (message) => this.log.warn(`[pluginRuntime] ${pluginId} ${message}`),
+      },
+    });
+    this._sessions.set(msg.id, proxy);
+    registry.register(msg.id, msg.type, msg.owner, proxy);
+  }
+
+  _onSessionUnregister(id) {
+    this._sessions.delete(id);
+    const registry = this.getSessionRegistry();
+    if (registry) registry.unregister(id);
+  }
+
+  _onSessionEvent(msg) {
+    const proxy = this._sessions.get(msg.id);
+    if (!proxy) return;
+    try {
+      proxy.emit(msg.name, msg.payload);
+    } catch (err) {
+      // EventEmitter re-throws `error` when nobody is listening. A plugin's
+      // session must not take the main process down for that; surface it.
+      if (msg.name !== 'error') throw err;
+      const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+      this.log.warn(
+        `[pluginRuntime] ${pluginId} session ${msg.id} error: `
+        + `${(msg.payload && msg.payload.error) || (err && err.message) || 'unknown error'}`,
+      );
+    }
+  }
+
+  _onSessionCallResult(msg) {
+    const pending = this._sessionCalls.get(msg.callId);
+    if (!pending) return;
+    this._sessionCalls.delete(msg.callId);
+    if (msg.ok) {
+      pending.resolve(msg.value);
+      return;
+    }
+    const error = msg.error instanceof Error
+      ? msg.error
+      : Object.assign(
+        new Error((msg.error && msg.error.message) || 'Plugin session call failed'),
+        { code: msg.error && msg.error.code },
+      );
+    pending.reject(error);
+  }
+
   _onExpressRegister(msg) {
     const reply = (ok, error) => {
       try {
@@ -492,10 +651,31 @@ class PluginRuntimeHost {
     }
     this._pending.clear();
 
+    this._cleanupTerminalAndSessions();
+
     this._settleReady(Object.assign(
       new Error(`Plugin '${pluginId}' exited before ready`),
       { code: 'PLUGIN_RUNTIME_START_FAILED' },
     ));
+  }
+
+  _cleanupTerminalAndSessions() {
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    if (this._terminal) this._terminal.releaseAllFor(pluginId);
+
+    const registry = this.getSessionRegistry();
+    for (const id of [...this._sessions.keys()]) {
+      if (registry) registry.unregister(id);
+    }
+    this._sessions.clear();
+
+    for (const [, pending] of this._sessionCalls) {
+      pending.reject(Object.assign(
+        new Error(`Plugin '${pluginId}' exited`),
+        { code: 'PLUGIN_RUNTIME_EXITED' },
+      ));
+    }
+    this._sessionCalls.clear();
   }
 
   _cleanupChannels() {

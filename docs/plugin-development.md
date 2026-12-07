@@ -257,9 +257,21 @@ behind the token gate), is exclusive per `(method, path)` (first registration
 wins; a duplicate is refused with `PLUGIN_ROUTE_TAKEN`), receives the raw
 multipart body stream (capped at 128 MiB, `PLUGIN_REQUEST_TOO_LARGE` beyond
 that), and its response must eventually `end` (the child's shim sends the final
-chunk on `end`). Terminal/session streams and connector factories are still
-**not implemented**: calling them throws `PLUGIN_CAPABILITY_NOT_IMPLEMENTED`
-rather than silently returning `undefined`.
+chunk on `end`).
+
+Terminals and sessions are supported. `terminalMap.set(id, entry)` stays local
+to the child (the real PTY/exec stream never crosses), while main stores a proxy
+entry whose `callback/resize/close` are forwarded; `sessionRegistry.register()`
+installs a proxy session in main (`EventEmitter`, `write/connect/close/resize`
+go back as RPC) so `session_attach`/`SessionRegistry` keep working. Events cross
+as `output`/`disconnect`/`error`/`shellClose` with only `{data, error, code}`.
+`runtimeAPI` is a child-local registry: `registerConnector()` accepts only the
+manifest's `profileType`, `createConnector()` builds the real session in the
+child, and `getApprovalManager()` throws `PLUGIN_CAPABILITY_NOT_IMPLEMENTED` —
+approvals have to happen in main. Connector factories registered this way are
+not visible to main's AI tools. A plugin that opens its own sockets (e.g.
+`spice-remote-desktop`'s local WS listener) still has to declare those modules
+in `manifest.dependencies`; the process runtime does not bypass the allowlist.
 This is **execution separation and a narrower visible surface, not a sandbox**:
 the child is still full Node (`fs`, `net`, `child_process`), and a plugin's
 `dependencies` declaration is still documentation until the D2 permission work

@@ -595,6 +595,12 @@ class PluginManager {
     const expressAppGetter = typeof context.expressApp === 'function'
       ? context.expressApp
       : () => context.expressApp;
+    const terminalMapGetter = typeof context.terminalMap === 'function'
+      ? context.terminalMap
+      : () => context.terminalMap;
+    const sessionRegistryGetter = typeof context.sessionRegistry === 'function'
+      ? context.sessionRegistry
+      : () => context.sessionRegistry;
 
     const runtime = new PluginRuntimeHost({
       log: this.logger,
@@ -605,6 +611,8 @@ class PluginManager {
       getSecrets: secretsGetter,
       getWebContents: this.getWebContents,
       expressApp: expressAppGetter,
+      terminalMap: terminalMapGetter,
+      sessionRegistry: sessionRegistryGetter,
     });
     plugin.runtime = runtime;
 

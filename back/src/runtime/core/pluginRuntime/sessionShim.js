@@ -1,0 +1,209 @@
+/**
+ * Session registry + runtime API shims for the plugin child (#306 D1-c).
+ *
+ * The plugin keeps the real session object (a PTY/exec stream) in this
+ * process. Main only gets a proxy: session events are mirrored over the wire
+ * and `write/connect/close/resize` come back as `session.call` messages.
+ *
+ * `runtimeAPI` is implemented locally: a connector factory is just a function
+ * the plugin handed to itself, so it never needs to cross the boundary. The
+ * approval manager does — approvals must be decided in the main process.
+ */
+
+const SESSION_EVENTS = ['output', 'disconnect', 'error', 'shellClose'];
+
+function eventPayload(name, value) {
+  const out = {};
+  if (value instanceof Error) {
+    out.error = value.message;
+    if (value.code !== undefined) out.code = value.code;
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    if (value.data !== undefined) out.data = value.data;
+    if (value.error !== undefined) {
+      out.error = value.error instanceof Error ? value.error.message : value.error;
+    }
+    if (value.code !== undefined) out.code = value.code;
+    return out;
+  }
+  if (typeof value === 'string' && name === 'error') out.error = value;
+  return out;
+}
+
+// Methods main may invoke on a plugin session. The plugin's session object can
+// expose anything it likes; main must not be able to reach the rest of it
+// through a typo or a future refactor.
+const SESSION_METHODS = new Set([
+  'write', 'connect', 'close', 'resize', 'isAlive', 'isConnected', 'getSystemMetrics',
+]);
+
+function createSessionRegistry({ send, manifest } = {}) {
+  const local = new Map();
+  const attached = new WeakSet();
+
+  function attach(id, session) {
+    if (!session || typeof session.on !== 'function') return;
+    // Re-registering the same session (a reconnect) must not stack a second
+    // set of listeners: every output chunk would be mirrored twice.
+    if (attached.has(session)) return;
+    attached.add(session);
+    for (const name of SESSION_EVENTS) {
+      session.on(name, (value) => {
+        send({ t: 'session.event', id, name, payload: eventPayload(name, value) });
+      });
+    }
+  }
+
+  const registry = {
+    register(id, type, owner, session) {
+      const entry = { id, type, owner, session };
+      local.set(id, entry);
+      attach(id, session);
+      send({ t: 'session.register', id, type, owner, events: SESSION_EVENTS.slice() });
+      return entry;
+    },
+
+    unregister(id) {
+      local.delete(id);
+      send({ t: 'session.unregister', id });
+    },
+
+    get(id) {
+      return local.get(id);
+    },
+
+    has(id) {
+      return local.has(id);
+    },
+
+    keys() {
+      return local.keys();
+    },
+
+    values() {
+      return local.values();
+    },
+
+    entries() {
+      return local.entries();
+    },
+
+    forEach(callback, thisArg) {
+      local.forEach((value, key) => callback.call(thisArg, value, key, registry));
+    },
+
+    get size() {
+      return local.size;
+    },
+
+    delete(id) {
+      registry.unregister(id);
+    },
+
+    async handleCall({ id, callId, method, args } = {}) {
+      const entry = local.get(id);
+      if (!entry || !entry.session) {
+        send({
+          t: 'session.call.result',
+          id,
+          callId,
+          ok: false,
+          error: { code: 'SESSION_NOT_FOUND', message: `No session registered for '${id}'` },
+        });
+        return;
+      }
+      if (!SESSION_METHODS.has(method)) {
+        send({
+          t: 'session.call.result',
+          id,
+          callId,
+          ok: false,
+          error: { code: 'SESSION_METHOD_NOT_ALLOWED', message: `Method '${method}' is not proxyable` },
+        });
+        return;
+      }
+      const fn = entry.session[method];
+      if (typeof fn !== 'function') {
+        send({
+          t: 'session.call.result',
+          id,
+          callId,
+          ok: false,
+          error: { code: 'SESSION_METHOD_MISSING', message: `Session has no method '${method}'` },
+        });
+        return;
+      }
+      try {
+        const value = await fn.apply(entry.session, Array.isArray(args) ? args : []);
+        send({ t: 'session.call.result', id, callId, ok: true, value });
+      } catch (err) {
+        send({
+          t: 'session.call.result',
+          id,
+          callId,
+          ok: false,
+          error: {
+            code: 'SESSION_CALL_FAILED',
+            message: (err && err.message) || String(err),
+          },
+        });
+      }
+    },
+  };
+
+  return registry;
+}
+
+function createRuntimeAPI({ send, manifest, log } = {}) {
+  const declaredType = manifest && manifest.profileType;
+  const connectors = new Map();
+  const configResolvers = new Map();
+
+  const warn = (...parts) => {
+    if (log && typeof log.warn === 'function') return log.warn(...parts);
+    try {
+      send({ t: 'log', level: 'warn', parts });
+    } catch (_) {
+      /* no IPC left */
+    }
+    return undefined;
+  };
+
+  return {
+    registerConnector(type, factory) {
+      if (type !== declaredType) {
+        warn(
+          `[pluginRuntime] plugin blocked from registering connector for type "${type}" `
+          + `(declared: ${declaredType})`,
+        );
+        return;
+      }
+      connectors.set(type, factory);
+    },
+
+    createConnector(type, logger, config = {}) {
+      const factory = connectors.get(type);
+      if (typeof factory !== 'function') {
+        throw Object.assign(
+          new Error(`No connector registered for ${type}`),
+          { code: 'CONNECTOR_NOT_REGISTERED' },
+        );
+      }
+      return factory(logger, config);
+    },
+
+    registerConfigResolver(type, resolver) {
+      configResolvers.set(type, resolver);
+    },
+
+    getApprovalManager() {
+      throw Object.assign(
+        new Error('Approvals must be handled in the main process (#306 D1-c)'),
+        { code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED' },
+      );
+    },
+  };
+}
+
+module.exports = { createSessionRegistry, createRuntimeAPI };

@@ -14,6 +14,8 @@ const path = require('path');
 const Module = require('module');
 const { encode, decode } = require('./protocol');
 const { createExpressApp } = require('./expressShim');
+const { createTerminalMap } = require('./terminalShim');
+const { createSessionRegistry, createRuntimeAPI } = require('./sessionShim');
 
 const CAPABILITY_NOT_IMPLEMENTED = 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED';
 
@@ -46,6 +48,8 @@ const pendingCaps = new Map();
 const pendingRegistrations = new Map();
 const pendingRoutes = new Map(); // express.register id -> {method, path}
 let expressHandle = null;
+let terminalHandle = null;
+let sessionHandle = null;
 
 function normalizeError(value) {
   if (value instanceof Error) return value;
@@ -293,12 +297,28 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     };
   };
 
+  const terminalMap = createTerminalMap({
+    send: (msg) => send(msg),
+    onWarn: (...parts) => logger.warn(...parts),
+  });
+  const sessionRegistry = createSessionRegistry({
+    send: (msg) => send(msg),
+    manifest: init.manifest || {},
+  });
+  const runtimeAPI = createRuntimeAPI({
+    send: (msg) => send(msg),
+    manifest: init.manifest || {},
+    log: logger,
+  });
+  terminalHandle = terminalMap;
+  sessionHandle = sessionRegistry;
+
   // Key order matches PluginManager._externalPluginContext(); no appRoot.
   return {
     logger,
     platform,
-    terminalMap: capabilityStub('terminalMap'),
-    sessionRegistry: capabilityStub('sessionRegistry'),
+    terminalMap,
+    sessionRegistry,
     proxyService: capabilityStub('proxyService'),
     proxyTunnel: capabilityStub('proxyTunnel'),
     knownHostsService: capabilityStub('knownHostsService'),
@@ -306,7 +326,7 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     settings: () => settings,
     ipcMain: ipcShim,
     secretService,
-    runtimeAPI: capabilityStub('runtimeAPI'),
+    runtimeAPI,
     projectRequire,
   };
 }
@@ -379,6 +399,21 @@ function dispatch(raw) {
     case 'express.body.chunk':
     case 'express.body.end':
       if (expressHandle) expressHandle(msg);
+      break;
+    case 'terminal.input':
+      if (terminalHandle) terminalHandle.handleInput(msg);
+      break;
+    case 'terminal.resize':
+      if (terminalHandle) terminalHandle.handleResize(msg);
+      break;
+    case 'terminal.close':
+      if (terminalHandle) terminalHandle.handleClose(msg);
+      break;
+    case 'terminal.meta':
+      if (terminalHandle) terminalHandle.handleMeta(msg);
+      break;
+    case 'session.call':
+      if (sessionHandle) sessionHandle.handleCall(msg);
       break;
     default: break;
   }

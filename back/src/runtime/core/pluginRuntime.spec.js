@@ -412,6 +412,45 @@ test('filters secrets by the manifest secretTypes in the main process', async (t
   assert.equal(result.forbidden, null);
 });
 
+test('accepts an on-listener for a channel declared under ipc.send', async (t) => {
+  const sandbox = makeSandbox();
+  // docker-terminal does exactly this: the renderer *sends* the channel, the
+  // plugin listens with ipcMain.on, so it is declared in manifest.ipc.send.
+  const manifest = baseManifest({
+    id: 'rt-send-declared',
+    ipc: { invoke: [], send: ['legacy.send.declared'], on: [] },
+  });
+  writeExternalPlugin(sandbox, manifest, `
+const { ipcMain } = require('electron');
+
+module.exports = {
+  createRoutes() {
+    ipcMain.on('legacy.send.declared', () => {});
+  },
+};
+`);
+
+  const log = makeLog();
+  const ipc = makeFakeIpc();
+  process.env[RUNTIME_FLAG] = 'process';
+  const pm = new PluginManager(sandbox.appRoot, log, { ipc });
+  pm.discover();
+  t.after(async () => {
+    for (const [, plugin] of pm.plugins) {
+      if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
+    }
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+    delete process.env[RUNTIME_FLAG];
+  });
+
+  const started = pm.plugins.get('rt-send-declared');
+  await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+
+  assert.equal(started.loaded, true);
+  assert.equal(ipc.listenerCount('legacy.send.declared'), 1, 'the listener must be mounted');
+  assert.equal(logText(log).includes('PLUGIN_CHANNEL_DENIED'), false);
+});
+
 test('refuses to listen on a channel another owner already has', async (t) => {
   const sandbox = makeSandbox();
   const manifest = baseManifest({
