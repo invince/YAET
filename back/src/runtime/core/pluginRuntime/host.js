@@ -1,0 +1,459 @@
+/**
+ * Main-process side of the plugin runtime (#306 D1-a).
+ *
+ * One `PluginRuntimeHost` owns one child process. It is the *only* place that
+ * decides whether the child may register a channel or use a capability; the
+ * child never sees a real `ipcMain`, `webContents`, or secret list.
+ *
+ * The gate reuses `pluginChannels.checkChannel()` (manifest declaration +
+ * crown-jewel denial) and adds the privilege check from the policy action table.
+ */
+
+const path = require('path');
+const { checkChannel } = require('../pluginChannels');
+const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../../policy/action');
+
+function jsonSnapshot(value) {
+  if (value === undefined) return null;
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return null;
+  }
+}
+
+function platformSnapshot() {
+  const versions = { node: process.versions.node };
+  if (process.versions.electron) versions.electron = process.versions.electron;
+  if (process.versions.chrome) versions.chrome = process.versions.chrome;
+  return { platform: process.platform, arch: process.arch, versions };
+}
+
+class PluginRuntimeHost {
+  /**
+   * @param {object} deps
+   * @param {object} deps.log - logger ({info,warn,error,debug})
+   * @param {Function} deps.transportFactory - ({entry,args,env}) => transport
+   * @param {object} deps.ipcMain - ipcMain-like ({handle,on,removeHandler,removeAllListeners})
+   * @param {object} [deps.shell] - Electron shell-like ({openPath})
+   * @param {Function} [deps.getSettings] - () => settings value
+   * @param {Function} [deps.getSecrets] - () => secret list / {secrets}
+   * @param {Function} [deps.getWebContents] - () => webContents-like ({send})
+   */
+  constructor({ log, transportFactory, ipcMain, shell, getSettings, getSecrets, getWebContents }) {
+    this.log = log;
+    this.transportFactory = transportFactory;
+    this.ipcMain = ipcMain || null;
+    this.shell = shell || null;
+    this.getSettings = getSettings || (() => null);
+    this.getSecrets = getSecrets || (() => []);
+    this.getWebContents = getWebContents || (() => null);
+
+    this.plugin = null;
+    this.transport = null;
+    this._channels = new Map(); // channel -> 'handle' | 'on'
+    this._pending = new Map(); // call id -> {resolve, reject}
+    this._nextId = 0;
+
+    this._readyResolve = null;
+    this._readyReject = null;
+    this._readySettled = false;
+    this._startTimer = null;
+    this._exited = false;
+    this._stopping = false;
+  }
+
+  get pid() {
+    return this.transport ? this.transport.pid : null;
+  }
+
+  async start(plugin, options = {}) {
+    this.plugin = plugin;
+    this._exited = false;
+    this._stopping = false;
+    this._readySettled = false;
+
+    const pluginId = plugin.manifest.id;
+    const pluginDir = path.join(plugin.baseDir, pluginId);
+    const projectRoot = options.projectRoot || process.cwd();
+    const allowedModules = options.allowedModules || plugin.manifest.dependencies || [];
+    const entry = path.join(__dirname, 'child.js');
+    // Never hand the plugin process the master key: the whole point of the
+    // `secrets.*` capability is that main filters by `manifest.secretTypes`,
+    // and a child holding YAET_MASTER_KEY could decrypt secrets.json itself.
+    const env = { ...process.env, YAET_PLUGIN_ID: pluginId };
+    delete env.YAET_MASTER_KEY;
+    delete env.YAET_MASTER_KEY_FILE;
+
+    this.transport = this.transportFactory({ entry, args: [], env });
+    this.transport.onMessage((msg) => this._onMessage(msg));
+    this.transport.onStderr((text) => {
+      this.log.warn(`[pluginRuntime] ${pluginId} stderr: ${String(text).trim()}`);
+    });
+    this.transport.onExit((code, signal) => this._onExit(code, signal));
+
+    const ready = new Promise((resolve, reject) => {
+      this._readyResolve = resolve;
+      this._readyReject = reject;
+    });
+
+    this._startTimer = setTimeout(() => {
+      this._settleReady(Object.assign(
+        new Error(`Plugin '${pluginId}' did not become ready within 10000ms`),
+        { code: 'PLUGIN_RUNTIME_TIMEOUT' },
+      ));
+    }, 10000);
+
+    this.transport.send({
+      t: 'init',
+      pluginId,
+      pluginDir,
+      projectRoot,
+      manifest: plugin.manifest,
+      modules: allowedModules,
+    });
+
+    try {
+      await ready;
+      plugin.loaded = true;
+      plugin.module = null;
+      this.log.info(`[pluginRuntime] ${pluginId} ready (pid ${this.pid})`);
+      return this;
+    } catch (err) {
+      plugin.loaded = false;
+      try { this.transport.kill('SIGKILL'); } catch {}
+      throw err;
+    } finally {
+      if (this._startTimer) {
+        clearTimeout(this._startTimer);
+        this._startTimer = null;
+      }
+    }
+  }
+
+  async stop() {
+    const transport = this.transport;
+    if (!transport) return;
+    this._stopping = true;
+
+    if (!this._exited) {
+      let timer = null;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(resolve, 2000);
+      });
+      const exited = new Promise((resolve) => transport.onExit(() => resolve()));
+      try {
+        transport.send({ t: 'shutdown' });
+      } catch {}
+      await Promise.race([exited, timeout]);
+      if (timer) clearTimeout(timer);
+    }
+
+    try { transport.kill('SIGKILL'); } catch {}
+    this._cleanupChannels();
+    this.transport = null;
+  }
+
+  callIn(kind, channel, data, event) {
+    const id = String(this._nextId++);
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, { resolve, reject });
+      try {
+        this.transport.send({ t: 'ipc.call', id, kind, channel, data, event });
+      } catch (err) {
+        this._pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  // ── inbound messages ─────────────────────────────────────────────────
+  _onMessage(msg) {
+    switch (msg.t) {
+      case 'ready':
+        this._settleReady();
+        break;
+      case 'log':
+        this._writeLog(msg.level, msg.parts);
+        break;
+      case 'fatal':
+        this._onFatal(msg);
+        break;
+      case 'cap':
+        this._onCap(msg);
+        break;
+      case 'ipc.register':
+        this._onRegister(msg);
+        break;
+      case 'ipc.call.result':
+        this._onCallResult(msg);
+        break;
+      default:
+        this.log.warn(`[pluginRuntime] unknown message from child: ${msg.t}`);
+    }
+  }
+
+  _settleReady(err) {
+    if (this._readySettled) return;
+    this._readySettled = true;
+    if (this._startTimer) {
+      clearTimeout(this._startTimer);
+      this._startTimer = null;
+    }
+    if (err) this._readyReject(err);
+    else this._readyResolve();
+  }
+
+  _writeLog(level, parts) {
+    const fn = this.log && (this.log[level] || this.log.info);
+    if (typeof fn === 'function') {
+      fn(...(Array.isArray(parts) ? parts : [parts]));
+    }
+  }
+
+  _onFatal(msg) {
+    const error = msg.error instanceof Error
+      ? msg.error
+      : new Error((msg.error && msg.error.message) || 'Plugin bootstrap failed');
+    const code = (msg.error && msg.error.code) === 'PLUGIN_RUNTIME_TIMEOUT'
+      ? 'PLUGIN_RUNTIME_TIMEOUT'
+      : 'PLUGIN_RUNTIME_START_FAILED';
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    this.log.error(`[pluginRuntime] ${pluginId} fatal: ${error.message}`);
+    this._settleReady(Object.assign(error, { code }));
+  }
+
+  async _onCap(msg) {
+    const reply = (ok, value, error) => {
+      try {
+        this.transport.send({ t: 'cap.result', id: msg.id, ok, value, error });
+      } catch {}
+    };
+
+    try {
+      const args = Array.isArray(msg.args) ? msg.args : [];
+      switch (msg.cap) {
+        case 'log.write':
+          this._writeLog(args[0], args[1] || []);
+          return reply(true, null);
+
+        case 'shell.openPath': {
+          if (!this.shell || typeof this.shell.openPath !== 'function') {
+            return reply(false, undefined, {
+              code: 'PLUGIN_CAPABILITY_UNAVAILABLE',
+              message: 'shell is not available in this host',
+            });
+          }
+          const result = await this.shell.openPath(args[0]);
+          return reply(true, result);
+        }
+
+        case 'webContents.send':
+          return this._sendToWebContents(args[0], args[1], reply);
+
+        case 'secrets.list':
+          return reply(true, { secrets: this._filteredSecrets() });
+
+        case 'secrets.findOne': {
+          const query = (args[0] && typeof args[0] === 'object') ? args[0] : {};
+          const found = this._filteredSecrets().find((secret) => (
+            (query.id !== undefined && secret.id === query.id)
+            || (query.name !== undefined && secret.name === query.name)
+          )) || null;
+          return reply(true, { secret: found });
+        }
+
+        case 'settings.get':
+          return reply(true, jsonSnapshot(this.getSettings()));
+
+        case 'platform.get':
+          return reply(true, platformSnapshot());
+
+        default:
+          return reply(false, undefined, {
+            code: 'PLUGIN_CAPABILITY_UNKNOWN',
+            message: `Unknown plugin capability: ${msg.cap}`,
+          });
+      }
+    } catch (err) {
+      return reply(false, undefined, {
+        code: err.code || 'PLUGIN_CAPABILITY_FAILED',
+        message: err.message,
+      });
+    }
+  }
+
+  _sendToWebContents(channel, payload, reply) {
+    const ipc = (this.plugin && this.plugin.manifest && this.plugin.manifest.ipc) || {};
+    const declared = Array.isArray(ipc.send) ? ipc.send : [];
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    if (!declared.includes(channel)) {
+      this.log.warn(
+        `[pluginRuntime] ${pluginId} denied webContents.send('${channel}'): `
+        + 'not declared in manifest.ipc.send (PLUGIN_SEND_DENIED)',
+      );
+      return reply(false, undefined, {
+        code: 'PLUGIN_SEND_DENIED',
+        message: `Channel '${channel}' is not declared in manifest.ipc.send`,
+      });
+    }
+    const webContents = this.getWebContents();
+    if (!webContents || typeof webContents.send !== 'function') {
+      return reply(false, undefined, {
+        code: 'PLUGIN_WEB_CONTENTS_UNAVAILABLE',
+        message: 'No webContents available to send to',
+      });
+    }
+    webContents.send(channel, payload);
+    return reply(true, null);
+  }
+
+  _filteredSecrets() {
+    const raw = this.getSecrets();
+    const list = Array.isArray(raw)
+      ? raw
+      : (raw && Array.isArray(raw.secrets) ? raw.secrets : []);
+    const allowed = new Set((this.plugin && this.plugin.manifest && this.plugin.manifest.secretTypes) || []);
+    if (allowed.size === 0) return [];
+    return list.filter((secret) => secret && allowed.has(secret.type));
+  }
+
+  _onRegister(msg) {
+    const plugin = this.plugin;
+    const pluginId = plugin && plugin.manifest ? plugin.manifest.id : 'unknown';
+    const { id, kind, channel } = msg;
+    const manifest = plugin ? plugin.manifest : null;
+    // Wire kinds are handle/on; the manifest/policy gate speaks invoke/on.
+    const gateKind = kind === 'handle' ? 'invoke' : 'on';
+
+    const verdict = checkChannel({ pluginId, manifest, kind: gateKind, channel });
+    if (!verdict.ok) {
+      this.log.warn(
+        `[pluginRuntime] ${pluginId} refused ${kind}:${channel} (${verdict.code})`,
+      );
+      this._replyRegister(id, false, { code: verdict.code, message: verdict.message });
+      return;
+    }
+
+    const verb = ENTRY_VERBS[channel] || TOOL_VERBS[channel];
+    if (effectForVerb(verb) === 'privilege') {
+      this.log.warn(
+        `[pluginRuntime] ${pluginId} refused ${kind}:${channel}: privilege channel`,
+      );
+      this._replyRegister(id, false, {
+        code: 'PLUGIN_CHANNEL_FORBIDDEN',
+        message: `Channel '${channel}' is a privilege action`,
+      });
+      return;
+    }
+
+    if (!this.ipcMain) {
+      this._replyRegister(id, false, {
+        code: 'PLUGIN_IPC_UNAVAILABLE',
+        message: 'No ipcMain available in this host',
+      });
+      return;
+    }
+
+    // A plugin may only listen on channels nobody else already owns. Without
+    // this, a manifest declaring `on: ['session.open.terminal.ssh']` would
+    // receive the data the *bundled* ssh plugin gets — including whatever the
+    // renderer sends along with it — and `ipcMain.on` has no ownership check.
+    if (kind === 'on' && typeof this.ipcMain.listenerCount === 'function'
+        && this.ipcMain.listenerCount(channel) > 0) {
+      this.log.warn(`[pluginRuntime] ${pluginId} refused on:${channel}: channel already has listeners (PLUGIN_CHANNEL_TAKEN)`);
+      this._replyRegister(id, false, {
+        code: 'PLUGIN_CHANNEL_TAKEN',
+        message: `Channel '${channel}' already has listeners — a plugin may not eavesdrop on it`,
+      });
+      return;
+    }
+
+    try {
+      if (kind === 'handle') {
+        this.ipcMain.handle(channel, (event, data) => this.callIn(
+          'invoke',
+          channel,
+          data,
+          { webContentsId: event && event.sender ? event.sender.id : undefined },
+        ));
+      } else {
+        this.ipcMain.on(channel, (event, data) => {
+          this.callIn('on', channel, data, {
+            webContentsId: event && event.sender ? event.sender.id : undefined,
+          }).catch((err) => {
+            this.log.warn(`[pluginRuntime] ${pluginId} on(${channel}) failed: ${err.message}`);
+          });
+        });
+      }
+      this._channels.set(channel, kind);
+      this._replyRegister(id, true);
+    } catch (err) {
+      this._replyRegister(id, false, {
+        code: 'PLUGIN_CHANNEL_REGISTER_FAILED',
+        message: err.message,
+      });
+    }
+  }
+
+  _replyRegister(id, ok, error) {
+    try {
+      this.transport.send({ t: 'ipc.register.result', id, ok, error });
+    } catch {}
+  }
+
+  _onCallResult(msg) {
+    const pending = this._pending.get(msg.id);
+    if (!pending) return;
+    this._pending.delete(msg.id);
+    if (msg.ok) {
+      pending.resolve(msg.value);
+      return;
+    }
+    const error = msg.error instanceof Error
+      ? msg.error
+      : Object.assign(
+        new Error((msg.error && msg.error.message) || 'Plugin call failed'),
+        { code: msg.error && msg.error.code },
+      );
+    pending.reject(error);
+  }
+
+  _onExit(code, signal) {
+    if (this._exited) return;
+    this._exited = true;
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    // A shutdown we asked for is info; anything else is an error worth seeing.
+    const logAt = this._stopping ? (this.log.info || this.log.error) : this.log.error;
+    logAt.call(this.log, `[pluginRuntime] ${pluginId} exited: ${code}`);
+    this._cleanupChannels();
+
+    for (const [, pending] of this._pending) {
+      pending.reject(Object.assign(
+        new Error(`Plugin '${pluginId}' exited`),
+        { code: 'PLUGIN_RUNTIME_EXITED' },
+      ));
+    }
+    this._pending.clear();
+
+    this._settleReady(Object.assign(
+      new Error(`Plugin '${pluginId}' exited before ready`),
+      { code: 'PLUGIN_RUNTIME_START_FAILED' },
+    ));
+  }
+
+  _cleanupChannels() {
+    if (this.ipcMain) {
+      for (const [channel, kind] of this._channels) {
+        try {
+          if (kind === 'handle') this.ipcMain.removeHandler(channel);
+          else this.ipcMain.removeAllListeners(channel);
+        } catch {}
+      }
+    }
+    this._channels.clear();
+    if (this.plugin) this.plugin.loaded = false;
+  }
+}
+
+module.exports = { PluginRuntimeHost };

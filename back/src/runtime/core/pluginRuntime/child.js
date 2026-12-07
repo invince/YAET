@@ -1,0 +1,368 @@
+/**
+ * Plugin child bootstrap (#306 D1-a).
+ *
+ * One external plugin = one process. This file is forked/utilityProcess-forked
+ * by `host.js`, installs the capability shims, builds the 13-key context, then
+ * `require()`s the plugin backend. It never touches Electron: electron requires
+ * are intercepted and answered with a shim whose `ipcMain`/`shell` are RPC stubs.
+ *
+ * Everything the plugin can reach from here either runs in this process (fs,
+ * net, …) or becomes a `cap` request the main process decides on.
+ */
+
+const path = require('path');
+const Module = require('module');
+const { encode, decode } = require('./protocol');
+
+const CAPABILITY_NOT_IMPLEMENTED = 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED';
+
+let messageId = 0;
+function nextId() {
+  return String(messageId++);
+}
+
+function send(msg) {
+  const encoded = encode(msg);
+  if (process.parentPort && typeof process.parentPort.postMessage === 'function') {
+    process.parentPort.postMessage(encoded);
+    return;
+  }
+  if (typeof process.send === 'function') {
+    process.send(encoded);
+    return;
+  }
+  throw new Error('Plugin runtime has no IPC channel to the main process');
+}
+
+function safeSend(msg) {
+  try {
+    send(msg);
+  } catch {}
+}
+
+// ── pending request/response tables ────────────────────────────────────
+const pendingCaps = new Map();
+const pendingRegistrations = new Map();
+
+function normalizeError(value) {
+  if (value instanceof Error) return value;
+  const err = new Error((value && value.message) || String(value || 'Plugin capability failed'));
+  if (value && value.code !== undefined) err.code = value.code;
+  return err;
+}
+
+function capRequest(cap, method, args) {
+  const id = nextId();
+  return new Promise((resolve, reject) => {
+    pendingCaps.set(id, { resolve, reject });
+    send({ t: 'cap', id, cap, method, args });
+  });
+}
+
+function onCapResult(msg) {
+  const pending = pendingCaps.get(msg.id);
+  if (!pending) return;
+  pendingCaps.delete(msg.id);
+  if (msg.ok) pending.resolve(msg.value);
+  else pending.reject(normalizeError(msg.error));
+}
+
+// ── ipc shim (no real ipcMain exists in this process) ──────────────────
+const handlers = new Map();
+const listeners = new Map();
+
+const ipcShim = {
+  handle(channel, fn) {
+    handlers.set(channel, fn);
+    const id = nextId();
+    pendingRegistrations.set(id, { kind: 'handle', channel });
+    send({ t: 'ipc.register', id, kind: 'handle', channel });
+  },
+  on(channel, fn) {
+    if (!listeners.has(channel)) listeners.set(channel, new Set());
+    listeners.get(channel).add(fn);
+    const id = nextId();
+    pendingRegistrations.set(id, { kind: 'on', channel });
+    send({ t: 'ipc.register', id, kind: 'on', channel });
+  },
+  removeHandler(channel) {
+    handlers.delete(channel);
+  },
+  removeAllListeners(channel) {
+    if (channel === undefined) {
+      handlers.clear();
+      listeners.clear();
+    } else {
+      listeners.delete(channel);
+    }
+  },
+};
+
+function onRegisterResult(msg) {
+  const entry = pendingRegistrations.get(msg.id);
+  if (entry) pendingRegistrations.delete(msg.id);
+  if (msg.ok) return;
+  if (!entry) return;
+  if (entry.kind === 'handle') handlers.delete(entry.channel);
+  else listeners.delete(entry.channel);
+}
+
+function makeEvent(eventMeta) {
+  const webContentsId = eventMeta && eventMeta.webContentsId;
+  return {
+    sender: {
+      id: webContentsId,
+      send(channel, payload) {
+        send({ t: 'cap', id: nextId(), cap: 'webContents.send', args: [channel, payload] });
+      },
+    },
+  };
+}
+
+async function handleIpcCall(msg) {
+  const { id, kind, channel, data } = msg;
+  try {
+    const event = makeEvent(msg.event);
+    let value;
+    if (kind === 'invoke' || kind === 'handle') {
+      const fn = handlers.get(channel);
+      if (typeof fn !== 'function') {
+        throw Object.assign(new Error(`No handler registered for '${channel}'`), {
+          code: 'PLUGIN_HANDLER_MISSING',
+        });
+      }
+      value = await fn(event, data);
+    } else {
+      const set = listeners.get(channel);
+      if (!set || set.size === 0) {
+        throw Object.assign(new Error(`No listener registered for '${channel}'`), {
+          code: 'PLUGIN_HANDLER_MISSING',
+        });
+      }
+      for (const fn of set) await fn(event, data);
+    }
+    send({ t: 'ipc.call.result', id, ok: true, value });
+  } catch (error) {
+    send({ t: 'ipc.call.result', id, ok: false, error });
+  }
+}
+
+// ── electron shim (must be installed before requiring the plugin) ───────
+let shimInstalled = false;
+function installElectronShim() {
+  if (shimInstalled) return;
+  shimInstalled = true;
+
+  const electronShim = {
+    ipcMain: ipcShim,
+    shell: {
+      openPath(target) {
+        return capRequest('shell.openPath', null, [target]);
+      },
+    },
+  };
+
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return electronShim;
+    return originalLoad.apply(this, arguments);
+  };
+
+  const originalRequire = Module.prototype.require;
+  Module.prototype.require = function (request) {
+    if (request === 'electron') return electronShim;
+    return originalRequire.apply(this, arguments);
+  };
+}
+
+// ── restricted require (same rules as PluginManager._createRestrictedRequire) ─
+const BUILTINS = new Set([
+  'path', 'fs', 'fs/promises', 'os', 'crypto', 'events', 'stream',
+  'url', 'util', 'zlib', 'buffer', 'string_decoder', 'timers', 'assert',
+  'querystring',
+]);
+
+const PRIVILEGED = new Set([
+  'child_process', 'net', 'http', 'https', 'tls', 'dns', 'dgram', 'worker_threads',
+]);
+
+function normalizeModuleName(name) {
+  return (typeof name === 'string' && name.startsWith('node:'))
+    ? name.slice('node:'.length)
+    : name;
+}
+
+function createRestrictedRequire(init) {
+  const base = Module.createRequire(path.join(init.projectRoot, 'noop.js'));
+  const allowedDeps = new Set((init.manifest && init.manifest.dependencies) || []);
+
+  return function restrictedRequire(moduleName) {
+    const name = normalizeModuleName(moduleName);
+    if (BUILTINS.has(name)) return base(moduleName);
+    if (PRIVILEGED.has(name)) {
+      if (allowedDeps.has(name)) return base(moduleName);
+      throw new Error(
+        `Module "${name}" is a privileged builtin — declare it in manifest.dependencies to use it`,
+      );
+    }
+    if (allowedDeps.has(name) || allowedDeps.has(moduleName)) return base(moduleName);
+    throw new Error(`Module "${moduleName}" is not allowed — add it to manifest dependencies`);
+  };
+}
+
+// ── capability placeholders for phases b/c ─────────────────────────────
+function capabilityStub(name) {
+  const message = `Plugin capability "${name}" is not available in the process runtime yet (#306 D1-b/c)`;
+  const fail = () => {
+    throw Object.assign(new Error(message), { code: CAPABILITY_NOT_IMPLEMENTED });
+  };
+  const target = function () { fail(); };
+  return new Proxy(target, {
+    get(_target, prop) {
+      if (prop === 'then' || typeof prop === 'symbol') return undefined;
+      return fail;
+    },
+    apply() { fail(); },
+    construct() { fail(); },
+  });
+}
+
+async function fetchCapSafe(cap) {
+  try {
+    return await capRequest(cap);
+  } catch (err) {
+    safeSend({ t: 'log', level: 'warn', parts: [`[pluginRuntime] ${cap} failed: ${err.message}`] });
+    return null;
+  }
+}
+
+async function fetchSecrets() {
+  try {
+    const res = await capRequest('secrets.list');
+    if (Array.isArray(res)) return res;
+    if (res && Array.isArray(res.secrets)) return res.secrets;
+    return [];
+  } catch (err) {
+    safeSend({ t: 'log', level: 'warn', parts: [`[pluginRuntime] secrets.list failed: ${err.message}`] });
+    return [];
+  }
+}
+
+function buildContext(init, { projectRequire, secrets, settings, platform }) {
+  const logger = {
+    info: (...parts) => send({ t: 'log', level: 'info', parts }),
+    warn: (...parts) => send({ t: 'log', level: 'warn', parts }),
+    error: (...parts) => send({ t: 'log', level: 'error', parts }),
+    debug: (...parts) => send({ t: 'log', level: 'debug', parts }),
+  };
+
+  const secretService = function secretService() {
+    return {
+      secrets,
+      findSecretById(id) {
+        return secrets.find((s) => s && s.id === id) || null;
+      },
+      findSecretByName(name) {
+        return secrets.find((s) => s && s.name === name) || null;
+      },
+    };
+  };
+
+  // Key order matches PluginManager._externalPluginContext(); no appRoot.
+  return {
+    logger,
+    platform,
+    terminalMap: capabilityStub('terminalMap'),
+    sessionRegistry: capabilityStub('sessionRegistry'),
+    proxyService: capabilityStub('proxyService'),
+    proxyTunnel: capabilityStub('proxyTunnel'),
+    knownHostsService: capabilityStub('knownHostsService'),
+    expressApp: capabilityStub('expressApp'),
+    settings: () => settings,
+    ipcMain: ipcShim,
+    secretService,
+    runtimeAPI: capabilityStub('runtimeAPI'),
+    projectRequire,
+  };
+}
+
+let initialized = false;
+
+async function bootstrap(init) {
+  installElectronShim();
+  const projectRequire = createRestrictedRequire(init);
+  const secrets = await fetchSecrets();
+  const settings = await fetchCapSafe('settings.get');
+  const platform = await fetchCapSafe('platform.get');
+  const ctx = buildContext(init, { projectRequire, secrets, settings, platform });
+
+  const backendPath = path.resolve(init.pluginDir, init.manifest.backend || './backend/index.js');
+  const backendModule = require(backendPath);
+  const routes = typeof backendModule.createRoutes === 'function'
+    ? backendModule.createRoutes
+    : backendModule.register;
+  if (typeof routes !== 'function') {
+    throw Object.assign(
+      new Error(`Plugin ${init.pluginId} exports neither createRoutes() nor register()`),
+      { code: 'PLUGIN_ROUTES_MISSING' },
+    );
+  }
+  await routes.call(backendModule, ctx);
+  send({ t: 'ready', pid: process.pid });
+}
+
+async function handleInit(msg) {
+  if (initialized) return;
+  initialized = true;
+  if (initTimer) {
+    clearTimeout(initTimer);
+    initTimer = null;
+  }
+  try {
+    await bootstrap(msg);
+  } catch (err) {
+    safeSend({ t: 'fatal', error: err });
+    setTimeout(() => process.exit(1), 20);
+  }
+}
+
+function dispatch(raw) {
+  const msg = decode(raw);
+  switch (msg.t) {
+    case 'init': handleInit(msg); break;
+    case 'ipc.call': handleIpcCall(msg); break;
+    case 'shutdown': process.exit(0); break;
+    case 'cap.result': onCapResult(msg); break;
+    case 'ipc.register.result': onRegisterResult(msg); break;
+    default: break;
+  }
+}
+
+// ── fatal handlers: report, never swallow ──────────────────────────────
+process.on('uncaughtException', (error) => {
+  safeSend({ t: 'fatal', error });
+  setTimeout(() => process.exit(1), 20);
+});
+
+process.on('unhandledRejection', (reason) => {
+  const error = reason instanceof Error ? reason : new Error(String(reason));
+  safeSend({ t: 'fatal', error });
+  setTimeout(() => process.exit(1), 20);
+});
+
+// ── wait for init (10s), then dispatch ─────────────────────────────────
+let initTimer = setTimeout(() => {
+  safeSend({
+    t: 'fatal',
+    error: Object.assign(new Error('Plugin did not receive init within 10000ms'), {
+      code: 'PLUGIN_RUNTIME_TIMEOUT',
+    }),
+  });
+  setTimeout(() => process.exit(1), 20);
+}, 10000);
+
+if (process.parentPort && typeof process.parentPort.on === 'function') {
+  process.parentPort.on('message', (event) => dispatch(event.data));
+} else if (typeof process.on === 'function') {
+  process.on('message', (raw) => dispatch(raw));
+}

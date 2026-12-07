@@ -33,6 +33,11 @@ class PluginManager {
     this.appRoot = appRoot;
     this.logger = logger;
     this.ipc = options.ipc || null;
+    // #306 D1-a: opt-in out-of-process external plugin backends. Default inproc.
+    this.processRuntime = process.env.YAET_PLUGIN_RUNTIME === 'process';
+    this.utilityProcess = options.utilityProcess || null;
+    this.shell = options.shell || null;
+    this.getWebContents = options.getWebContents || (() => null);
     this.plugins = new Map(); // id -> { manifest, loaded, module, source }
 
     // Bundled plugins (shipped with the app)
@@ -345,13 +350,27 @@ class PluginManager {
    */
   loadAll(context) {
     this._lastContext = context;
+    const pending = [];
     for (const [id, plugin] of this.plugins) {
       if (!plugin.manifest.enabled) {
         this.logger.info(`[PluginManager] Plugin ${id} is disabled, skipping`);
         continue;
       }
-      this._loadPlugin(id, plugin, context);
+      const result = this._loadPlugin(id, plugin, context);
+      if (result && typeof result.then === 'function') pending.push(result);
     }
+    // Bundled plugins are already loaded synchronously above; only external
+    // plugins in the process runtime are async. With the flag off this resolves
+    // immediately, so existing callers are unaffected.
+    // allSettled: one plugin failing to start must not reject the whole load.
+    if (pending.length === 0) return Promise.resolve();
+    return Promise.allSettled(pending).then((results) => {
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          this.logger.error(`[PluginManager] Plugin failed to start: ${result.reason && result.reason.message}`);
+        }
+      }
+    });
   }
 
   /**
@@ -363,6 +382,10 @@ class PluginManager {
     if (!context) {
       this.logger.warn('[PluginManager] No context available for reload');
       return;
+    }
+
+    if (this.processRuntime) {
+      return this._reloadExternalProcess(context);
     }
 
     // Remove IPC handlers for previously loaded external plugins before re-registering
@@ -384,6 +407,55 @@ class PluginManager {
     for (const [id, plugin] of this.plugins) {
       if (plugin.source === 'external' && !plugin.loaded) {
         this._loadPlugin(id, plugin, context);
+      }
+    }
+
+    this.writeMergedManifest();
+    this.logger.info('[PluginManager] External plugins reloaded');
+  }
+
+  /**
+   * Process-runtime reload: stop every child first (their channels die with
+   * them), then rediscover and start fresh processes. Errors are logged, not
+   * thrown, because the IPC caller may not await this.
+   */
+  async _reloadExternalProcess(context) {
+    for (const [, plugin] of this.plugins) {
+      if (plugin.source === 'external' && plugin.runtime) {
+        try {
+          await plugin.runtime.stop();
+        } catch (err) {
+          this.logger.warn(`[PluginManager] Failed to stop plugin runtime: ${err.message}`);
+        }
+      }
+    }
+
+    for (const [, plugin] of this.plugins) {
+      if (plugin.source === 'external' && plugin.loaded) {
+        this._removePluginHandlers(plugin);
+      }
+    }
+
+    for (const [id, plugin] of this.plugins) {
+      if (plugin.source === 'external') {
+        this.plugins.delete(id);
+      }
+    }
+
+    this._scanDirectory(this.externalDir, 'external');
+
+    const pending = [];
+    for (const [id, plugin] of this.plugins) {
+      if (plugin.source === 'external' && !plugin.loaded) {
+        const result = this._loadPlugin(id, plugin, context);
+        if (result && typeof result.then === 'function') pending.push(result);
+      }
+    }
+
+    const results = await Promise.allSettled(pending);
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.logger.error(`[PluginManager] Plugin runtime reload failed: ${result.reason && result.reason.message}`);
       }
     }
 
@@ -447,6 +519,12 @@ class PluginManager {
       return;
     }
 
+    // #306 D1-a: external backends may run out of process. Bundled plugins keep
+    // the exact same in-process path below, flag or not.
+    if (this.processRuntime && plugin.source === 'external') {
+      return this._loadExternalOutOfProcess(id, plugin, context);
+    }
+
     // Provide a require function rooted at the project root so external plugins
     // can resolve npm deps (like ssh2) from the project's node_modules
     const appRoot = path.join(this.appRoot, '..');
@@ -492,6 +570,47 @@ class PluginManager {
     } catch (err) {
       this.logger.error(`[PluginManager] Failed to load plugin ${id}:`, err.message);
     }
+  }
+
+  /**
+   * Start an external plugin backend in its own process (#306 D1-a).
+   * Returns a Promise so loadAll() can await it without blocking bundled loads.
+   */
+  _loadExternalOutOfProcess(id, plugin, context) {
+    const { PluginRuntimeHost } = require('./pluginRuntime/host');
+    const { createForkTransport, createUtilityProcessTransport } = require('./pluginRuntime/transport');
+
+    const pluginDir = path.join(plugin.baseDir, id);
+    const projectRoot = path.join(this.appRoot, '..');
+    const transportFactory = this.utilityProcess
+      ? (opts) => createUtilityProcessTransport({ utilityProcess: this.utilityProcess, ...opts })
+      : (opts) => createForkTransport(opts);
+
+    const settingsGetter = typeof context.settings === 'function'
+      ? context.settings
+      : () => context.settings;
+    const secretsGetter = typeof context.secretService === 'function'
+      ? context.secretService
+      : () => context.secretService;
+
+    const runtime = new PluginRuntimeHost({
+      log: this.logger,
+      transportFactory,
+      ipcMain: this.ipc,
+      shell: this.shell,
+      getSettings: settingsGetter,
+      getSecrets: secretsGetter,
+      getWebContents: this.getWebContents,
+    });
+    plugin.runtime = runtime;
+
+    return runtime.start(plugin, {
+      allowedModules: plugin.manifest.dependencies || [],
+      projectRoot,
+    }).catch((err) => {
+      this.logger.error(`[PluginManager] Failed to start plugin ${id} in process runtime: ${err.message}`);
+      throw err;
+    });
   }
 
   /**

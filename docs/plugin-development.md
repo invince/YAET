@@ -239,6 +239,23 @@ anything the app can. The installer and the plugin settings say so. Closing that
 gap (child-process backend + Node's `--permission` model) is tracked in #306 and
 is a project of its own, not a flag.
 
+**Opt-in process runtime (`YAET_PLUGIN_RUNTIME=process`)**: with the flag set,
+each **external** plugin backend runs in its own child process instead of being
+`require()`d in main; the default stays `inproc` and changes nothing. In that
+mode the backend no longer receives live `ipcMain`, `expressApp`, `terminalMap`,
+`sessionRegistry`, or `runtimeAPI` objects: `require('electron')` is shimmed,
+IPC registration and invocation go through a main-process gate
+(`pluginChannels.checkChannel()` + the privilege table), and only an explicit
+capability list (`log.write`, `shell.openPath`, `webContents.send` for declared
+`ipc.send` channels, secrets filtered by `secretTypes`, read-only `settings` and
+`platform`) crosses the boundary. Capabilities that are not implemented yet
+(express routes, terminal/session proxies, connector factories) throw
+`PLUGIN_CAPABILITY_NOT_IMPLEMENTED` rather than silently returning `undefined`.
+This is **execution separation and a narrower visible surface, not a sandbox**:
+the child is still full Node (`fs`, `net`, `child_process`), and a plugin's
+`dependencies` declaration is still documentation until the D2 permission work
+lands. Installing an external plugin remains a full-trust act either way.
+
 ## Directory Structure
 
 ### Bundled Plugins (shipped with app)

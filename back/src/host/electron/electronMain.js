@@ -152,7 +152,7 @@ if (process.argv.includes('--acp') || process.argv.slice(1).includes('acp')) {
 }
 // ── End ACP mode ───────────────────────────────────────────────────────
 
-const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage } = require('electron');
+const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage, utilityProcess } = require('electron');
 
 const { createMenu } = require('./ui/menu');
 const { ConfigService, APP_CONFIG_PATH, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../runtime/services/configService");
@@ -316,7 +316,10 @@ app.on('ready', () => {
   }
 
   // ── Phase 1: Discover plugins and write merged manifest for preload.js ──
-  pluginManager = initPluginHandler(log, platform);
+  pluginManager = initPluginHandler(log, platform, {
+    utilityProcess,
+    getWebContents: () => mainWindow && mainWindow.webContents,
+  });
 
   runtime = new RuntimeAPI(log, { platform });
   runtime.setSecretRepo(() => allSecrets);
@@ -331,7 +334,7 @@ app.on('ready', () => {
   // ── Phase 2: Load plugin backends (after sessionRegistry is created) ────
   // Note: ipcMain is NOT passed directly — plugins get a restricted wrapper
   // that only allows registering handlers for declared channels (P0-S4 fix).
-  pluginManager.loadAll({
+  const loaded = pluginManager.loadAll({
     logger: log,
     platform,
     terminalMap,
@@ -346,6 +349,10 @@ app.on('ready', () => {
     expressApp: () => expressApp,
     settings: () => lastSettings,
   });
+  if (loaded && typeof loaded.then === 'function') {
+    loaded.then(() => log.info('[pluginRuntime] external plugins ready'))
+      .catch((err) => log.error(`[pluginRuntime] startup failed: ${err && err.message}`));
+  }
 
   // External plugins reach main through this one gate, never through
   // window.electronAPI (#289). Installed after the backends so the channels they

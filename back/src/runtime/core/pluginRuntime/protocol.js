@@ -1,0 +1,65 @@
+/**
+ * Wire format for the plugin runtime (#306 D1-a).
+ *
+ * Everything that crosses the process boundary is JSON-safe. Two values are
+ * not: `Buffer` (structured clone would turn it into a `Uint8Array` and lose
+ * the type) and `Error` (clone keeps only a subset of its fields). Both get an
+ * explicit marker so the receiver can rebuild the original shape.
+ *
+ * Field names are frozen: later phases add messages, never rename these.
+ */
+
+const VERSION = 1;
+
+function encode(value) {
+  if (Buffer.isBuffer(value)) {
+    return { __buf: value.toString('base64') };
+  }
+  if (value instanceof Error) {
+    return {
+      __err: {
+        name: value.name,
+        message: value.message,
+        code: value.code,
+        stack: value.stack,
+      },
+    };
+  }
+  if (Array.isArray(value)) {
+    return value.map(encode);
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value)) {
+      out[key] = encode(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function decode(value) {
+  if (Array.isArray(value)) {
+    return value.map(decode);
+  }
+  if (value && typeof value === 'object') {
+    if (typeof value.__buf === 'string') {
+      return Buffer.from(value.__buf, 'base64');
+    }
+    if (value.__err && typeof value.__err === 'object') {
+      const err = new Error(value.__err.message);
+      if (value.__err.name) err.name = value.__err.name;
+      if (value.__err.code !== undefined) err.code = value.__err.code;
+      if (value.__err.stack) err.stack = value.__err.stack;
+      return err;
+    }
+    const out = {};
+    for (const key of Object.keys(value)) {
+      out[key] = decode(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+module.exports = { VERSION, encode, decode };
