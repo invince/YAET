@@ -113,10 +113,10 @@ Each spec skips cleanly when its gate is unset, so a bare checkout stays green.
 | `_22_s3_plugin.spec.ts` | moto+boto3 in the same venv | external S3 plugin: real bucket listing, missing-bucket failure |
 | `_23_spice_plugin.spec.ts` | — (`test.fixme`) | blocked: the external-plugin session frame renders nothing at all (blank tab) |
 | `_24_telnet_tab.spec.ts` | `YAET_E2E_TELNET_CONTAINER=1` | telnet login + shell, refused port shows an error |
-| `_25_sftp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SFTP failed-listing path; **list case is `fixme`** |
+| `_25_sftp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SFTP real listing + failed-listing path |
 | `_26_scp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SCP listing + failed-listing path |
 | `_27_ftp_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | FTP listing (passive range published on loopback) |
-| `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | **`fixme`**: seed into the root-owned `ro` share never lands |
+| `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | **`fixme`**: the bundled client (`v9u-smb2`) cannot authenticate against modern Samba — MD4 blocked by OpenSSL 3, and NTLMv1 rejected (`STATUS_INVALID_PARAMETER`); needs a client upgrade or a deliberate legacy-OpenSSL tradeoff |
 | `_29_serial_terminal.spec.ts` | `YAET_E2E_SERIAL=1` | **`fixme`**: pty master marker never reaches xterm |
 | `_30_winrm_terminal.spec.ts` | — | negative only: no WinRM server on a Linux dev box; failure must be visible |
 

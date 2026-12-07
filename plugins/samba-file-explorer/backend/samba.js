@@ -2,11 +2,33 @@ const path = require('path');
 const SMB2 = require('v9u-smb2');
 const { FileExplorerRuntimeApi } = require('../../../back/src/runtime/interfaces/fileExplorerRuntimeApi');
 
+/**
+ * The profile form has no host field: SHARE_PATH carries `<host>/<share>`.
+ * Every caller (UI registration, AI tools, bulk download) hands us that raw
+ * string, so split it here - otherwise SMB2 is asked for a share literally named
+ * "127.0.0.1/ro" and the explorer just shows an empty folder.
+ */
+function normalizeSambaConfig(config) {
+  const out = { ...(config || {}) };
+  const share = String(out.share || '');
+  // v9u-smb2 parses the UNC string itself (`\\host\share`) and ignores
+  // opt.host, so the value handed to it MUST be UNC - a bare "ro" throws
+  // "the share is not valid", and "host/ro" parses to ip "host/ro".
+  if (!share.includes('\\')) {
+    const parts = share.split('/').filter(Boolean);
+    // "host/share" -> host from the field, "share" alone -> the configured host.
+    const host = out.host || (parts.length > 1 ? parts[0] : '');
+    const shareName = parts.length > 1 ? parts[parts.length - 1] : parts[0] || '';
+    if (host && shareName) out.share = `\\\\${host}\\${shareName}`;
+  }
+  return out;
+}
+
 class SambaFileExplorer extends FileExplorerRuntimeApi {
   constructor(log, config) {
     super();
     this.log = log;
-    this.config = config;
+    this.config = normalizeSambaConfig(config);
   }
 
   _fixPath(p) {

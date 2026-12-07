@@ -142,7 +142,7 @@ test.describe('25. SFTP file explorer against the containerized sshd', () => {
   // FIXME(#306): SCP over the same sshd lists the seeded file, SFTP shows an empty
   // tree (verified side by side on 2026-12-07). Root cause not yet found - the
   // difference is SftpService/`path` handling, not the connection.
-  test.fixme('lists the seeded file through the SFTP explorer over the containerized sshd', async ({mainWindow}) => {
+  test('lists the seeded file through the SFTP explorer over the containerized sshd', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
     const marker = crypto.randomBytes(6).toString('hex');
     const fileName = `e2e-${marker}.txt`;

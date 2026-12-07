@@ -64,7 +64,9 @@ async function createSmbProfile(mainWindow: Page, name: string, password: string
   await mainWindow.waitForTimeout(200);
 
   await mainWindow.locator('app-samba-form input[formControlName="port"]').fill(SMB_PORT);
-  await mainWindow.locator('app-samba-form input[formControlName="share"]').fill('ro');
+  // The backend splits this field: <host>/<share>. Filling a bare 'ro' makes it
+  // dial host 'ro', which fails and leaves an empty pane.
+  await mainWindow.locator('app-samba-form input[formControlName="share"]').fill(`${SMB_HOST}/ro`);
   await mainWindow.locator('app-samba-form input[formControlName="domain"]').fill('WORKGROUP');
   await mainWindow.locator('app-samba-form app-auth-form mat-radio-group[formControlName="authType"] input[type="radio"]').nth(1).click({force: true});
   await mainWindow.waitForTimeout(200);
@@ -105,9 +107,17 @@ test.describe('28. Samba file explorer against the containerized samba', () => {
     await mainWindow.waitForTimeout(500);
   });
 
-  // FIXME(#306): the seed runs `docker compose exec ftp sh -c '> /data/smb/ro/...'`
-  // but `ro` is root-owned inside the samba container, so the file may never land -
-  // and the pane stays empty. Needs a seed path/share decision before asserting.
+  // FIXME(#306): product limitation, not a fixture bug. Verified on this machine:
+  //   * the seed DOES land (/data/smb/ro/e2e-*.txt exists, 644)
+  //   * `smbclient -L localhost -U tester%tester` inside the container lists the
+  //     shares and accepts the harness credentials
+  //   * the bundled client (v9u-smb2) cannot authenticate: without
+  //     --openssl-legacy-provider Node 22 refuses MD4 ("digital envelope routines
+  //     ::unsupported"); with the flag it reaches session setup and Samba answers
+  //     STATUS_INVALID_PARAMETER (v9u-smb2 only speaks NTLMv1, modern Samba
+  //     rejects it). The failure is swallowed and the pane shows "No files found."
+  // Fixing this needs a client upgrade or a deliberate security tradeoff
+  // (process-wide legacy OpenSSL provider), so it stays out of an e2e commit.
   test.fixme('lists the seeded file through the Samba explorer over the containerized samba', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
     const marker = crypto.randomBytes(6).toString('hex');
