@@ -10,14 +10,14 @@ repeat it.
 
 | Version | Theme | Span |
 | --- | --- | --- |
-| v1 | The remote connection console | 2025-01 → 2025-05 |
-| v2 | Secrets, cloud sync, proxies | 2025-11 → 2026-02 |
-| v3 | Built-in AI | 2026-02 → 2026-05 |
-| v4 | AI interaction lands, E2E reaches CI | 2026-05 |
-| v5 | First AI security review | 2026-05 |
-| v6 | Plugins, Phase 1 | 2026-05 |
-| v7 | Plugins, Phase 2 + protocol surface | 2026-06 → 2026-12 |
-| v8 | Backend re-architecture + real integration tests | 2026-12 → |
+| v1 | The **<u>remote connection</u>** console | 2025-01 → 2025-05 |
+| v2 | **<u>Secrets</u>**, **<u>cloud sync</u>**, **<u>proxies</u>** | 2025-11 → 2026-02 |
+| v3 | **<u>Built-in AI</u>** | 2026-02 → 2026-05 |
+| v4 | **<u>AI interaction</u>** lands, **<u>E2E</u>** reaches CI | 2026-05 |
+| v5 | First **<u>AI security review</u>** | 2026-05 |
+| v6 | **<u>Plugins</u>**, Phase 1 | 2026-05 |
+| v7 | **<u>Plugins</u>**, Phase 2 + **<u>MCP/ACP</u>** protocol surface | 2026-06 → 2026-12 |
+| v8 | **<u>Backend re-architecture</u>** + real **<u>integration tests</u>** | 2026-12 → |
 
 ---
 
@@ -25,7 +25,7 @@ repeat it.
 
 `0.9.0` (2025-01-12) → `1.1.3` (2025-05-09)
 
-**A terminal manager good enough to use every day.**
+**A <u>terminal manager</u> good enough to use every day.**
 
 - One connection manager: SSH / Telnet / WinRM / local terminal, with tabs,
   horizontal and vertical splits, tag/group navigation and themes.
@@ -42,8 +42,8 @@ capability was another branch in the host app, which became the debt v6 paid.
 
 `2.0.0` (2025-11-26) → `2.1.8` (2026-02-14)
 
-**From "a tool on this machine" to "a private tool that travels with you and
-never stores your keys".**
+**From "a tool on this machine" to a private tool that <u>travels with you and
+never stores your keys</u>.**
 
 - Secrets: passwords, private keys and passphrases go into the system keychain
   (Keytar), encrypted under a master key.
@@ -60,7 +60,7 @@ that constraint first.
 
 `3.0.0` (2026-02-14) → `3.1.4` (2026-05-12)
 
-**The first release where an agent could actually act.**
+**The first release where an <u>agent could actually act</u>.**
 
 - AI Assistant on two paths: Web mode (custom OpenAI-compatible endpoint) and
   ACP mode (Agent Client Protocol).
@@ -74,8 +74,8 @@ Cost: permissions became a real problem in this release. v5 exists because of it
 
 `4.0.0` (2026-05-14) → `4.0.3` (2026-05-15)
 
-**AI went from "a command in a side panel" to "an assistant at your elbow", and
-regression testing left the developer's desktop.**
+**AI went from "a command in a side panel" to <u>"an assistant at your elbow"</u>, and
+regression testing left <u>the developer's desktop</u>.**
 
 - 4.0.0: a draggable, resizable floating chat panel; visible thinking steps;
   session context injection (terminal output and metadata into the prompt); a
@@ -90,7 +90,7 @@ only worth anything when regressions are machine-verifiable.
 
 `5.0.0` (2026-05-23) → `5.1.0` (2026-05-28)
 
-**The first design pass that treats the agent as the threat.**
+**The first design pass that treats <u>the agent as the threat</u>.**
 
 - 5.0.0 AI Security & Permissions: limits and validation on filesystem
   manipulation from the agent.
@@ -104,7 +104,7 @@ is where they finally belong.
 
 `6.0.0` (2026-05-29)
 
-**Adding a connection type no longer means editing the main app.**
+**Adding a <u>connection type</u> no longer means editing the main app.**
 
 - Session profiles and their UI forms became stand-alone plugin components.
 - Bundled plugins (shipped in the bundle) were separated from external ones
@@ -113,11 +113,12 @@ is where they finally belong.
 Left over: only configuration and forms were plugins; the connection backends
 were still in the host. v7 finished the job.
 
-## v7 · Plugins, Phase 2 + protocol surface
+## v7 · Plugins, Phase 2 + MCP/ACP protocol surface
 
 `7.0.0` (2026-06-27) → `7.9.0` (2026-12-02)
 
-**From a GUI application to infrastructure other agents can drive.**
+**From a GUI application to <u>infrastructure other agents can drive</u>**, with
+**<u>MCP</u>** and **<u>ACP</u>** as its public surface.
 
 - 7.0.0, backends become plugins: terminals (SSH/Telnet/WinRM/Local) and remote
   desktops (VNC/RDP) are individual plugins; external plugins resolve their own
@@ -142,8 +143,8 @@ grown its own permission logic. That is exactly what v8 re-architected.
 
 `8.0.0` (2026-12-03) → current
 
-**The agent execution path becomes first-class: auditable, interruptible,
-rate-limited.**
+**The <u>agent execution path</u> becomes first-class: <u>auditable</u>, <u>interruptible</u>,
+<u>rate-limited</u>.**
 
 - 8.0.0: a packaged `--acp` entry point (equal to `--mcp`, real Node re-exec);
   bounded output capture plus disk spill and `exec_read` paging (200 MB of output
