@@ -665,3 +665,55 @@ module.exports = {
   assert.equal(plugin.runtime, undefined);
   assert.deepEqual(await ipc.invoke('inproc.echo', { a: 1 }), { ok: true, data: { a: 1 } });
 });
+// ── hang fixture (#306 DoD: a stuck plugin must not drag the app down) ──
+const HANGING_BACKEND_SOURCE = `
+const { ipcMain } = require('electron');
+
+module.exports = {
+  createRoutes() {
+    ipcMain.handle('test.pid', async () => process.pid);
+    // Once ready is out, freeze the event loop for 30s. A busy loop means
+    // the child can neither receive nor process the host's shutdown message —
+    // the only way the shutdown case (process.exit(0)) in child.js is missed,
+    // and exactly why stop() SIGKILLs after the 2s grace window.
+    setTimeout(() => {
+      const until = Date.now() + 30000;
+      while (Date.now() < until) { /* block */ }
+    }, 50);
+  },
+};
+`;
+
+test('SIGKILLs a hung child after the 2s grace window instead of waiting forever', async (t) => {
+  const h = await boot({ backend: HANGING_BACKEND_SOURCE });
+  t.after(() => h.teardown());
+
+  const runtime = h.plugin.runtime;
+  assert.ok(runtime.pid);
+
+  // Give the child time to enter its busy loop (starts 50ms after ready).
+  await delay(250);
+
+  // Observe how the child actually dies. transport.onExit appends, so this
+  // observer fires alongside stop()'s own exit listener.
+  let exitInfo = null;
+  runtime.transport.onExit((code, signal) => { exitInfo = { code, signal }; });
+
+  const startedAt = Date.now();
+  await runtime.stop();
+  const elapsed = Date.now() - startedAt;
+
+  // stop() must not hang: while the loop is blocked the shutdown message is
+  // unreachable, so the 2s timeout has to win the race against `exited`.
+  assert.ok(elapsed >= 1900, `stop() returned in ${elapsed}ms, expected the ~2000ms grace window`);
+  assert.ok(elapsed < 8000, `stop() waited ${elapsed}ms — it must not wait out a hung child`);
+
+  // The hung child was killed, not shut down politely: SIGKILL, not exit(0).
+  await waitFor(() => exitInfo !== null, 3000);
+  assert.equal(exitInfo.signal, 'SIGKILL');
+  assert.equal(exitInfo.code, null);
+
+  // The app side is cleaned up even though the child never said goodbye.
+  assert.equal(h.ipc.handlers.has('test.pid'), false);
+  assert.equal(h.plugin.loaded, false);
+});
