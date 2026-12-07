@@ -170,7 +170,7 @@ function createRuntimeAPI({ send, manifest, log } = {}) {
     return undefined;
   };
 
-  return {
+  const api = {
     registerConnector(type, factory) {
       if (type !== declaredType) {
         warn(
@@ -180,6 +180,9 @@ function createRuntimeAPI({ send, manifest, log } = {}) {
         return;
       }
       connectors.set(type, factory);
+      // Main needs a proxy factory in the shared connector registry, otherwise
+      // the built-in AI / session tools lose this connector entirely.
+      send({ t: 'connector.register', type });
     },
 
     createConnector(type, logger, config = {}) {
@@ -204,6 +207,71 @@ function createRuntimeAPI({ send, manifest, log } = {}) {
       );
     },
   };
+
+  // The connector host needs the same table this API writes into.
+  Object.defineProperty(api, 'connectors', { value: connectors, enumerable: false });
+  return api;
 }
 
-module.exports = { createSessionRegistry, createRuntimeAPI };
+/**
+ * Serves `connector.create` / `connector.call` from main (#306 D1-d).
+ *
+ * `create` runs the plugin's registered factory here, in the child, and returns
+ * an opaque handle; `call` invokes one method on that session. Main only ever
+ * sees the handle, never the session object.
+ */
+function createConnectorHost({ send, log, factories } = {}) {
+  const sessions = new Map(); // handleId -> session
+  const table = factories instanceof Map ? factories : new Map();
+  let nextHandle = 0;
+
+  const fail = (callId, code, message) => send({
+    t: 'connector.call.result', callId, ok: false, error: { code, message },
+  });
+
+  return {
+    handleCreate(msg = {}) {
+      const { callId, type } = msg;
+      const factory = table.get(type);
+      if (typeof factory !== 'function') {
+        fail(callId, 'CONNECTOR_NOT_REGISTERED', `No connector registered for ${type}`);
+        return;
+      }
+      try {
+        const session = factory(log, msg.config);
+        const handleId = String(nextHandle++);
+        sessions.set(handleId, session);
+        send({ t: 'connector.created', callId, handleId });
+      } catch (err) {
+        fail(callId, 'CONNECTOR_CREATE_FAILED', (err && err.message) || String(err));
+      }
+    },
+
+    async handleCall(msg = {}) {
+      const { callId, handleId, method, args } = msg;
+      const session = sessions.get(handleId);
+      if (!session) {
+        fail(callId, 'CONNECTOR_HANDLE_MISSING', `No connector session for handle ${handleId}`);
+        return;
+      }
+      const fn = session[method];
+      if (typeof fn !== 'function') {
+        fail(callId, 'CONNECTOR_METHOD_MISSING', `Connector has no method '${method}'`);
+        return;
+      }
+      try {
+        const value = await fn.apply(session, Array.isArray(args) ? args : []);
+        send({ t: 'connector.call.result', callId, ok: true, value });
+      } catch (err) {
+        send({
+          t: 'connector.call.result',
+          callId,
+          ok: false,
+          error: { code: (err && err.code) || 'CONNECTOR_CALL_FAILED', message: (err && err.message) || String(err) },
+        });
+      }
+    },
+  };
+}
+
+module.exports = { createSessionRegistry, createRuntimeAPI, createConnectorHost };

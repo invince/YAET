@@ -41,6 +41,17 @@
  *     {t:'terminal.close', id}
  *     {t:'terminal.meta', id, cols, rows}      // the core's queued resize
  *     {t:'session.call', id, callId, method, args}
+ *
+ * #306 D1-d added connector factory proxying (append-only). The new messages are:
+ *
+ *   child -> main
+ *     {t:'connector.register', type}
+ *     {t:'connector.created', callId, handleId}
+ *     {t:'connector.call.result', callId, ok, value?, error?}
+ *
+ *   main -> child
+ *     {t:'connector.create', callId, type, config}
+ *     {t:'connector.call', callId, handleId, method, args}
  */
 
 const VERSION = 1;

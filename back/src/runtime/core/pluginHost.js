@@ -611,6 +611,7 @@ class PluginManager {
       getSecrets: secretsGetter,
       getWebContents: this.getWebContents,
       expressApp: expressAppGetter,
+      connectorRegistry: require('../../runtime/connectors/registry'),
       terminalMap: terminalMapGetter,
       sessionRegistry: sessionRegistryGetter,
     });

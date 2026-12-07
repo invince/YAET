@@ -14,6 +14,7 @@ const { checkChannel } = require('../pluginChannels');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../../policy/action');
 const { ExpressBridge } = require('./expressBridge');
 const { RemoteSession } = require('./remoteSession');
+const { ConnectorBridge } = require('./connectorBridge');
 const { installTerminalBridge } = require('./terminalBridge');
 
 function jsonSnapshot(value) {
@@ -56,6 +57,7 @@ class PluginRuntimeHost {
     expressApp,
     terminalMap,
     sessionRegistry,
+    connectorRegistry,
   }) {
     this.log = log;
     this.transportFactory = transportFactory;
@@ -69,6 +71,7 @@ class PluginRuntimeHost {
     this.getSessionRegistry = typeof sessionRegistry === 'function'
       ? sessionRegistry
       : () => sessionRegistry || null;
+    this.connectorRegistry = connectorRegistry || null;
 
     this.plugin = null;
     this.transport = null;
@@ -76,6 +79,7 @@ class PluginRuntimeHost {
     this._pending = new Map(); // call id -> {resolve, reject}
     this._nextId = 0;
     this._expressBridge = null;
+    this._connectorBridge = null;
     this._terminal = null;
     this._sessions = new Map(); // id -> RemoteSession
     this._sessionCalls = new Map(); // callId -> {resolve, reject}
@@ -124,6 +128,16 @@ class PluginRuntimeHost {
         onInputMissing: (id, err) => this.log.warn(
           `[pluginRuntime] ${pluginId} terminal input for ${id} failed: ${(err && err.message) || err}`,
         ),
+      })
+      : null;
+
+    this._connectorBridge = this.connectorRegistry
+      ? new ConnectorBridge({
+        pluginId,
+        declaredType: plugin.manifest.profileType,
+        registry: this.connectorRegistry,
+        sendToChild: (msg) => this.transport.send(msg),
+        log: this.log,
       })
       : null;
 
@@ -205,6 +219,10 @@ class PluginRuntimeHost {
       this._expressBridge = null;
     }
     this._cleanupTerminalAndSessions();
+    if (this._connectorBridge) {
+      this._connectorBridge.dispose();
+      this._connectorBridge = null;
+    }
     this.transport = null;
   }
 
@@ -291,6 +309,22 @@ class PluginRuntimeHost {
         break;
       case 'session.call.result':
         this._onSessionCallResult(msg);
+        break;
+      case 'connector.register': {
+        if (this._connectorBridge) {
+          const verdict = this._connectorBridge.registerType(msg.type);
+          if (!verdict.ok) {
+            const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+            this.log.warn(`[pluginRuntime] ${pluginId} connector refused: ${verdict.code}`);
+          }
+        }
+        break;
+      }
+      case 'connector.created':
+        if (this._connectorBridge) this._connectorBridge.handleCreated(msg);
+        break;
+      case 'connector.call.result':
+        if (this._connectorBridge) this._connectorBridge.handleCallResult(msg);
         break;
       case 'express.result':
       case 'express.chunk':
@@ -663,6 +697,10 @@ class PluginRuntimeHost {
     this._pending.clear();
 
     this._cleanupTerminalAndSessions();
+    if (this._connectorBridge) {
+      this._connectorBridge.dispose();
+      this._connectorBridge = null;
+    }
 
     this._settleReady(Object.assign(
       new Error(`Plugin '${pluginId}' exited before ready`),

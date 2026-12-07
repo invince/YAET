@@ -15,7 +15,7 @@ const Module = require('module');
 const { encode, decode } = require('./protocol');
 const { createExpressApp } = require('./expressShim');
 const { createTerminalMap } = require('./terminalShim');
-const { createSessionRegistry, createRuntimeAPI } = require('./sessionShim');
+const { createSessionRegistry, createRuntimeAPI, createConnectorHost } = require('./sessionShim');
 
 const CAPABILITY_NOT_IMPLEMENTED = 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED';
 
@@ -50,6 +50,7 @@ const pendingRoutes = new Map(); // express.register id -> {method, path}
 let expressHandle = null;
 let terminalHandle = null;
 let sessionHandle = null;
+let connectorHandle = null;
 
 function normalizeError(value) {
   if (value instanceof Error) return value;
@@ -310,6 +311,11 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     manifest: init.manifest || {},
     log: logger,
   });
+  connectorHandle = createConnectorHost({
+    send: (msg) => send(msg),
+    log: logger,
+    factories: runtimeAPI.connectors,
+  });
   terminalHandle = terminalMap;
   sessionHandle = sessionRegistry;
 
@@ -414,6 +420,12 @@ function dispatch(raw) {
       break;
     case 'session.call':
       if (sessionHandle) sessionHandle.handleCall(msg);
+      break;
+    case 'connector.create':
+      if (connectorHandle) connectorHandle.handleCreate(msg);
+      break;
+    case 'connector.call':
+      if (connectorHandle) connectorHandle.handleCall(msg);
       break;
     default: break;
   }

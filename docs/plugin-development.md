@@ -269,7 +269,13 @@ as `output`/`disconnect`/`error`/`shellClose` with only `{data, error, code}`.
 manifest's `profileType`, `createConnector()` builds the real session in the
 child, and `getApprovalManager()` throws `PLUGIN_CAPABILITY_NOT_IMPLEMENTED` —
 approvals have to happen in main. Connector factories registered this way are
-not visible to main's AI tools. A plugin that opens its own sockets (e.g.
+mirrored into main's connector registry as a proxy: `registerConnector(type, …)`
+is reported to main, which registers a lazy proxy session whose methods are RPCs
+back into the child (`createConnector(type)` keeps working for the built-in AI
+and the session tools). The type must equal the plugin's `profileType`, and a
+type another plugin or core already registered is refused (`CONNECTOR_TAKEN`,
+`CONNECTOR_TYPE_MISMATCH`) rather than overwritten. Once the child is gone every
+method on such a session rejects with `PLUGIN_RUNTIME_GONE`. A plugin that opens its own sockets (e.g.
 `spice-remote-desktop`'s local WS listener) still has to declare those modules
 in `manifest.dependencies`; the process runtime does not bypass the allowlist.
 This is **execution separation and a narrower visible surface, not a sandbox**:
