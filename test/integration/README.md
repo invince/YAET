@@ -21,7 +21,7 @@ green suite mean nothing.
 | `test/integration/docker-compose.cloud.yml` | overlay for the settings-sync suite: adds a disposable Git remote (`git-remote`, smart HTTP + Basic auth) and its test env |
 | `test/integration/docker/sshd.Dockerfile` | `alpine:3.20` + `openssh` (OpenSSH 9.7p1). One user: `tester`, uid 1000 |
 | `test/integration/docker/sshd-entrypoint.sh` | generates the ed25519 host key once into `/keys`, writes `sshd_config.integration` at start-up, then `exec /usr/sbin/sshd -D -e` |
-| `test/integration/docker/test.Dockerfile` | `node:22-slim` + git + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs every integration spec (`ssh/`, `telnet/`, `files/`, `vnc/`, `rdp/`, `cloud/`) |
+| `test/integration/docker/test.Dockerfile` | `node:22-slim` + git + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs every integration spec (`ssh/`, `telnet/`, `files/`, `vnc/`, `rdp/`, `cloud/`, `protocol/`) |
 | `test/integration/docker/git.Dockerfile`, `git-entrypoint.sh`, `git-http-server.js` | the disposable Git remote: a bare repo served by `git-http-backend` behind a Basic-auth CGI front end |
 | `test/integration/docker/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
 | `test/integration/vnc/vnc.desktop.integration.spec.js` | VNC suite: a full RFB handshake through the shipped WebSocket bridge to real x11vnc |
@@ -30,6 +30,7 @@ green suite mean nothing.
 | `test/integration/telnet/telnet.connector.integration.spec.js` | the telnet suite — 8 cases (real telnetd + real SOCKS5) |
 | `test/integration/files/fileExplorer.integration.spec.js` | the file-explorer suite — 50 cases (per-protocol matrices over sftp/ftp/smb + standalone) |
 | `test/integration/cloud/cloudSync.integration.spec.js` | settings-sync suite: upload from one `YAET_HOME`, download into a clean one, inspect the remote commit, wrong-password case |
+| `test/integration/protocol/agentStdio.integration.spec.js` | MCP/ACP over real stdio subprocesses — 11 cases: schema, allowed/denied/unknown tools, malformed line, and ACP `session/prompt`, each asserting the stdout response **and** the audit lines |
 
 Everything under `docker/` plus the compose files is intentionally *not* part of
 the shipped image; the harness must not change what a user installs.

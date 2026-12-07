@@ -301,6 +301,10 @@ cat /tmp/probe.log        # expect ingress + decision(allow) + result
 Expect: allowed tool = 3 lines; dangerous command = 2 lines (no result); unknown
 tool = 2 lines ending in `UNKNOWN_TOOL`.
 
+This probe is codified (and extended to ACP plus the malformed-line case) in
+`test/integration/protocol/agentStdio.integration.spec.js`: it drives the real
+stdio subprocess and asserts both the JSON-RPC response and the audit lines.
+
 ---
 
 ## 9. Known gaps (tracked)

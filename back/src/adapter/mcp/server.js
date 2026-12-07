@@ -231,8 +231,10 @@ class MCPServer {
       } catch (err) {
         if (!request) {
           recordParseError({ source: 'mcp', error: err });
-        }
-        if (request?.id != null) {
+          // JSON-RPC 2.0: a parse error has no request id, so the response
+          // carries id:null. Staying silent would leave the client waiting.
+          process.stdout.write(JSON.stringify(this._createError(null, -32700, `Parse error: ${err.message}`)) + '\n');
+        } else if (request.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
           process.stdout.write(JSON.stringify(errorResp) + '\n');
         }

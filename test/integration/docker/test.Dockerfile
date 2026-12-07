@@ -36,4 +36,5 @@ CMD ["node", "--test", "--test-reporter=spec", \
      "test/integration/files/fileExplorer.integration.spec.js", \
      "test/integration/vnc/vnc.desktop.integration.spec.js", \
      "test/integration/rdp/rdp.proxy.integration.spec.js", \
-     "test/integration/cloud/cloudSync.integration.spec.js"]
+     "test/integration/cloud/cloudSync.integration.spec.js", \
+     "test/integration/protocol/agentStdio.integration.spec.js"]

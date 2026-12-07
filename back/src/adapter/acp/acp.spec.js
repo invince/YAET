@@ -169,9 +169,12 @@ describe('ACP stdio robustness', () => {
     await server.runStdio(input, output);
 
     const responses = out.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(responses.length, 1);
-    assert.equal(responses[0].id, 7);
-    assert.equal(responses[0].result.serverInfo.name, 'yaet');
+    assert.equal(responses.length, 2);
+    // JSON-RPC 2.0: the parse error has no request id, so it is answered with id:null.
+    assert.equal(responses[0].id, null);
+    assert.equal(responses[0].error.code, -32700);
+    assert.equal(responses[1].id, 7);
+    assert.equal(responses[1].result.serverInfo.name, 'yaet');
   });
 });
 

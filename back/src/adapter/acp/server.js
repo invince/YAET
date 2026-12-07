@@ -212,8 +212,10 @@ class ACPServer {
       } catch (err) {
         if (!request) {
           recordParseError({ source: 'acp', error: err });
-        }
-        if (request?.id != null) {
+          // JSON-RPC 2.0: a parse error has no request id, so the response
+          // carries id:null. Staying silent would leave the client waiting.
+          output.write(JSON.stringify(this._createError(null, -32700, `Parse error: ${err.message}`)) + '\n');
+        } else if (request.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
           output.write(JSON.stringify(errorResp) + '\n');
         }

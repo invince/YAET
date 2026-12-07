@@ -11,8 +11,8 @@ or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (tha
 on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
 the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
 
-Total today: **76 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP · 1 settings
-sync), all green in `npm run test:integration:docker`. The file-explorer suite injects the production explorer through
+Total today: **87 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP · 1 settings
+sync · 11 agent stdio), all green in `npm run test:integration:docker`. The file-explorer suite injects the production explorer through
 the tools' supported `getExplorer` seam instead of passing manual credentials to the agent surface
 (which refuses them with `MANUAL_CREDENTIALS_FORBIDDEN`); it is coverage again, not a red block.
 The UI half of the same servers lives in
@@ -122,7 +122,28 @@ processes because `APP_CONFIG_PATH` is fixed at require time.
 
 Form validation and the native save dialog stay in E2E/manual ([`TestPlanManual.md`](../TestPlanManual.md) §7).
 
-## 6. Cross-cutting invariants (must hold for every suite)
+## 6. Agent-facing MCP/ACP stdio (`test/integration/protocol/`)
+
+Grounding: the adapters run as real child processes
+(`node back/src/adapter/cli/index.js mcp|acp`), JSON-RPC goes over stdin/stdout,
+and every case asserts both the stdout response and the audit file under an
+isolated `YAET_HOME` (encrypted profile/secret fixtures, `YAET_AUDIT_LOG_PATH`).
+The `mcp.spec.js` / `acp.spec.js` unit suites call `handleRequest()` directly and
+cannot see the process boundary.
+
+- [x] MCP `initialize` returns `protocolVersion` and `serverInfo`
+- [x] MCP allowed tool (`yaet_profiles`): ok response + exactly `ingress → decision(allow) → result`, one requestId, `caller: "mcp"`
+- [x] MCP dangerous command (`local_execute` + `rm -rf …`): `POLICY_DENIED`, `policyId: "deny-exec-dangerous-command"`, exactly 2 audit lines (no result)
+- [x] MCP unknown tool: `-32602` + `ingress → result(UNKNOWN_TOOL)`
+- [x] MCP malformed line: `-32700` (id null) + one ingress with `args.parseError`, and the server still answers the next request
+- [x] ACP `initialize` returns `protocolVersion`, tools and sessions capabilities, `serverInfo`
+- [x] ACP allowed tool: ok response + 3 audit lines with `caller: "acp"`
+- [x] ACP dangerous command: denied with 2 audit lines and the deny policy id
+- [x] ACP unknown tool: `-32602` + `ingress → result(UNKNOWN_TOOL)`
+- [x] ACP malformed line: `-32700` (id null) + one ingress, server keeps serving
+- [x] ACP `session/prompt`: runs non-session tools with `{prompt, sessionId, model}`, never calls the `PROMPT_EXCLUDED_TOOLS` session tools, and audits `yaet_profiles` as a full 3-line chain
+
+## 7. Cross-cutting invariants (must hold for every suite)
 
 - [x] The test container mounts the repo read-only: `touch /src/x` → `Read-only file system`
 - [x] `YAET_HOME=/tmp/yaet` and `/tmp` is tmpfs — the real `~/.yaet` is unreachable (`mtime` unchanged after a full run)
@@ -137,7 +158,7 @@ Form validation and the native save dialog stay in E2E/manual ([`TestPlanManual.
 
 | Item | Where | State |
 |---|---|---|
-| Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **ready to write** — policy/audit/execution landed (#275/#276/#290–#297); unit coverage exists (`mcp.spec.js`, `acp.spec.js`, `execution/*.spec.js`), a real subprocess over stdin/stdout does not |
+| Agent-facing MCP/ACP stdio path: schema + policy decision + three-point audit | #287 | **done** — 11 cases in `test/integration/protocol/agentStdio.integration.spec.js` (§6) |
 | VNC via x11vnc container, RDP via xrdp container | #285 | **done, both halves** — integration (§4) + e2e `_17_remote_desktop.spec.ts`, which is env-gated so CI stays green without the stack |
 | SSH tab e2e against the containerised sshd | #284 | queued — same shape as `_17`: start the integration `sshd`, drive the terminal tab, gate on a flag |
 | Manual-trigger CI job (`workflow_dispatch`) | #286 | implemented (`integration.yml`, on `master-2027`); **the file is not on the default branch**, so dispatching against `master` 404s until it is cherry-picked there (same trick already applied to `e2e.yml`) |
