@@ -326,6 +326,32 @@ test('forwards sender.send only for declared send channels', async (t) => {
   assert.match(logText(h.log), /PLUGIN_SEND_DENIED/);
 });
 
+test('allows the host-owned renderer channels for sender.send', async (t) => {
+  const h = await boot({
+    manifest: baseManifest({
+      ipc: { invoke: [...baseManifest().ipc.invoke, 'test.host-channels'], send: ['allowed.send'], on: [] },
+    }),
+    backend: `
+const { ipcMain } = require('electron');
+
+module.exports = {
+  createRoutes() {
+    ipcMain.handle('test.host-channels', async (event) => {
+      event.sender.send('terminal.output', { id: 't1', data: 'hi' });
+      event.sender.send('error', { category: 'docker', id: 't1', error: 'boom' });
+      return true;
+    });
+  },
+};
+`,
+  });
+  t.after(() => h.teardown());
+
+  await h.ipc.invoke('test.host-channels');
+  await waitFor(() => h.webContents.sent.length === 2);
+  assert.deepEqual(h.webContents.sent.map(([c]) => c), ['terminal.output', 'error']);
+});
+
 test("shims require('electron') so ipcMain and shell work", async (t) => {
   const h = await boot();
   t.after(() => h.teardown());

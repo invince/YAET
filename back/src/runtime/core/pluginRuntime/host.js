@@ -460,8 +460,14 @@ class PluginRuntimeHost {
   _sendToWebContents(channel, payload, reply) {
     const ipc = (this.plugin && this.plugin.manifest && this.plugin.manifest.ipc) || {};
     const declared = Array.isArray(ipc.send) ? ipc.send : [];
+    // Channels the *host* owns and the renderer already listens on. A terminal
+    // plugin streams its output on `terminal.output` and reports failures on
+    // `error`; those are not the plugin's own channel names, so no manifest
+    // declares them. They only reach the app window's terminal/notification
+    // components - they cannot mutate anything - so they stay allowed.
+    const HOST_RENDERER_CHANNELS = new Set(['terminal.output', 'error']);
     const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
-    if (!declared.includes(channel)) {
+    if (!declared.includes(channel) && !HOST_RENDERER_CHANNELS.has(channel)) {
       this.log.warn(
         `[pluginRuntime] ${pluginId} denied webContents.send('${channel}'): `
         + 'not declared in manifest.ipc.send (PLUGIN_SEND_DENIED)',

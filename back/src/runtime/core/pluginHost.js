@@ -585,13 +585,19 @@ class PluginManager {
    */
   _loadExternalOutOfProcess(id, plugin, context) {
     const { PluginRuntimeHost } = require('./pluginRuntime/host');
-    const { createForkTransport, createUtilityProcessTransport } = require('./pluginRuntime/transport');
+    const { createForkTransport } = require('./pluginRuntime/transport');
 
     const pluginDir = path.join(plugin.baseDir, id);
     const projectRoot = path.join(this.appRoot, '..');
-    const transportFactory = this.utilityProcess
-      ? (opts) => createUtilityProcessTransport({ utilityProcess: this.utilityProcess, ...opts })
-      : (opts) => createForkTransport(opts);
+    // Always `child_process.fork`. Electron's `utilityProcess.fork` accepts
+    // `execArgv` in its typings but does not hand them to the child, so the
+    // permission model silently stayed off there (the child reports
+    // sandboxed:false and main logs it). A forked child under Electron runs as
+    // Node (`ELECTRON_RUN_AS_NODE`), where `--permission` really applies.
+    const transportFactory = (opts) => createForkTransport({
+      ...opts,
+      env: { ...(opts.env || {}), ELECTRON_RUN_AS_NODE: '1' },
+    });
 
     const settingsGetter = typeof context.settings === 'function'
       ? context.settings
