@@ -26,6 +26,7 @@ import {FolderNameDialogComponent} from './folder-name-dialog.component';
 import {RenameDialogComponent} from './rename-dialog.component';
 import {ProfileService} from '../../../services/profile.service';
 import {TabService} from '../../../services/tab.service';
+import {NotificationService} from '../../../services/notification.service';
 
 @Component({
     selector: 'app-file-list',
@@ -58,6 +59,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     dataSource = new MatTableDataSource<FileItem>([]);
     displayedColumns: string[] = ['icon', 'name', 'size', 'dateModified', 'actions'];
     isLoading = false;
+    loadError: string | null = null;
     isEditingPath = false;
     editPath = '';
     isSaving = false;
@@ -108,7 +110,8 @@ export class FileListComponent implements OnInit, OnDestroy {
         private tabService: TabService,
         private sessionService: SessionService,
         private profileService: ProfileService,
-        private dialog: MatDialog
+        private dialog: MatDialog,
+        private notification: NotificationService
     ) { }
 
     ngOnInit(): void {
@@ -147,9 +150,17 @@ export class FileListComponent implements OnInit, OnDestroy {
     refresh() {
         if (!this.ajaxSettings?.url) return;
         this.isLoading = true;
+        this.loadError = null;
         this.readSub?.unsubscribe();
         this.readSub = this.api.read(this.ajaxSettings.url, this.path).pipe(takeUntil(this.destroy$)).subscribe({
             next: (res) => {
+                if (res.error) {
+                    this.isLoading = false;
+                    this.dataSource.data = [];
+                    this.loadError = this.describeError({error: res.error});
+                    this.notification.error(this.loadError, 'OK', () => {}, 8000);
+                    return;
+                }
                 this.dataSource.data = res.files;
                 this.isLoading = false;
                 // Update path if changed by server (e.g. normalization)
@@ -161,8 +172,58 @@ export class FileListComponent implements OnInit, OnDestroy {
             error: (err) => {
                 console.error('Error loading files', err);
                 this.isLoading = false;
+                // Never leave stale entries on screen: a failed list is not an empty list.
+                this.dataSource.data = [];
+                this.loadError = this.describeError(err);
+                this.notification.error(this.loadError, 'OK', () => {}, 8000);
             }
         });
+    }
+
+    /** Short protocol label for user-facing messages (e.g. SFTP, WebDAV). */
+    private protocolLabel(): string {
+        const type = this.session?.profileType || this.session?.profile?.profileType || '';
+        const base = type.replace(/_FILE_EXPLORER$/i, '');
+        return base ? base.toUpperCase() : 'Files';
+    }
+
+    /**
+     * Turn an HTTP/IPC failure into one readable line. Credentials are never
+     * echoed: anything that looks like a secret value is redacted.
+     */
+    private describeError(err: any): string {
+        let detail = '';
+        const body = err?.error;
+        if (typeof body === 'string') {
+            detail = body;
+        } else if (body?.error?.message) {
+            detail = body.error.message;
+        } else if (body?.message) {
+            detail = body.message;
+        } else if (err?.message) {
+            detail = err.message;
+        }
+
+        const status = err?.status;
+        if (status) {
+            detail = `${status}${err?.statusText ? ' ' + err.statusText : ''}${detail ? ': ' + detail : ''}`;
+        }
+
+        detail = this.redact(detail).replace(/\s+/g, ' ').trim();
+        if (detail.length > 300) detail = detail.slice(0, 300) + '…';
+
+        return `${this.protocolLabel()} failed to load: ${detail || 'unknown error'}`;
+    }
+
+    private redact(text: string): string {
+        return text
+            // credentials embedded in a URL: scheme://user:pass@host
+            .replace(/(\/\/)[^/\s@]+@/g, '$1[redacted]@')
+            // password=..., "secretKey": "...", access_key: ...
+            .replace(/(["']?(?:password|passwd|passphrase|secret|token|access[_-]?key|secret[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(["']?)[^"'\s,}]+\2/gi,
+                '$1[redacted]')
+            // Authorization: Basic/Bearer <value>
+            .replace(/(authorization\s*[:=]\s*)(?:basic|bearer)?\s*\S+/gi, '$1[redacted]');
     }
 
     navigate(item: FileItem) {

@@ -196,7 +196,13 @@
                 (drop)="onFolderDrop($event, row)" (dblclick)="navigate(row)"></tr>
         </table>
 
-        @if (dataSource.data.length === 0 && !isLoading) {
+        @if (loadError) {
+        <div class="error-state">
+            <mat-icon>error_outline</mat-icon>
+            <span>{{ loadError }}</span>
+            <button mat-button (click)="refresh()">Retry</button>
+        </div>
+        } @else if (dataSource.data.length === 0 && !isLoading) {
         <div class="empty-state">
             No files found.
         </div>

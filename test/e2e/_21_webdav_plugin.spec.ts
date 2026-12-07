@@ -160,7 +160,9 @@ test.describe('21. External plugin: WebDAV file explorer', () => {
       { timeout: 20000, message: 'no failing /api/v1/webdav response captured' },
     ).toMatch(/401|Unauthorized|PROPFIND/i);
 
-    // …and the pane must not have listed the good file.
-    await expect(mainWindow.locator('.file-explorer-container')).not.toContainText('seed.txt');
+    // …and the pane must explain the failure, not pretend the folder is empty.
+    const container = mainWindow.locator('.file-explorer-container');
+    await expect(container).toContainText(/failed to load/i, { timeout: 20000 });
+    await expect(container).not.toContainText('seed.txt');
   });
 });

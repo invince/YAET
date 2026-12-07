@@ -153,16 +153,13 @@ test.describe('26. SCP file explorer against the containerized sshd', () => {
 
   test('a wrong password fails the listing instead of showing files', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
-    const errors: string[] = [];
-    mainWindow.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
-    // A wrong password keeps the tab but the listing fails. There is no user-facing
-    // message for that yet (known gap, tracked separately), so the honest assertions
-    // are: the call failed loudly in the log, and nothing pretends to be a folder.
+    // A wrong password keeps the tab but the listing fails. The pane must say so
+    // instead of rendering an empty folder, and must never list seeded files.
     const container = await connectToSshdExplorer(mainWindow, app, 'ScpBadE2E', 'wrong-password');
 
-    await expect.poll(() => errors.join(' '), {timeout: 30000}).toMatch(/error|Error|auth|denied|failed/i);
-    await expect(container).toContainText(/No files found/i);
+    await expect(container).toContainText(/failed to load/i, {timeout: 30000});
+    await expect(container).not.toContainText(/No files found/i);
     await expect(container).not.toContainText(/e2e-[0-9a-f]+\.txt/);
   });
 });

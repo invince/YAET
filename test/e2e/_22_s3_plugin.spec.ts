@@ -157,30 +157,18 @@ print(','.join(o['Key'] for o in s3.list_objects_v2(Bucket='${server!.bucket}').
   test('a bucket that does not exist fails the listing instead of showing contents', async ({ mainWindow }) => {
     // moto.server does not verify S3 signatures, so a wrong secret cannot fail
     // here (it would pass against any credentials). A missing bucket does fail,
-    // and proves the error path end to end: rejected invoke -> logged error.
-    const failures: number[] = [];
-    const consoleErrors: string[] = [];
-    mainWindow.on('response', (r) => {
-      if (r.url().includes('/api/') && r.status() >= 400) failures.push(r.status());
-    });
-    mainWindow.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
-
+    // and proves the error path end to end: rejected invoke -> visible message.
     await addS3Profile(mainWindow, 'S3Bad', s3Credentials().secretKey, 'no-such-bucket-here');
     await connect(mainWindow, 'S3Bad');
 
     const explorer = mainWindow.locator('app-file-explorer');
     await expect(explorer).toBeVisible({ timeout: 20000 });
 
-    // The generic file explorer does not render a message for a failed list (it
-    // logs and shows an empty tree). Assert the failure itself - a 4xx on the
-    // list call plus a logged error - and never the seeded object.
-    // The S3 listing is an IPC call (`fe.list.s3`), not an HTTP request, so the
-    // failure shows up as a rejected invoke -> a logged renderer error.
-    await expect.poll(() => consoleErrors.join(' | '), {
-      timeout: 25000,
-      message: 'the listing with wrong credentials never failed — did it silently succeed?',
-    }).toMatch(/error|Error|denied|Signature|Forbidden|InvalidAccessKey/i);
-    await expect(explorer.locator('.file-explorer-container')).not.toContainText(MARKER);
-    // Known UX gap (not fixed here): the pane is empty instead of explaining why.
+    // The listing is an IPC call (`fe.list.s3`), not an HTTP request, so the
+    // failure has to be asserted through what the user can actually see.
+    const container = explorer.locator('.file-explorer-container');
+    await expect(container).toContainText(/failed to load/i, { timeout: 25000 });
+    await expect(container).not.toContainText(MARKER);
+    await expect(container).not.toContainText(/No files found/i);
   });
 });
