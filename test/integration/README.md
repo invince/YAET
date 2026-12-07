@@ -26,9 +26,9 @@ green suite mean nothing.
 | `test/integration/docker/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
 | `test/integration/vnc/vnc.desktop.integration.spec.js` | VNC suite: a full RFB handshake through the shipped WebSocket bridge to real x11vnc |
 | `test/integration/rdp/rdp.proxy.integration.spec.js` | RDP suite: destination whitelist is enforced before TCP, TLS uses the profile host as SNI |
-| `test/integration/ssh/ssh.connector.integration.spec.js` | the SSH suite — 11 cases |
+| `test/integration/ssh/ssh.connector.integration.spec.js` | the SSH suite — 14 cases |
 | `test/integration/telnet/telnet.connector.integration.spec.js` | the telnet suite — 8 cases (real telnetd + real SOCKS5) |
-| `test/integration/files/fileExplorer.integration.spec.js` | the file-explorer suite — 31 cases (9 per protocol over sftp/ftp/smb + 4 standalone) |
+| `test/integration/files/fileExplorer.integration.spec.js` | the file-explorer suite — 50 cases (per-protocol matrices over sftp/ftp/smb + standalone) |
 | `test/integration/cloud/cloudSync.integration.spec.js` | settings-sync suite: upload from one `YAET_HOME`, download into a clean one, inspect the remote commit, wrong-password case |
 
 Everything under `docker/` plus the compose files is intentionally *not* part of
