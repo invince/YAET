@@ -16,6 +16,7 @@ const { ExpressBridge } = require('./expressBridge');
 const { RemoteSession } = require('./remoteSession');
 const { ConnectorBridge } = require('./connectorBridge');
 const { installTerminalBridge } = require('./terminalBridge');
+const { planSandbox } = require('./sandbox');
 
 function jsonSnapshot(value) {
   if (value === undefined) return null;
@@ -45,6 +46,7 @@ class PluginRuntimeHost {
    * @param {Function} [deps.getWebContents] - () => webContents-like ({send})
    * @param {object|Function} [deps.terminalMap] - shared Map or getter
    * @param {object|Function} [deps.sessionRegistry] - registry or getter
+   * @param {Function} [deps.sandboxPlanner] - (opts) => {execArgv, tmpDir, supported}
    */
   constructor({
     log,
@@ -58,6 +60,7 @@ class PluginRuntimeHost {
     terminalMap,
     sessionRegistry,
     connectorRegistry,
+    sandboxPlanner,
   }) {
     this.log = log;
     this.transportFactory = transportFactory;
@@ -72,9 +75,11 @@ class PluginRuntimeHost {
       ? sessionRegistry
       : () => sessionRegistry || null;
     this.connectorRegistry = connectorRegistry || null;
+    this.planSandbox = typeof sandboxPlanner === 'function' ? sandboxPlanner : planSandbox;
 
     this.plugin = null;
     this.transport = null;
+    this.sandboxPlan = null;
     this._channels = new Map(); // channel -> Set<'handle' | 'on'>
     this._pending = new Map(); // call id -> {resolve, reject}
     this._nextId = 0;
@@ -115,7 +120,12 @@ class PluginRuntimeHost {
     delete env.YAET_MASTER_KEY;
     delete env.YAET_MASTER_KEY_FILE;
 
-    this.transport = this.transportFactory({ entry, args: [], env });
+    const plan = this.planSandbox({ pluginId, pluginDir, projectRoot });
+    this.sandboxPlan = plan;
+
+    this.transport = this.transportFactory({
+      entry, args: [], env, execArgv: plan.execArgv,
+    });
     this.transport.onMessage((msg) => this._onMessage(msg));
     this.transport.onStderr((text) => {
       this.log.warn(`[pluginRuntime] ${pluginId} stderr: ${String(text).trim()}`);
@@ -274,6 +284,9 @@ class PluginRuntimeHost {
       case 'ready':
         this._settleReady();
         break;
+      case 'sandbox.status':
+        this._onSandboxStatus(msg);
+        break;
       case 'log':
         this._writeLog(msg.level, msg.parts);
         break;
@@ -352,6 +365,17 @@ class PluginRuntimeHost {
     const fn = this.log && (this.log[level] || this.log.info);
     if (typeof fn === 'function') {
       fn(...(Array.isArray(parts) ? parts : [parts]));
+    }
+  }
+
+  _onSandboxStatus(msg) {
+    const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+    const sandboxed = !!msg.sandboxed;
+    if (this.plugin) this.plugin.sandboxed = sandboxed;
+    if (!sandboxed) {
+      this.log.error(
+        `[pluginRuntime] ${pluginId} is running WITHOUT the permission model — file access is unrestricted`,
+      );
     }
   }
 

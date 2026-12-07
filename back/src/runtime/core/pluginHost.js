@@ -971,6 +971,7 @@ class PluginManager {
         enabled: plugin.manifest.enabled,
         loaded: plugin.loaded,
         source: plugin.source,
+        sandboxed: !!plugin.sandboxed,
       });
     }
     return list;

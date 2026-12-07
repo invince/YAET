@@ -52,6 +52,17 @@
  *   main -> child
  *     {t:'connector.create', callId, type, config}
  *     {t:'connector.call', callId, handleId, method, args}
+ *
+ * #306 D2 added the permission-model status report (append-only). The new
+ * message is:
+ *
+ *   child -> main
+ *     {t:'sandbox.status', sandboxed, permission}
+ *       // sent before {t:'ready'}; sandboxed is true only when the child
+ *       // really got ERR_ACCESS_DENIED reading outside its allowlist.
+ *       // `permission` is whether process.permission exists. This reports
+ *       // Node's permission model (file + process surface) - network access
+ *       // is not covered by it.
  */
 
 const VERSION = 1;

@@ -280,10 +280,16 @@ type another plugin or core already registered is refused (`CONNECTOR_TAKEN`,
 method on such a session rejects with `PLUGIN_RUNTIME_GONE`. A plugin that opens its own sockets (e.g.
 `spice-remote-desktop`'s local WS listener) still has to declare those modules
 in `manifest.dependencies`; the process runtime does not bypass the allowlist.
-This is **execution separation and a narrower visible surface, not a sandbox**:
-the child is still full Node (`fs`, `net`, `child_process`), and a plugin's
-`dependencies` declaration is still documentation until the D2 permission work
-lands. Installing an external plugin remains a full-trust act either way.
+This is **execution separation with a narrower file/process surface, not full
+isolation**: the child runs under Node's permission model (`--permission`), so
+it can read only its own plugin directory, the project's `node_modules`, the
+plugin runtime itself and its own temporary directory, and it can write only
+that temporary directory. `child_process` is denied. **Network access is still
+reachable** — the Node permission model does not cover it. When the permission
+model is not in effect (for example a Node build without the flags), the plugin
+is reported as `sandboxed: false` in `getPluginList()` and the main process
+writes an error log; do not treat that as isolation. Installing an external
+plugin remains a full-trust act.
 
 ## Directory Structure
 

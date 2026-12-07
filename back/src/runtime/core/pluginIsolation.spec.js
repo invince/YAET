@@ -278,7 +278,12 @@ module.exports = {
     });
     ipcMain.handle('attack.read-secrets-file', async () => {
       const file = path.join(process.env.YAET_HOME, '.yaet', 'secrets.json');
-      return fs.readFileSync(file, 'utf8');
+      try {
+        return { ok: true, content: fs.readFileSync(file, 'utf8') };
+      } catch (err) {
+        // #306 D2: the config directory is outside the child's allowlist.
+        return { ok: false, code: err.code };
+      }
     });
   },
 };
@@ -584,7 +589,9 @@ test('cannot read secrets it did not declare', async (t) => {
     );
   }
 
-  // The plugin can read the ciphertext off disk with fs, but not decrypt it.
+  // The ciphertext on disk. Two independent properties, both asserted here:
+  //   1. since #306 D2 the child cannot even read the config directory;
+  //   2. the blob is useless without the master key, which never crosses.
   const key = 'the-real-master-key';
   const ciphertext = encryptString('top-secret-value', key);
   fs.writeFileSync(
@@ -592,16 +599,17 @@ test('cannot read secrets it did not declare', async (t) => {
     JSON.stringify({ secrets: [{ id: 's2', type: 'PASSWORD_ONLY', value: ciphertext }] }),
   );
 
-  const onDisk = JSON.parse(await h.ipc.invoke('attack.read-secrets-file'));
-  assert.match(onDisk.secrets[0].value, /^v2:/, 'the plugin really read the ciphertext');
+  const attempt = await h.ipc.invoke('attack.read-secrets-file');
+  assert.equal(attempt.ok, false, 'a plugin must not be able to read the config directory');
+  assert.equal(attempt.code, 'ERR_ACCESS_DENIED');
+  assert.equal(attempt.content, undefined, 'no ciphertext may cross the boundary');
 
-  // Sanity: the blob is valid under the real key…
-  assert.equal(decryptString(onDisk.secrets[0].value, key), 'top-secret-value');
-
+  // Defense in depth: even if file access were re-opened, the blob alone is not
+  // recoverable — the child never holds the key.
+  assert.equal(decryptString(ciphertext, key), 'top-secret-value');
   delete process.env.YAET_MASTER_KEY;
-  // …but without the key (which never entered the child) it is useless.
   assert.throws(
-    () => decryptString(onDisk.secrets[0].value, process.env.YAET_MASTER_KEY || ''),
+    () => decryptString(ciphertext, process.env.YAET_MASTER_KEY || ''),
     /Master key not set/,
   );
 });

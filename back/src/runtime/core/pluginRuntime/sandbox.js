@@ -1,0 +1,103 @@
+/**
+ * Node permission model for plugin child processes (#306 D2).
+ *
+ * The child is started with `--permission` and a small allowlist: it may read
+ * its own plugin directory, the project's `node_modules`, the plugin runtime
+ * itself and its own temp directory; it may write only that temp directory.
+ * `child_process` is denied by the permission model.
+ *
+ * This narrows the file and process-creation surface. It is **not** a sandbox:
+ * Node's permission model does not cover network access (`net`, `http`, …),
+ * so a plugin can still open sockets.
+ *
+ * The child performs its own check at bootstrap and reports the result; when
+ * the flags are missing or ignored it reports `sandboxed: false` and the host
+ * logs an error instead of pretending the plugin is isolated.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+/**
+ * The node_modules directory the plugin runtime itself resolves from.
+ *
+ * `expressShim` requires `express` from the runtime's own location, and the
+ * module loader checks the *real* path of every resolved file. In a normal
+ * install this is the same directory as `<projectRoot>/node_modules`; when a
+ * host points projectRoot somewhere else (tests use a temp dir) it is not,
+ * and the child would fail to boot with ERR_ACCESS_DENIED before any plugin
+ * code runs. Walk up from this file instead of guessing an offset.
+ */
+function runtimeModulesRoot() {
+  let dir = __dirname;
+  for (;;) {
+    const candidate = path.join(dir, 'node_modules');
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/**
+ * Compute the execArgv for a plugin child process and prepare its temp dir.
+ *
+ * The temp dir is created here, in the main process, because the child cannot
+ * create directories once the permission model is active.
+ *
+ * @param {object} opts
+ * @param {string} opts.pluginId
+ * @param {string} opts.pluginDir - the plugin's own directory (code + its deps)
+ * @param {string} opts.projectRoot - the project root (its node_modules)
+ * @param {string} [opts.tmpRoot] - base for the per-plugin temp dir
+ * @returns {{execArgv: string[], tmpDir: string, supported: boolean}}
+ */
+function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir() }) {
+  const tmpDir = path.join(tmpRoot, 'yaet-plugins', pluginId);
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  const projectModules = path.join(path.resolve(projectRoot), 'node_modules');
+  const execArgv = [
+    '--permission',
+    `--allow-fs-read=${path.resolve(pluginDir)}`,
+    `--allow-fs-read=${projectModules}`,
+    `--allow-fs-read=${__dirname}`,
+    `--allow-fs-read=${tmpDir}`,
+    `--allow-fs-write=${tmpDir}`,
+  ];
+
+  const runtimeModules = runtimeModulesRoot();
+  if (runtimeModules && runtimeModules !== projectModules) {
+    execArgv.push(`--allow-fs-read=${runtimeModules}`);
+  }
+
+  return { execArgv, tmpDir, supported: true };
+}
+
+/**
+ * Check that `execArgv` really denies reading outside the allowlist.
+ *
+ * Starts a minimal `node -e` that reads `/etc/hostname`. Used by the tests and
+ * available for a startup check; a failed probe is a warning, never a reason
+ * to skip plugin startup (the child's own report is the source of truth).
+ *
+ * @param {string[]} execArgv
+ * @returns {{denied: boolean, status: number|null, stderr: string}}
+ */
+function probe(execArgv = []) {
+  const { spawnSync } = require('child_process');
+  const result = spawnSync(
+    process.execPath,
+    [...execArgv, '-e', "require('fs').readFileSync('/etc/hostname')"],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  const stderr = result.stderr || '';
+  return {
+    denied: result.status !== 0 && stderr.includes('ERR_ACCESS_DENIED'),
+    status: result.status,
+    stderr,
+  };
+}
+
+module.exports = { planSandbox, probe };

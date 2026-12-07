@@ -30,11 +30,15 @@ function attachCommon(child, { onMessage, onExit, onStderr }) {
   }
 }
 
-function createForkTransport({ entry, args = [], env }) {
-  const child = fork(entry, args, {
+function createForkTransport({ entry, args = [], env, execArgv }) {
+  const options = {
     env,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  });
+  };
+  // Omitted execArgv keeps fork's default (inherit the parent's), exactly as
+  // before #306 D2. When present it carries the Node permission model flags.
+  if (execArgv) options.execArgv = execArgv;
+  const child = fork(entry, args, options);
 
   const onMessage = [];
   const onExit = [];
@@ -65,12 +69,14 @@ function createForkTransport({ entry, args = [], env }) {
   };
 }
 
-function createUtilityProcessTransport({ utilityProcess, entry, args = [], env }) {
+function createUtilityProcessTransport({ utilityProcess, entry, args = [], env, execArgv }) {
   const pluginId = (env && env.YAET_PLUGIN_ID) || path.basename(path.dirname(entry));
-  const child = utilityProcess.fork(entry, args, {
+  const options = {
     serviceName: `yaet-plugin-${pluginId}`,
     env,
-  });
+  };
+  if (execArgv) options.execArgv = execArgv;
+  const child = utilityProcess.fork(entry, args, options);
 
   const onMessage = [];
   const onExit = [];

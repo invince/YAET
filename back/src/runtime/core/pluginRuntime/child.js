@@ -340,6 +340,22 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
 let initialized = false;
 
 async function bootstrap(init) {
+  // #306 D2: report whether the Node permission model is actually active
+  // *before* any plugin code is required. Reading /etc/hostname is expected to
+  // fail with ERR_ACCESS_DENIED; any other outcome means the child is running
+  // with unrestricted file access and the host must say so loudly.
+  let sandboxed = false;
+  try {
+    require('fs').readFileSync('/etc/hostname');
+  } catch (err) {
+    sandboxed = err.code === 'ERR_ACCESS_DENIED';
+  }
+  safeSend({
+    t: 'sandbox.status',
+    sandboxed,
+    permission: typeof process.permission !== 'undefined',
+  });
+
   installElectronShim();
   const projectRequire = createRestrictedRequire(init);
   const secrets = await fetchSecrets();
