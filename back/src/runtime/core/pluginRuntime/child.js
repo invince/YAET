@@ -13,6 +13,7 @@
 const path = require('path');
 const Module = require('module');
 const { encode, decode } = require('./protocol');
+const { createExpressApp } = require('./expressShim');
 
 const CAPABILITY_NOT_IMPLEMENTED = 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED';
 
@@ -43,6 +44,8 @@ function safeSend(msg) {
 // ── pending request/response tables ────────────────────────────────────
 const pendingCaps = new Map();
 const pendingRegistrations = new Map();
+const pendingRoutes = new Map(); // express.register id -> {method, path}
+let expressHandle = null;
 
 function normalizeError(value) {
   if (value instanceof Error) return value;
@@ -105,6 +108,21 @@ function onRegisterResult(msg) {
   if (!entry) return;
   if (entry.kind === 'handle') handlers.delete(entry.channel);
   else listeners.delete(entry.channel);
+}
+
+function onExpressRegisterResult(msg) {
+  const entry = pendingRoutes.get(msg.id);
+  if (!entry) return;
+  pendingRoutes.delete(msg.id);
+  if (msg.ok) return;
+  const { method, path: routePath } = entry;
+  const code = (msg.error && msg.error.code) || 'PLUGIN_ROUTE_REFUSED';
+  const message = (msg.error && msg.error.message) || 'route refused by the main process';
+  safeSend({
+    t: 'log',
+    level: 'warn',
+    parts: [`[pluginRuntime] express route ${method} ${routePath} refused: ${code} (${message})`],
+  });
 }
 
 function makeEvent(eventMeta) {
@@ -211,6 +229,13 @@ function createRestrictedRequire(init) {
 }
 
 // ── capability placeholders for phases b/c ─────────────────────────────
+function capabilityUnavailable(name) {
+  throw Object.assign(
+    new Error(`Plugin capability "${name}" is not available in the process runtime yet (#306 D1-b/c)`),
+    { code: CAPABILITY_NOT_IMPLEMENTED },
+  );
+}
+
 function capabilityStub(name) {
   const message = `Plugin capability "${name}" is not available in the process runtime yet (#306 D1-b/c)`;
   const fail = () => {
@@ -248,7 +273,7 @@ async function fetchSecrets() {
   }
 }
 
-function buildContext(init, { projectRequire, secrets, settings, platform }) {
+function buildContext(init, { projectRequire, secrets, settings, platform, expressApp }) {
   const logger = {
     info: (...parts) => send({ t: 'log', level: 'info', parts }),
     warn: (...parts) => send({ t: 'log', level: 'warn', parts }),
@@ -277,7 +302,7 @@ function buildContext(init, { projectRequire, secrets, settings, platform }) {
     proxyService: capabilityStub('proxyService'),
     proxyTunnel: capabilityStub('proxyTunnel'),
     knownHostsService: capabilityStub('knownHostsService'),
-    expressApp: capabilityStub('expressApp'),
+    expressApp,
     settings: () => settings,
     ipcMain: ipcShim,
     secretService,
@@ -294,7 +319,21 @@ async function bootstrap(init) {
   const secrets = await fetchSecrets();
   const settings = await fetchCapSafe('settings.get');
   const platform = await fetchCapSafe('platform.get');
-  const ctx = buildContext(init, { projectRequire, secrets, settings, platform });
+
+  const express = createExpressApp({
+    send: (msg) => send(msg),
+    onRoute: ({ method, path: routePath }) => {
+      const id = nextId();
+      pendingRoutes.set(id, { method, path: routePath });
+      safeSend({ t: 'express.register', id, method, path: routePath });
+    },
+    capabilityUnavailable: (name) => capabilityUnavailable(name),
+  });
+  expressHandle = express.handleRequest;
+
+  const ctx = buildContext(init, {
+    projectRequire, secrets, settings, platform, expressApp: express.app,
+  });
 
   const backendPath = path.resolve(init.pluginDir, init.manifest.backend || './backend/index.js');
   const backendModule = require(backendPath);
@@ -308,6 +347,7 @@ async function bootstrap(init) {
     );
   }
   await routes.call(backendModule, ctx);
+  if (typeof express.installErrorHandler === 'function') express.installErrorHandler();
   send({ t: 'ready', pid: process.pid });
 }
 
@@ -334,6 +374,12 @@ function dispatch(raw) {
     case 'shutdown': process.exit(0); break;
     case 'cap.result': onCapResult(msg); break;
     case 'ipc.register.result': onRegisterResult(msg); break;
+    case 'express.register.result': onExpressRegisterResult(msg); break;
+    case 'express.call':
+    case 'express.body.chunk':
+    case 'express.body.end':
+      if (expressHandle) expressHandle(msg);
+      break;
     default: break;
   }
 }

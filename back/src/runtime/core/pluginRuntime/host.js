@@ -12,6 +12,7 @@
 const path = require('path');
 const { checkChannel } = require('../pluginChannels');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../../policy/action');
+const { ExpressBridge } = require('./expressBridge');
 
 function jsonSnapshot(value) {
   if (value === undefined) return null;
@@ -40,7 +41,7 @@ class PluginRuntimeHost {
    * @param {Function} [deps.getSecrets] - () => secret list / {secrets}
    * @param {Function} [deps.getWebContents] - () => webContents-like ({send})
    */
-  constructor({ log, transportFactory, ipcMain, shell, getSettings, getSecrets, getWebContents }) {
+  constructor({ log, transportFactory, ipcMain, shell, getSettings, getSecrets, getWebContents, expressApp }) {
     this.log = log;
     this.transportFactory = transportFactory;
     this.ipcMain = ipcMain || null;
@@ -48,12 +49,14 @@ class PluginRuntimeHost {
     this.getSettings = getSettings || (() => null);
     this.getSecrets = getSecrets || (() => []);
     this.getWebContents = getWebContents || (() => null);
+    this.expressApp = typeof expressApp === 'function' ? expressApp : () => expressApp || null;
 
     this.plugin = null;
     this.transport = null;
     this._channels = new Map(); // channel -> 'handle' | 'on'
     this._pending = new Map(); // call id -> {resolve, reject}
     this._nextId = 0;
+    this._expressBridge = null;
 
     this._readyResolve = null;
     this._readyReject = null;
@@ -92,6 +95,16 @@ class PluginRuntimeHost {
     });
     this.transport.onExit((code, signal) => this._onExit(code, signal));
 
+    const app = this.expressApp();
+    this._expressBridge = app
+      ? new ExpressBridge({
+        expressApp: app,
+        log: this.log,
+        pluginId,
+        sendToChild: (msg) => this.transport.send(msg),
+      })
+      : null;
+
     const ready = new Promise((resolve, reject) => {
       this._readyResolve = resolve;
       this._readyReject = reject;
@@ -122,6 +135,10 @@ class PluginRuntimeHost {
     } catch (err) {
       plugin.loaded = false;
       try { this.transport.kill('SIGKILL'); } catch {}
+      if (this._expressBridge) {
+        this._expressBridge.dispose();
+        this._expressBridge = null;
+      }
       throw err;
     } finally {
       if (this._startTimer) {
@@ -151,6 +168,10 @@ class PluginRuntimeHost {
 
     try { transport.kill('SIGKILL'); } catch {}
     this._cleanupChannels();
+    if (this._expressBridge) {
+      this._expressBridge.dispose();
+      this._expressBridge = null;
+    }
     this.transport = null;
   }
 
@@ -187,6 +208,15 @@ class PluginRuntimeHost {
         break;
       case 'ipc.call.result':
         this._onCallResult(msg);
+        break;
+      case 'express.register':
+        this._onExpressRegister(msg);
+        break;
+      case 'express.result':
+      case 'express.chunk':
+      case 'express.chunkEnd':
+      case 'express.failed':
+        if (this._expressBridge) this._expressBridge.handleResponse(msg);
         break;
       default:
         this.log.warn(`[pluginRuntime] unknown message from child: ${msg.t}`);
@@ -402,6 +432,28 @@ class PluginRuntimeHost {
     } catch {}
   }
 
+  _onExpressRegister(msg) {
+    const reply = (ok, error) => {
+      try {
+        this.transport.send({ t: 'express.register.result', id: msg.id, ok, error });
+      } catch {}
+    };
+    if (!this._expressBridge) {
+      const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+      this.log.warn(`[pluginRuntime] ${pluginId} registered an express route with no express app`);
+      reply(false, {
+        code: 'PLUGIN_EXPRESS_UNAVAILABLE',
+        message: 'No express app available in this host',
+      });
+      return;
+    }
+    this._expressBridge.registerRoute({
+      method: msg.method,
+      path: msg.path,
+      reply,
+    });
+  }
+
   _onCallResult(msg) {
     const pending = this._pending.get(msg.id);
     if (!pending) return;
@@ -427,6 +479,10 @@ class PluginRuntimeHost {
     const logAt = this._stopping ? (this.log.info || this.log.error) : this.log.error;
     logAt.call(this.log, `[pluginRuntime] ${pluginId} exited: ${code}`);
     this._cleanupChannels();
+    if (this._expressBridge) {
+      this._expressBridge.dispose();
+      this._expressBridge = null;
+    }
 
     for (const [, pending] of this._pending) {
       pending.reject(Object.assign(

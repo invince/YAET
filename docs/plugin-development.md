@@ -248,9 +248,18 @@ IPC registration and invocation go through a main-process gate
 (`pluginChannels.checkChannel()` + the privilege table), and only an explicit
 capability list (`log.write`, `shell.openPath`, `webContents.send` for declared
 `ipc.send` channels, secrets filtered by `secretTypes`, read-only `settings` and
-`platform`) crosses the boundary. Capabilities that are not implemented yet
-(express routes, terminal/session proxies, connector factories) throw
-`PLUGIN_CAPABILITY_NOT_IMPLEMENTED` rather than silently returning `undefined`.
+`platform`) crosses the boundary.
+
+Express routes are supported in the process runtime: the backend gets a real
+`express()` app in its child process and registers routes on it, and the main
+process forwards matching requests. A route must live under `/api/` (so it sits
+behind the token gate), is exclusive per `(method, path)` (first registration
+wins; a duplicate is refused with `PLUGIN_ROUTE_TAKEN`), receives the raw
+multipart body stream (capped at 128 MiB, `PLUGIN_REQUEST_TOO_LARGE` beyond
+that), and its response must eventually `end` (the child's shim sends the final
+chunk on `end`). Terminal/session streams and connector factories are still
+**not implemented**: calling them throws `PLUGIN_CAPABILITY_NOT_IMPLEMENTED`
+rather than silently returning `undefined`.
 This is **execution separation and a narrower visible surface, not a sandbox**:
 the child is still full Node (`fs`, `net`, `child_process`), and a plugin's
 `dependencies` declaration is still documentation until the D2 permission work

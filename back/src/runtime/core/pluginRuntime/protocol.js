@@ -7,6 +7,22 @@
  * explicit marker so the receiver can rebuild the original shape.
  *
  * Field names are frozen: later phases add messages, never rename these.
+ *
+ * #306 D1-b added express route proxying (append-only, no existing field
+ * changed). The new messages are:
+ *
+ *   child -> main
+ *     {t:'express.register', id, method, path}
+ *     {t:'express.result', id, ok, head?, error?}
+ *     {t:'express.chunk', id, data}          // Buffer, via __buf
+ *     {t:'express.chunkEnd', id}
+ *     {t:'express.failed', id, error}
+ *
+ *   main -> child
+ *     {t:'express.register.result', id, ok, error?}
+ *     {t:'express.call', id, method, url, headers, params, bodyMode, body}
+ *     {t:'express.body.chunk', id, data}     // Buffer, via __buf
+ *     {t:'express.body.end', id}
  */
 
 const VERSION = 1;

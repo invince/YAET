@@ -592,6 +592,9 @@ class PluginManager {
     const secretsGetter = typeof context.secretService === 'function'
       ? context.secretService
       : () => context.secretService;
+    const expressAppGetter = typeof context.expressApp === 'function'
+      ? context.expressApp
+      : () => context.expressApp;
 
     const runtime = new PluginRuntimeHost({
       log: this.logger,
@@ -601,6 +604,7 @@ class PluginManager {
       getSettings: settingsGetter,
       getSecrets: secretsGetter,
       getWebContents: this.getWebContents,
+      expressApp: expressAppGetter,
     });
     plugin.runtime = runtime;
 
