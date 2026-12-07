@@ -11,12 +11,11 @@ or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (tha
 on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
 the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
 
-Total today: **56 cases** (14 SSH · 8 telnet · 31 file explorer · 1 VNC · 2 RDP).
-SSH (14), telnet (8), VNC (1) and RDP (2) are green in `npm run test:integration:docker`;
-the 31 file-explorer cases currently **fail before they reach the server**, because they
-still pass manual `host`/`username`/`password` to the agent tools, which now refuse those
-fields (`MANUAL_CREDENTIALS_FORBIDDEN` — the contract is `profileId`/`profileName`). Tracked
-separately; do not read that block as coverage until it is moved onto profiles. The UI half of the same servers lives in
+Total today: **75 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP), all green in
+`npm run test:integration:docker`. The file-explorer suite injects the production explorer through
+the tools' supported `getExplorer` seam instead of passing manual credentials to the agent surface
+(which refuses them with `MANUAL_CREDENTIALS_FORBIDDEN`); it is coverage again, not a red block.
+The UI half of the same servers lives in
 [`E2E-TestPlan.md`](E2E-TestPlan.md) — that is where "manual" means "a human starts the stack".
 
 ```bash
@@ -63,8 +62,11 @@ Grounding: the server answers `ssh -V` with `/OpenSSH_/`, so a fake cannot pass 
 
 ## 3. Remote file explorer — real SFTP / FTP / SMB (`test/integration/files/`)
 
-Nine cases run per protocol (sftp · ftp · smb-rw), each asserting the **server's** filesystem
-through the shared `fe-data` volume, plus four standalone cases.
+The shared suite runs per protocol (sftp 17 · ftp 14 · smb-rw 15), each asserting the **server's**
+filesystem through the shared `fe-data` volume. Two standalone cases plus two SOCKS5 proxy cases
+bring the total to 50. FTP's backend `copyFiles` is file-only, so recursive directory copy is
+covered for SFTP/SMB and left to the renderer (e2e/manual) for FTP; directory delete and move are
+backend-owned everywhere.
 
 - [x] `list` returns seeded files, the hidden file and the empty dir
 - [x] `read` returns the seeded bytes
@@ -72,11 +74,19 @@ through the shared `fe-data` volume, plus four standalone cases.
 - [x] `read` returns what `write` wrote
 - [x] `mkdir` and `rename` (same dir + across dirs) are visible server-side
 - [x] `delete` removes the file server-side
+- [x] `delete` removes an empty directory server-side
+- [x] `delete` removes a non-empty directory tree recursively and leaves unrelated siblings byte-identical
+- [x] Batch `copy` duplicates multiple files, keeps the sources and adds no unexpected entries
+- [x] Recursive directory `copy` preserves the nested tree and bytes, keeps the source — SFTP/SMB only
+- [x] Batch `move` transfers files, removes the source entries and leaves siblings untouched
+- [x] `move` relocates a directory tree and removes the source — all protocols
 - [x] Large reads are capped and report the real total
 - [x] Binary reads are flagged, not returned as mojibake
 - [x] `stat` reports size and type — SFTP only (FTP/SMB have no stat tool)
 - [x] `chmod` applies a safe mode and rejects a world-writable one — SFTP only
 - [x] A missing path fails with a readable error
+- [x] SFTP explorer dials a real SOCKS5 proxy: the proxy observes `sshd:22` and a read returns the seeded bytes
+- [x] An unavailable proxy fails the operation instead of falling back to a direct SSH connection
 - [x] A samba read-only share lists but refuses to write, and the file is absent server-side
 - [x] `makeExplorer` instantiates a class factory with `new` (permanent guard for the bug that shipped 157 green unit tests and a dead explorer in production)
 

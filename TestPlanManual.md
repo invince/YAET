@@ -72,22 +72,22 @@
 - [ ] Download multiple files
 - [ ] Upload file
 - [ ] Drag & drop file to upload
-- [ ] Copy/paste file
-- [ ] Cut/paste file
-- [ ] Copy/paste folder
-- [ ] Cut/paste folder
+- [x] Copy/paste file *(automated: test/integration/files/)*
+- [x] Cut/paste file *(automated: test/integration/files/)*
+- [x] Copy/paste folder *(automated: test/integration/files/)*
+- [x] Cut/paste folder *(automated: test/integration/files/)*
 - [ ] Create folder
 - [ ] Create file
 - [ ] Rename folder
 - [ ] Rename file
 - [ ] Delete file
-- [ ] Delete folder (empty)
-- [ ] Delete folder containing files
+- [x] Delete folder (empty) *(automated: test/integration/files/)*
+- [x] Delete folder containing files *(automated: test/integration/files/)*
 - [ ] Double-click open file → downloaded to temp → opened in native app
   - [ ] Saving the file triggers re-upload to server
 - [ ] Copy current path
 - [ ] Detail view toggle
-- [ ] Proxy support
+- [x] Proxy support *(automated: test/integration/files/)*
 <img width="3317" height="1345" alt="image" src="https://github.com/user-attachments/assets/c2f160e3-04d3-4fb7-845b-1750add53d14" />
 
 ### FTP
@@ -100,7 +100,7 @@
 - [ ] Drag & drop upload
 - [ ] Create folder
 - [ ] Rename folder/file
-- [ ] Delete file/folder
+- [x] Delete file/folder *(automated: test/integration/files/)*
 - [ ] Double-click open → edit → auto-upload
 - [ ] Init path
 - [ ] FTPS (secure) — *not yet implemented*
@@ -113,10 +113,10 @@
 - [ ] Download single/multiple files
 - [ ] Upload
 - [ ] Drag & drop upload
-- [ ] Copy/paste, cut/paste files and folders
+- [x] Copy/paste, cut/paste files and folders *(automated: test/integration/files/)*
 - [ ] Create folder
 - [ ] Rename folder/file
-- [ ] Delete file/folder (empty and with contents)
+- [x] Delete file/folder (empty and with contents) *(automated: test/integration/files/)*
 - [ ] Double-click open → edit → auto-upload
 <img width="3297" height="1472" alt="image" src="https://github.com/user-attachments/assets/62ca7028-89d6-4cb8-933a-f91d80b1d552" />
 
