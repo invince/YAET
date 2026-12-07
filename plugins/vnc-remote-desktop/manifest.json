@@ -30,6 +30,8 @@
     ]
   },
   "dependencies": [
-    "net"
+    "net",
+    "find-free-ports",
+    "ws"
   ]
 }

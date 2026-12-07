@@ -566,6 +566,13 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  // Plugin backends live in their own processes now (#310); they do not die with
+  // the app unless we stop them.
+  try {
+    if (pluginManager && typeof pluginManager.stopAll === 'function') {
+      pluginManager.stopAll().catch(() => {});
+    }
+  } catch { /* shutting down anyway */ }
   globalShortcut.unregisterAll(); // Clean up on app exit
   try {
     if (apiServer && typeof apiServer.close === 'function') apiServer.close();

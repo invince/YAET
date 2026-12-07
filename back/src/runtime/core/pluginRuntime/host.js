@@ -120,7 +120,7 @@ class PluginRuntimeHost {
     delete env.YAET_MASTER_KEY;
     delete env.YAET_MASTER_KEY_FILE;
 
-    const plan = this.planSandbox({ pluginId, pluginDir, projectRoot });
+    const plan = this.planSandbox({ pluginId, pluginDir, projectRoot, extraRead: options.readPaths || [] });
     this.sandboxPlan = plan;
 
     this.transport = this.transportFactory({

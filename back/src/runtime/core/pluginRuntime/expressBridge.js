@@ -302,6 +302,7 @@ class ExpressBridge {
         params,
         bodyMode,
         body: bodyMode === 'buffer' ? (req.body !== undefined ? req.body : {}) : undefined,
+        remoteAddress: (req.socket && req.socket.remoteAddress) || req.ip || undefined,
       });
     } catch (err) {
       this._failPending(id, 500, 'PLUGIN_RUNTIME_SEND_FAILED', err.message);

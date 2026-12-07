@@ -8,15 +8,28 @@
   "defaultPort": 22,
   "icon": "folder",
   "enabled": true,
-  "secretTypes": ["LOGIN_PASSWORD", "PASSWORD_ONLY", "SSH_KEY"],
-  "supportedAuthTypes": ["login", "secret"],
+  "secretTypes": [
+    "LOGIN_PASSWORD",
+    "PASSWORD_ONLY",
+    "SSH_KEY"
+  ],
+  "supportedAuthTypes": [
+    "login",
+    "secret"
+  ],
   "backend": "./backend/index.js",
   "frontend": {
     "entry": "./frontend/scp.plugin.ts"
   },
   "ipc": {
     "send": [],
-    "invoke": ["session.fe.scp.register"],
+    "invoke": [
+      "session.fe.scp.register"
+    ],
     "on": []
-  }
+  },
+  "dependencies": [
+    "lodash",
+    "ssh2-sftp-client"
+  ]
 }

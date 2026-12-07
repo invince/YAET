@@ -8,7 +8,9 @@
   "profileType": "SERIAL_TERMINAL",
   "icon": "settings_input_hdmi",
   "enabled": true,
-  "dependencies": ["serialport"],
+  "dependencies": [
+    "serialport"
+  ],
   "ipc": {
     "send": [
       "session.open.terminal.serial",
@@ -17,12 +19,16 @@
     "invoke": [
       "serial.list-ports"
     ],
-    "on": ["session.disconnect.terminal.serial"]
+    "on": [
+      "session.disconnect.terminal.serial"
+    ]
   },
   "backend": "./backend/index.js",
   "frontend": {
     "plugin": "./frontend/serial.plugin.ts"
   },
   "secretTypes": [],
-  "supportedAuthTypes": ["N/A"]
+  "supportedAuthTypes": [
+    "N/A"
+  ]
 }

@@ -17,9 +17,19 @@ const CAPABILITY_NOT_IMPLEMENTED = 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED';
 const ROUTE_METHODS = ['post', 'get', 'put', 'patch', 'delete', 'all'];
 
 class RemoteRequest extends Readable {
-  constructor({ method, url, headers, params, bodyMode, body }) {
+  constructor({ method, url, headers, params, bodyMode, body, remoteAddress }) {
     super();
     this.method = String(method || 'GET').toUpperCase();
+    // Middleware that keys off the client connection (express-rate-limit reads
+    // `req.ip`, which resolves through `req.socket.remoteAddress`) crashes without
+    // this - the request object is replayed, not read off a socket. The real
+    // address comes from the inbound request in main.
+    const address = remoteAddress || '127.0.0.1';
+    this.ip = address;
+    this.ips = [];
+    this.socket = { remoteAddress: address };
+    this.connection = this.socket;
+    this.secure = false;
     this.url = url || '/';
     this.originalUrl = this.url;
     const question = this.url.indexOf('?');
@@ -256,8 +266,8 @@ function createExpressApp({ send, onRoute, capabilityUnavailable }) {
       return;
     }
 
-    const { id, method, url, headers, params, bodyMode, body } = msg;
-    const req = new RemoteRequest({ method, url, headers, params, bodyMode, body });
+    const { id, method, url, headers, params, bodyMode, body, remoteAddress } = msg;
+    const req = new RemoteRequest({ method, url, headers, params, bodyMode, body, remoteAddress });
     if (bodyMode === 'stream') pendingRequests.set(id, req);
 
     const res = new RemoteResponse({ id, send });

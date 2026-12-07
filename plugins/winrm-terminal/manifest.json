@@ -11,7 +11,8 @@
   "enabled": true,
   "dependencies": [
     "node-pty",
-    "child_process"
+    "child_process",
+    "inspector"
   ],
   "ipc": {
     "send": [

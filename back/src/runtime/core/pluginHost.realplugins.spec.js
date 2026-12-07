@@ -16,6 +16,7 @@
  * its routes, fails here instead of in a user's terminal.
  */
 const test = require('node:test');
+const { after } = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
@@ -51,7 +52,14 @@ function readManifest(id) {
   return JSON.parse(fs.readFileSync(path.join(BUNDLED, id, 'manifest.json'), 'utf-8'));
 }
 
-function loadRealPlugins() {
+// Every manager created here forks real child processes (#310); stop them or the
+// runner never drains.
+const managers = [];
+after(async () => {
+  await Promise.all(managers.map((pm) => pm.stopAll()));
+});
+
+async function loadRealPlugins() {
   const infos = [];
   const warns = [];
   const errors = [];
@@ -80,7 +88,8 @@ function loadRealPlugins() {
   };
 
   pm.discover();
-  pm.loadAll({
+  managers.push(pm);
+  await pm.loadAll({
     logger: log,
     platform: {},
     terminalMap: new Map(),
@@ -100,8 +109,8 @@ function loadRealPlugins() {
   return { pm, registered, infos, warns, errors };
 }
 
-test('real plugins: every enabled bundled plugin loads', () => {
-  const { pm, warns, errors } = loadRealPlugins();
+test('real plugins: every enabled bundled plugin loads', async () => {
+  const { pm, warns, errors } = await loadRealPlugins();
   const expected = enabledBundledIds();
   assert.ok(expected.length >= 10, `expected the bundled plugin set, found ${expected.length}`);
 
@@ -113,8 +122,8 @@ test('real plugins: every enabled bundled plugin loads', () => {
   assert.deepEqual(warns.filter((w) => /createRoutes|register\(\)/.test(w)), []);
 });
 
-test('real plugins: declared renderer→main channels are actually registered', () => {
-  const { registered } = loadRealPlugins();
+test('real plugins: declared renderer→main channels are actually registered', async () => {
+  const { registered } = await loadRealPlugins();
   const handlers = new Set(registered.filter(([kind]) => kind === 'on').map(([, c]) => c));
   const invokers = new Set(registered.filter(([kind]) => kind === 'handle').map(([, c]) => c));
 
@@ -131,8 +140,8 @@ test('real plugins: declared renderer→main channels are actually registered', 
   assert.deepEqual(missing, [], `declared channels with no handler: ${missing.join(', ')}`);
 });
 
-test('real plugins: the SSH tab channels are wired end to end', () => {
-  const { registered } = loadRealPlugins();
+test('real plugins: the SSH tab channels are wired end to end', async () => {
+  const { registered } = await loadRealPlugins();
   const channels = registered.map(([, c]) => c);
   for (const channel of ['session.open.terminal.ssh', 'session.close.terminal.ssh', 'session.metrics.ssh']) {
     assert.ok(channels.includes(channel), `${channel} is not registered`);

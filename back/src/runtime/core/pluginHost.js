@@ -383,6 +383,20 @@ class PluginManager {
   }
 
   /**
+   * Stop every plugin backend that runs out of process (#310).
+   *
+   * Without this, a host that loads plugins and then exits leaves forked
+   * children behind - in tests that means the runner never drains, in the app it
+   * means orphaned node processes after quit.
+   */
+  async stopAll() {
+    const running = [...this.plugins.values()]
+      .map((plugin) => plugin.runtime)
+      .filter((runtime) => runtime && typeof runtime.stop === 'function');
+    await Promise.allSettled(running.map((runtime) => runtime.stop()));
+  }
+
+  /**
    * Rescan the external plugin directory and load any newly discovered plugins.
    * Already-loaded plugins are kept (Node.js module cache prevents true unload).
    */
@@ -528,10 +542,12 @@ class PluginManager {
       return;
     }
 
-    // #306 D1-a: external backends may run out of process. Bundled plugins keep
-    // the exact same in-process path below, flag or not.
-    if (this.processRuntime && plugin.source === 'external') {
-      return this._loadExternalOutOfProcess(id, plugin, context);
+    // #306/#310: every backend runs out of process - bundled included. The
+    // in-process loader below remains reachable only through the constructor
+    // option the suites use (`processRuntime: false`); nothing in the app passes
+    // it, and there is no environment switch.
+    if (this.processRuntime) {
+      return this._loadOutOfProcess(id, plugin, context);
     }
 
     // Provide a require function rooted at the project root so external plugins
@@ -582,10 +598,10 @@ class PluginManager {
   }
 
   /**
-   * Start an external plugin backend in its own process (#306 D1-a).
-   * Returns a Promise so loadAll() can await it without blocking bundled loads.
+   * Start a plugin backend in its own process (#306 D1-a, bundled since #310).
+   * Returns a Promise so loadAll() can await it without blocking the others.
    */
-  _loadExternalOutOfProcess(id, plugin, context) {
+  _loadOutOfProcess(id, plugin, context) {
     const { PluginRuntimeHost } = require('./pluginRuntime/host');
     const { createForkTransport } = require('./pluginRuntime/transport');
 
@@ -635,6 +651,10 @@ class PluginManager {
     return runtime.start(plugin, {
       allowedModules: plugin.manifest.dependencies || [],
       projectRoot,
+      // Bundled plugins import the app's own modules (`back/src/...`); their
+      // plugin directory alone would deny those reads. External plugins get
+      // nothing extra - their code must be self-contained.
+      readPaths: plugin.source === 'bundled' ? [this.appRoot] : [],
     }).catch((err) => {
       this.logger.error(`[PluginManager] Failed to start plugin ${id} in process runtime: ${err.message}`);
       throw err;

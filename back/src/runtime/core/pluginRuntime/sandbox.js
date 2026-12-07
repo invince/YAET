@@ -53,7 +53,7 @@ function runtimeModulesRoot() {
  * @param {string} [opts.tmpRoot] - base for the per-plugin temp dir
  * @returns {{execArgv: string[], tmpDir: string, supported: boolean}}
  */
-function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir() }) {
+function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [] }) {
   const tmpDir = path.join(tmpRoot, 'yaet-plugins', pluginId);
   fs.mkdirSync(tmpDir, { recursive: true });
 
@@ -70,6 +70,17 @@ function planSandbox({ pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir() }
   const runtimeModules = runtimeModulesRoot();
   if (runtimeModules && runtimeModules !== projectModules) {
     execArgv.push(`--allow-fs-read=${runtimeModules}`);
+  }
+
+  // Bundled plugins are app code and import the app's own modules
+  // (`back/src/runtime/interfaces/...`), which live outside both the plugin
+  // directory and node_modules. The host passes those roots in explicitly - it is
+  // a declared capability, not a blanket "bundled is trusted" branch here.
+  for (const extra of extraRead || []) {
+    const resolved = path.resolve(extra);
+    if (!execArgv.includes(`--allow-fs-read=${resolved}`)) {
+      execArgv.push(`--allow-fs-read=${resolved}`);
+    }
   }
 
   return { execArgv, tmpDir, supported: true };

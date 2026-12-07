@@ -24,6 +24,9 @@
   },
   "dependencies": [
     "child_process",
-    "net"
+    "net",
+    "tls",
+    "find-free-ports",
+    "ws"
   ]
 }

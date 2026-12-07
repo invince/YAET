@@ -1,12 +1,12 @@
 {
-  "ftp-file-explorer": "d848e284388c382889b425d52216545395dcf37422276de7452b15d964d75624",
-  "rdp-remote-desktop": "b4a672f81fb83bec10da6e205a009b90acfa2ed64dbc0a1d68e6012239173ea2",
-  "samba-file-explorer": "1909d6329a80ac0a5c64db235df2a42e60bd57c7a95dc0e611749f30052c1d6c",
-  "scp-file-explorer": "6a7cb11bc6e59f4902fb9369ecb85fb7720c059dae1e223e8c978ef3b471618f",
+  "ftp-file-explorer": "7a359e083bc2fa79f51add611222e9eea68bd4139dfe4f26bbc2e357352c7177",
+  "rdp-remote-desktop": "f26dec8d71fd2c3ef8e66f31c775975ff4f150fdc096bc4b3b29e44e58ccd806",
+  "samba-file-explorer": "3bbbfa11d530df63781a82e22120f4917de2c488ba4b78935178a9e696ce998b",
+  "scp-file-explorer": "8f1df46988877796c22ce8eb611a7b46b2b31fbb4105c84e0172696838c4dcd6",
   "serial-terminal": "1c8c185b87e8f4751e6a8a9551cf1061f1a26e0e984dbf71e8bbeba6f8e55cae",
-  "sftp-file-explorer": "8d0d8aaa4988292dd5dbb0dc5f923df7d338bde4e439dc2dd6a58a8bf3bb2e9d",
-  "ssh-terminal": "c5f8ce11d91c459f0b4c391332a4d989122a2ecf1226ce4d3f52b74b6dc4c105",
-  "telnet-terminal": "46073f987ab42c2f483c83bfc6a860eac5c3749faa370d12188358a168967f19",
-  "vnc-remote-desktop": "913b7a41b8af36c1eec67da37a438532729b3c29988ed50b52c6d06cfaceed75",
-  "winrm-terminal": "e05feb0063d0f83ae134d062f0546e03ea384c7326c3206273201eda6682dcf8"
+  "sftp-file-explorer": "fd066a52efc504dbc8ee49e74b6b7dd303b97b8fc53894cf68cf1501a358745c",
+  "ssh-terminal": "943640e9567198f87e1c682f3105250cceb1e89c713b15fa7ba53fce4af8688a",
+  "telnet-terminal": "20e978d20b6c2964329e2e44156f9ff0b72c344efffbf82b4bf6daa69ac1777f",
+  "vnc-remote-desktop": "ce1e6792b29d3c60dce889af68d6f5bfb19dfb4d904117eae2c6116b3ad4dd41",
+  "winrm-terminal": "96403aa214c320f9cf103dd42ef5ed31cc6f41dd6ce5221f59b7e34a842664fd"
 }
