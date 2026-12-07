@@ -19,15 +19,15 @@ const BAUD_RATE = 115200;
 const PASSWORD = 'test-password';
 
 const SERIAL_PY = [
-  'import os, pty, sys, select, termios, threading',
+  'import os, pty, sys, select, termios, threading, fcntl, struct',
   'm, s = pty.openpty()',
   'try:',
   '    attrs = termios.tcgetattr(s)',
   '    attrs[3] |= termios.ECHO | termios.ICANON',
   '    termios.tcsetattr(s, termios.TCSANOW, attrs)',
-  '    termios.tcsetattr(s, termios.TIOCSWINSZ, [24, 80, 0, 0])',
+  '    fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))',
   'except Exception as e:',
-  '    print("SETUP_ERR", e, flush=True)',
+  '    print("SETUP_ERR", e, file=sys.stderr, flush=True)',
   'print(os.ttyname(s), flush=True)',
   'def forward():',
   '    while True:',
@@ -42,7 +42,7 @@ const SERIAL_PY = [
   '    try: data = os.read(m, 4096)',
   '    except OSError: break',
   '    if not data: break',
-  '    buf += data',
+  '    buf += data.replace(b"\\r", b"\\n")',
   '    while b"\\n" in buf:',
   '        line, buf = buf.split(b"\\n", 1)',
   '        sys.stdout.write(line.decode("utf-8", "replace") + "\\n")',
@@ -161,11 +161,19 @@ test.describe('29. Serial terminal against a pty pair', () => {
     await mainWindow.waitForTimeout(500);
   });
 
-  // FIXME(#306): the pty pair is held by a persistent python fixture (the slave path
-  // disappears when python exits), the profile connects and the tab opens, but a
-  // marker written to the master never reaches xterm. Decide whether the app's
-  // serial connector is expected to work against a pty slave before asserting.
-  test.fixme('echoes a marker written through the pty master and reads a typed command back', async ({mainWindow}) => {
+  // FIXED (#306-era): two fixture bugs made this red while the product was fine:
+  //  1. the python fixture used termios.tcsetattr(s, TIOCSWINSZ, [...4 elems]) —
+  //     tcsetattr wants the 7-element termios struct, so it raised SETUP_ERR and
+  //     printed it to STDOUT, where startSerialPty() took it as the slave path
+  //     (now: fcntl.ioctl + errors on stderr only).
+  //  2. phase 2 typed into the page without focusing xterm first — keystrokes
+  //     never reached xterm's helper textarea, so nothing was written back to the
+  //     pty master (now: xterm.click() + helper-textarea focus, like _18_ssh_tab).
+  //  3. the master-side reader split lines on b"\n" only; xterm's Enter sends \r
+  //     (now: \r is normalised to \n).
+  // serial-terminal does NOT use context.knownHostsService (#311 stub) — only
+  // ssh/telnet-style hosts do — so the child-process runtime is irrelevant here.
+  test('echoes a marker written through the pty master and reads a typed command back', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
     const pty = await startSerialPty();
     await createSerialProfile(mainWindow, pty.slavePath);
@@ -179,6 +187,14 @@ test.describe('29. Serial terminal against a pty pair', () => {
     const marker = `SERIAL-${crypto.randomBytes(4).toString('hex')}`;
     await pty.write(`${marker}\r\n`);
     await expect.poll(async () => (await xtermText(mainWindow)).includes(marker), {timeout: 30000}).toBe(true);
+
+    // Give xterm focus first (same as _18_ssh_tab: the typed keys must reach
+    // xterm's helper textarea -> onData -> terminal.input -> session.write).
+    await xterm.click();
+    await mainWindow.evaluate(() => {
+      const root = document.querySelector('app-terminal')?.shadowRoot;
+      (root?.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null)?.focus();
+    });
 
     await mainWindow.keyboard.type(`echo SERIAL-TX-${crypto.randomBytes(2).toString('hex')}`);
     await mainWindow.keyboard.press('Enter');
