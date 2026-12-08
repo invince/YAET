@@ -6,7 +6,7 @@
  * layer is mocked; only the test fixture's IPC host is faked (as in
  * pluginRuntime.spec.js).
  */
-const { test } = require('node:test');
+const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -15,9 +15,19 @@ const path = require('node:path');
 
 const express = require('express');
 const { PluginManager } = require('./pluginHost');
-const { ExpressBridge } = require('./pluginRuntime/expressBridge');
+const {
+  ExpressBridge,
+  clearLazyPrefixes,
+  getRegistry,
+  installLazyPrefixMiddleware,
+  registerLazyPrefix,
+} = require('./pluginRuntime/expressBridge');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
+
+// #320: the lazy prefix table is module-level so the adapter can install the
+// middleware before any manager exists. Each test starts from a clean table.
+afterEach(() => clearLazyPrefixes());
 
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
@@ -493,4 +503,251 @@ module.exports = {
   const res = await fetch(`${h.base}/api/v1/live`);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { live: true });
+});
+
+// ── #320 lazy express prefixes ─────────────────────────────────────────
+// A plugin with `expressPrefix` has no forwarder in main until its child
+// starts. These tests pin the middleware that closes that race.
+
+test('starts a not-yet-started plugin on its declared prefix and serves the route', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  let starts = 0;
+  registerLazyPrefix('/api/v1/ftp', {
+    pluginId: 'ftp-file-explorer',
+    isStarted: () => false,
+    start: async () => {
+      starts += 1;
+      app.get('/api/v1/ftp/:id', (req, res) => res.json({ id: req.params.id, started: true }));
+    },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/ftp/session-1`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { id: 'session-1', started: true });
+  assert.equal(starts, 1);
+});
+
+test('N concurrent requests under a prefix share one start', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  let starts = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  registerLazyPrefix('/api/v1/sftp', {
+    pluginId: 'sftp-file-explorer',
+    isStarted: () => false,
+    start: async () => {
+      starts += 1;
+      await gate;
+      app.get('/api/v1/sftp/:id', (req, res) => res.json({ id: req.params.id }));
+    },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const requests = Array.from({ length: 8 }, (_, i) => (
+    fetch(`http://127.0.0.1:${port}/api/v1/sftp/s-${i}`)
+  ));
+  await delay(50);
+  assert.equal(starts, 1, 'the first request must own the only start');
+  release();
+
+  const responses = await Promise.all(requests);
+  for (const res of responses) assert.equal(res.status, 200);
+  assert.equal(starts, 1, 'no second fork for the same prefix');
+});
+
+test('an already started plugin is not re-entered and is forwarded unchanged', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  let starts = 0;
+  app.get('/api/v1/scp/:id', (req, res) => res.json({ id: req.params.id, marker: 'forwarded' }));
+  registerLazyPrefix('/api/v1/scp', {
+    pluginId: 'scp-file-explorer',
+    isStarted: () => true,
+    start: async () => { starts += 1; },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/scp/session-9`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { id: 'session-9', marker: 'forwarded' });
+  assert.equal(starts, 0);
+});
+
+test('a path outside every declared prefix 404s and starts nothing', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  let starts = 0;
+  registerLazyPrefix('/api/v1/samba', {
+    pluginId: 'samba-file-explorer',
+    isStarted: () => false,
+    start: async () => { starts += 1; },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/other/anything`);
+  assert.equal(res.status, 404);
+  assert.equal(starts, 0);
+});
+
+test('a start failure answers 503 with the code and plugin id', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  registerLazyPrefix('/api/v1/ftp', {
+    pluginId: 'ftp-file-explorer',
+    isStarted: () => false,
+    start: async () => {
+      throw Object.assign(new Error('backend exploded'), { code: 'PLUGIN_RUNTIME_START_FAILED' });
+    },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/ftp/session-1`);
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), {
+    error: {
+      code: 'PLUGIN_RUNTIME_START_FAILED',
+      plugin: 'ftp-file-explorer',
+      message: 'backend exploded',
+    },
+  });
+  assert.equal(getRegistry(app).size, 0, 'nothing may be mounted after a failed start');
+});
+
+test('a real lazy plugin that exits before ready answers 503 and is never required in-process', async (t) => {
+  const sandbox = makeSandbox();
+  writeExternalPlugin(
+    sandbox,
+    manifest('probe-file-explorer', { expressPrefix: '/api/v1/probe' }),
+    `module.exports = {
+  createRoutes() {
+    process.exit(3);
+  },
+};
+`,
+  );
+
+  const log = makeLog();
+  const app = express();
+  const { server, port } = await listen(app);
+  const pm = new PluginManager(sandbox.appRoot, log, {
+    ipc: makeFakeIpc(),
+    externalDir: sandbox.externalDir,
+  });
+  pm.discover();
+  await pm.loadAll({
+    logger: log,
+    platform: {},
+    terminalMap: new Map(),
+    sessionRegistry: () => null,
+    runtimeAPI: () => ({}),
+    proxyService: () => ({}),
+    proxyTunnel: () => null,
+    knownHostsService: () => null,
+    secretService: () => ({ secrets: [] }),
+    expressApp: () => app,
+    settings: () => ({}),
+  });
+  installLazyPrefixMiddleware(app);
+
+  t.after(async () => {
+    await pm.stopAll();
+    await closeServer(server);
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+  });
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/probe/session-1`);
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.error.code, 'PLUGIN_RUNTIME_START_FAILED');
+  assert.equal(body.error.plugin, 'probe-file-explorer');
+  const plugin = pm.plugins.get('probe-file-explorer');
+  assert.equal(plugin.loaded, false);
+  assert.equal(plugin.module, null, 'the backend must never be required in main');
+});
+
+test('duplicate expressPrefix is refused at load time, never last-one-wins', async (t) => {
+  const sandbox = makeSandbox();
+  writeExternalPlugin(sandbox, manifest('dup-a', { expressPrefix: '/api/v1/shared' }), 'module.exports = { createRoutes() {} };');
+  writeExternalPlugin(sandbox, manifest('dup-b', { expressPrefix: '/api/v1/shared' }), 'module.exports = { createRoutes() {} };');
+  fs.writeFileSync(path.join(sandbox.externalDir, 'enabled.json'), JSON.stringify({ 'dup-a': true, 'dup-b': true }));
+
+  const log = makeLog();
+  const pm = new PluginManager(sandbox.appRoot, log, {
+    ipc: makeFakeIpc(),
+    externalDir: sandbox.externalDir,
+  });
+  t.after(async () => {
+    await pm.stopAll();
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+  });
+
+  pm.discover();
+
+  const present = ['dup-a', 'dup-b'].filter((id) => pm.plugins.has(id));
+  assert.equal(present.length, 1, 'exactly one plugin may own the prefix');
+  const skipped = present[0] === 'dup-a' ? 'dup-b' : 'dup-a';
+  assert.match(logText(log), new RegExp(`${skipped} refused expressPrefix '/api/v1/shared': already claimed`));
+});
+
+test('invalid expressPrefix shapes are refused at discovery', async (t) => {
+  const sandbox = makeSandbox();
+  const bad = ['/v1/no-api', '/api/v1/trailing/', '/api/v1/:id', '/api/v1/*'];
+  for (const [i, prefix] of bad.entries()) {
+    writeExternalPlugin(sandbox, manifest(`bad-${i}`, { expressPrefix: prefix }), 'module.exports = { createRoutes() {} };');
+  }
+  fs.writeFileSync(path.join(sandbox.externalDir, 'enabled.json'), JSON.stringify(
+    Object.fromEntries(bad.map((_, i) => [`bad-${i}`, true])),
+  ));
+
+  const log = makeLog();
+  const pm = new PluginManager(sandbox.appRoot, log, {
+    ipc: makeFakeIpc(),
+    externalDir: sandbox.externalDir,
+  });
+  t.after(async () => {
+    await pm.stopAll();
+    fs.rmSync(sandbox.root, { recursive: true, force: true });
+  });
+
+  pm.discover();
+  assert.equal(pm.plugins.size, 0);
+  assert.match(logText(log), /must be a string starting with \/api\//);
+  assert.match(logText(log), /must not end with a slash/);
+  assert.match(logText(log), /must not contain : params/);
+  assert.match(logText(log), /must not contain \* wildcards/);
+});
+
+test('sequential requests start once even without an explicit isStarted probe', async (t) => {
+  const app = express();
+  const { server, port } = await listen(app);
+  t.after(() => closeServer(server));
+
+  let starts = 0;
+  registerLazyPrefix('/api/v1/samba', {
+    pluginId: 'samba-file-explorer',
+    start: async () => {
+      starts += 1;
+      app.get('/api/v1/samba/:id', (req, res) => res.json({ id: req.params.id }));
+    },
+  });
+  installLazyPrefixMiddleware(app);
+
+  const first = await fetch(`http://127.0.0.1:${port}/api/v1/samba/a`);
+  const second = await fetch(`http://127.0.0.1:${port}/api/v1/samba/b`);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(starts, 1);
 });

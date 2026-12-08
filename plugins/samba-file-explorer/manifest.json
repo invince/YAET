@@ -5,6 +5,7 @@
   "description": "Samba/CIFS file explorer plugin",
   "category": "FILE_EXPLORER",
   "profileType": "SAMBA_FILE_EXPLORER",
+  "expressPrefix": "/api/v1/samba",
   "defaultPort": 445,
   "icon": "folder",
   "enabled": true,

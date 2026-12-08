@@ -5,6 +5,7 @@
   "description": "FTP file explorer plugin",
   "category": "FILE_EXPLORER",
   "profileType": "FTP_FILE_EXPLORER",
+  "expressPrefix": "/api/v1/ftp",
   "defaultPort": 21,
   "icon": "folder",
   "enabled": true,

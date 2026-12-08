@@ -5,6 +5,7 @@
   "description": "SFTP file explorer plugin",
   "category": "FILE_EXPLORER",
   "profileType": "SFTP_FILE_EXPLORER",
+  "expressPrefix": "/api/v1/sftp",
   "defaultPort": 22,
   "icon": "folder",
   "enabled": true,

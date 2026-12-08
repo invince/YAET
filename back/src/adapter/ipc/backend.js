@@ -3,6 +3,7 @@ const bodyParser = require("express");
 const cors = require("cors");
 const crypto = require("crypto");
 const { ipcMain } = require("electron");
+const { installLazyPrefixMiddleware } = require("../../runtime/core/pluginRuntime/expressBridge");
 
 const API_TOKEN = crypto.randomUUID();
 
@@ -49,6 +50,11 @@ function initBackend(log) {
 
   // IPC handler so renderer can retrieve the token
   ipcMain.handle('get-api-token', () => API_TOKEN);
+
+  // #320: after the token gate, before the health route. A request under a
+  // plugin's declared expressPrefix starts its lazy backend and waits for the
+  // child to announce the route, instead of racing it and 404ing.
+  installLazyPrefixMiddleware(expressApp);
 
   // Health probe (behind the token gate above): lets e2e/tests distinguish
   // "server up" (200) from "not listening yet" (connection refused).

@@ -7,6 +7,10 @@ const { getAppConfigPath } = require('../services/envConfig');
 const { checkChannel } = require('./pluginChannels');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../policy/action');
 const connectorRegistry = require('../connectors/registry');
+const {
+  registerLazyPrefix,
+  unregisterLazyPrefix,
+} = require('./pluginRuntime/expressBridge');
 
 /**
  * PluginManager — discovers and loads backend plugins.
@@ -70,6 +74,9 @@ class PluginManager {
     // the suites) keeps loading eagerly. `_placeholders` is channel ->
     // { pluginId, kinds } for the forwarding IPC handlers installed up front.
     this._placeholders = new Map();
+
+    // #320: express prefixes this manager registered with the lazy middleware.
+    this._lazyPrefixes = new Set();
 
     // Load the enabled list
     this._enabledList = this._loadEnabledList();
@@ -276,6 +283,30 @@ class PluginManager {
   }
 
   /**
+   * Validate the optional `expressPrefix` manifest field (#320). It names the
+   * `/api/...` subtree whose first request starts the plugin; params and
+   * wildcards would make "which plugin owns this path" ambiguous.
+   */
+  _validateExpressPrefix(prefix) {
+    if (typeof prefix !== 'string' || !prefix.startsWith('/api/')) {
+      return 'must be a string starting with /api/';
+    }
+    if (prefix.endsWith('/')) return 'must not end with a slash';
+    if (prefix.includes(':')) return 'must not contain : params';
+    if (prefix.includes('*')) return 'must not contain * wildcards';
+    return null;
+  }
+
+  /** The id of a different plugin that already declared this prefix, if any. */
+  _expressPrefixOwner(prefix, id) {
+    for (const [otherId, plugin] of this.plugins) {
+      if (otherId === id) continue;
+      if (plugin && plugin.manifest && plugin.manifest.expressPrefix === prefix) return otherId;
+    }
+    return null;
+  }
+
+  /**
    * Scan a single directory for plugins.
    * @param {string} dir - Directory to scan
    * @param {string} source - 'bundled' or 'external'
@@ -312,6 +343,22 @@ class PluginManager {
             continue;
           }
           this.logger.info(`[PluginManager] Bundled plugin overrides previous: ${manifest.id}`);
+        }
+
+        // #320: an express prefix is how a lazy plugin's HTTP routes are woken.
+        // Validate the shape and refuse a prefix another plugin already owns —
+        // last-one-win would make one explorer's routes unreachable.
+        if (manifest.expressPrefix !== undefined) {
+          const invalid = this._validateExpressPrefix(manifest.expressPrefix);
+          if (invalid) {
+            this.logger.warn(`[PluginManager] ${manifest.id} refused expressPrefix '${String(manifest.expressPrefix)}': ${invalid}`);
+            continue;
+          }
+          const owner = this._expressPrefixOwner(manifest.expressPrefix, manifest.id);
+          if (owner) {
+            this.logger.warn(`[PluginManager] ${manifest.id} refused expressPrefix '${manifest.expressPrefix}': already claimed by ${owner}`);
+            continue;
+          }
         }
 
         // P0-S4: External plugins default to disabled unless explicitly enabled
@@ -414,6 +461,18 @@ class PluginManager {
     }
 
     this._installPlaceholders(id, plugin);
+
+    // #320: the first HTTP request under this prefix starts the backend. The
+    // manager owns the single-flight; the middleware only waits on it.
+    const prefix = plugin.manifest.expressPrefix;
+    if (prefix) {
+      registerLazyPrefix(prefix, {
+        pluginId: id,
+        start: () => this._ensureStarted(id),
+        isStarted: () => !!(plugin.runtime && plugin.loaded),
+      });
+      this._lazyPrefixes.add(prefix);
+    }
   }
 
   /**
@@ -545,6 +604,11 @@ class PluginManager {
       .map((plugin) => plugin.runtime)
       .filter((runtime) => runtime && typeof runtime.stop === 'function');
     await Promise.allSettled(running.map((runtime) => runtime.stop()));
+
+    // #320: a stopped manager must not leave prefixes pointing at a dead
+    // single-flight; tests create many managers in one process.
+    for (const prefix of this._lazyPrefixes) unregisterLazyPrefix(prefix);
+    this._lazyPrefixes.clear();
   }
 
   /**
@@ -612,6 +676,11 @@ class PluginManager {
 
     for (const [id, plugin] of this.plugins) {
       if (plugin.source === 'external') {
+        const prefix = plugin.manifest && plugin.manifest.expressPrefix;
+        if (prefix) {
+          unregisterLazyPrefix(prefix);
+          this._lazyPrefixes.delete(prefix);
+        }
         this.plugins.delete(id);
       }
     }

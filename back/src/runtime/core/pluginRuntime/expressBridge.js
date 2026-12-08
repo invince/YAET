@@ -15,8 +15,15 @@ const ROUTE_METHODS = new Set(['post', 'get', 'put', 'patch', 'delete', 'all']);
 const FORWARDED_HEADERS = new Set(['content-type', 'content-length', 'accept', 'user-agent']);
 const MANAGED = Symbol.for('yaet.pluginExpress.managed');
 const REGISTRY = Symbol.for('yaet.pluginExpress.routes');
+const LAZY_INSTALLED = Symbol.for('yaet.pluginExpress.lazyMiddleware');
 const DEFAULT_MAX_BODY_BYTES = 128 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120000;
+
+// #320: a plugin that declares `expressPrefix` gets a lazy-start entry. The
+// first request under that prefix starts the backend, waits for it to announce
+// its routes, and only then lets the request through to the forwarder.
+// prefix -> { pluginId, start, isStarted }
+const LAZY_PREFIXES = new Map();
 
 function routeKey(method, path) {
   return `${method} ${path}`;
@@ -36,6 +43,117 @@ function getRegistry(app) {
     }
   }
   return app[REGISTRY];
+}
+
+/**
+ * The plugin routes main currently owns. Used by the startup harness to prove a
+ * plugin that declares an `expressPrefix` really mounted something under it.
+ */
+function listRegisteredRoutes(app) {
+  const registry = getRegistry(app);
+  if (!registry) return [];
+  return [...registry.keys()].map((key) => {
+    const space = key.indexOf(' ');
+    return { method: key.slice(0, space), path: key.slice(space + 1) };
+  });
+}
+
+/**
+ * Register a prefix whose first request must start its plugin (#320). `entry`
+ * is `{ pluginId, start, isStarted? }`; `start` must be the manager's
+ * single-flight `_ensureStarted(id)`.
+ */
+function registerLazyPrefix(prefix, entry) {
+  if (typeof prefix !== 'string' || !prefix) return false;
+  if (!entry || typeof entry.start !== 'function') return false;
+  LAZY_PREFIXES.set(prefix, {
+    pluginId: entry.pluginId || 'unknown',
+    start: entry.start,
+    // `null` means "infer from the middleware's own successful starts"; the
+    // manager passes an explicit runtime.loaded probe.
+    isStarted: typeof entry.isStarted === 'function' ? entry.isStarted : null,
+  });
+  return true;
+}
+
+function unregisterLazyPrefix(prefix) {
+  LAZY_PREFIXES.delete(prefix);
+}
+
+function clearLazyPrefixes() {
+  LAZY_PREFIXES.clear();
+}
+
+function matchLazyPrefix(pathname) {
+  let best = null;
+  for (const [prefix, entry] of LAZY_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      if (!best || prefix.length > best.prefix.length) best = { prefix, entry };
+    }
+  }
+  return best;
+}
+
+/**
+ * Mount the lazy-prefix middleware after the token gate. Unknown `/api/...`
+ * paths still fall through to express (and 404); a request under a declared
+ * prefix waits for that plugin's single-flight start, then continues into the
+ * forwarder the child just registered. A failed start answers 503 — never a
+ * 404 and never a hang.
+ */
+function installLazyPrefixMiddleware(app) {
+  if (!app || typeof app.use !== 'function') return null;
+  if (app[LAZY_INSTALLED]) return app[LAZY_INSTALLED];
+  const pending = new Map(); // prefix -> Promise<void>
+  const started = new Set(); // prefixes with no explicit isStarted probe
+
+  const middleware = (req, res, next) => {
+    const pathname = String((req && req.path) || '');
+    if (!pathname.startsWith('/api/')) return next();
+
+    const match = matchLazyPrefix(pathname);
+    if (!match) return next();
+
+    const { prefix, entry } = match;
+    const alreadyStarted = entry.isStarted ? entry.isStarted() : started.has(prefix);
+    if (alreadyStarted) return next();
+
+    let startPromise = pending.get(prefix);
+    if (!startPromise) {
+      startPromise = Promise.resolve()
+        .then(() => entry.start())
+        .finally(() => pending.delete(prefix));
+      pending.set(prefix, startPromise);
+    }
+
+    startPromise.then(
+      () => {
+        if (!entry.isStarted) started.add(prefix);
+        next();
+      },
+      (err) => {
+        respondJson(res, 503, {
+          error: {
+            code: (err && err.code) || 'PLUGIN_RUNTIME_START_FAILED',
+            plugin: entry.pluginId,
+            message: (err && err.message) || `Plugin '${entry.pluginId}' failed to start`,
+          },
+        });
+      },
+    );
+  };
+  middleware[MANAGED] = true;
+  app.use(middleware);
+  try {
+    Object.defineProperty(app, LAZY_INSTALLED, {
+      value: middleware,
+      enumerable: false,
+      configurable: false,
+    });
+  } catch (_) {
+    app[LAZY_INSTALLED] = middleware;
+  }
+  return middleware;
 }
 
 function hasForeignRoute(app, method, path) {
@@ -399,4 +517,12 @@ class ExpressBridge {
   }
 }
 
-module.exports = { ExpressBridge };
+module.exports = {
+  ExpressBridge,
+  getRegistry,
+  listRegisteredRoutes,
+  registerLazyPrefix,
+  unregisterLazyPrefix,
+  clearLazyPrefixes,
+  installLazyPrefixMiddleware,
+};

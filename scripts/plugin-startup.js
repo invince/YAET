@@ -26,9 +26,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const express = require('express');
 const { PluginManager } = require('../back/src/runtime/core/pluginHost');
 const registry = require('../back/src/runtime/connectors/registry');
 const { bootstrapPlugins } = require('../back/src/host/plugins/loader');
+const { listRegisteredRoutes } = require('../back/src/runtime/core/pluginRuntime/expressBridge');
 
 const REPO = path.join(__dirname, '..');
 const BUNDLED = path.join(REPO, 'plugins');
@@ -106,7 +108,7 @@ function makeIpc() {
   };
 }
 
-function context(log) {
+function context(log, expressApp) {
   return {
     logger: log,
     platform: {},
@@ -121,7 +123,7 @@ function context(log) {
     proxyTunnel: () => null,
     knownHostsService: () => null,
     secretService: () => ({ secrets: [] }),
-    expressApp: () => ({}),
+    expressApp: () => expressApp,
     settings: () => ({}),
   };
 }
@@ -234,6 +236,11 @@ function validate(entry, results, expected) {
     if (r.error) { problems.push(`${id}: start failed (${r.error})`); continue; }
     if (!r.ready) problems.push(`${id}: never became ready`);
     if (!r.connectorOk) problems.push(`${id}: connector ${manifest.profileType} not registered`);
+    // #320: a declared expressPrefix must be backed by a real forwarder; a
+    // lazy plugin that registered nothing under it would 404 forever.
+    if (manifest.expressPrefix && entry === 'gui' && !r.routeOwned) {
+      problems.push(`${id}: no express route registered under ${manifest.expressPrefix}`);
+    }
     for (const problem of r.registrationProblems || []) problems.push(`${id}: ${problem}`);
   }
   if (expected.length < MIN_EXPECTED_PLUGINS) {
@@ -247,12 +254,13 @@ async function runGui(expected) {
   process.env.YAET_HOME = path.join(sandbox, 'home');
   const log = makeLog();
   const ipc = makeIpc();
+  const expressApp = express();
   const pm = new PluginManager(path.join(REPO, 'back'), log, {
     ipc,
     externalDir: path.join(sandbox, 'plugins'),
   });
   pm.discover();
-  await pm.loadAll(context(log));
+  await pm.loadAll(context(log, expressApp));
   const preparedChildren = [...pm.plugins.values()].filter((p) => p.runtime).length;
   if (preparedChildren !== 0) throw new Error(`gui: loadAll forked ${preparedChildren} children`);
 
@@ -274,6 +282,10 @@ async function runGui(expected) {
       const hotStart = Date.now();
       await pm._ensureStarted(id);
       const hotMs = Date.now() - hotStart;
+      const prefix = manifest.expressPrefix;
+      const routeOwned = !prefix || listRegisteredRoutes(expressApp).some(
+        (route) => route.path === prefix || route.path.startsWith(`${prefix}/`),
+      );
       results[id] = {
         ready: !!plugin.loaded && readyCount(log, id) === 1,
         pid,
@@ -282,6 +294,8 @@ async function runGui(expected) {
         connectorOk: IPC_ONLY_PLUGINS.has(id)
           || (!registry.isLazy(manifest.profileType) && registry.hasConnector(manifest.profileType)),
         registrationProblems: registrationProblems(plugin, log),
+        expressPrefix: prefix,
+        routeOwned,
         child: readMemory(pid),
       };
     }
@@ -361,7 +375,10 @@ function parseResultProblems() {
   const expected = bundledPlugins();
   const good = {};
   for (const { id, manifest } of expected) {
-    good[id] = { ready: true, connectorOk: true, registrationProblems: [], pid: 1, coldMs: 1, hotMs: 0, child: {} };
+    good[id] = {
+      ready: true, connectorOk: true, registrationProblems: [], routeOwned: true,
+      pid: 1, coldMs: 1, hotMs: 0, child: {},
+    };
   }
   validate('gui', good, expected);
 
@@ -380,6 +397,15 @@ function parseResultProblems() {
   let rejectedStart = false;
   try { validate('gui', failedStart, expected); } catch { rejectedStart = true; }
   if (!rejectedStart) throw new Error('self-test: a plugin that failed to start was accepted');
+
+  // #320: a plugin that declares expressPrefix but owns no route under it is
+  // exactly the lazy-start race this check exists to catch.
+  const prefixed = expected.find(({ manifest }) => manifest.expressPrefix);
+  if (!prefixed) throw new Error('self-test: no bundled plugin declares expressPrefix');
+  const noRoute = { ...good, [prefixed.id]: { ...good[prefixed.id], routeOwned: false } };
+  let rejectedRoute = false;
+  try { validate('gui', noRoute, expected); } catch { rejectedRoute = true; }
+  if (!rejectedRoute) throw new Error('self-test: a plugin with expressPrefix but no registered route was accepted');
 
   // The route check itself, not just the validator: a manifest channel the child
   // never registered must be a problem. This is what the pre-#318 version missed
@@ -439,7 +465,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.selfTest) {
     parseResultProblems();
-    console.log('self-test: rejects a missing plugin, an unready plugin, a failed start, a channel the child never registered and an undeclared channel it tried to register');
+    console.log('self-test: rejects a missing plugin, an unready plugin, a failed start, a plugin with expressPrefix but no route, a channel the child never registered and an undeclared channel it tried to register');
     return;
   }
 
