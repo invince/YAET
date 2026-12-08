@@ -24,6 +24,11 @@ shipped code: the plugin child bootstrap, the session/connector shims, the wire
 `encode`/`decode`, the forked transport, `PluginRuntimeHost`, `SessionRegistry`,
 and the real `VncDesktop` connector. Nothing mocks the runtime.
 
+Startup cost and resident memory are measured separately in
+[`plugin-startup-baseline.md`](plugin-startup-baseline.md) (#318): this page
+is about what the runtime costs once a session is running, not what it costs
+to start one.
+
 ## What is measured
 
 | Metric | Workload | What the number means |
