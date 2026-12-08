@@ -17,10 +17,10 @@ export class SambaSession extends Session {
     super.close();
   }
 
-  override open(): void {
-    this.sambaService.connect(this.id, this.profile.getProfile('SAMBA_FILE_EXPLORER')).then(
-      () => this.tabService.connected(this.id)
-    );
+  override async open(): Promise<void> {
+    // The first list request must not race the backend registration: wait for
+    // session.fe.<proto>.register before the file list is rendered (#321).
+    await this.sambaService.connect(this.id, this.profile.getProfile('SAMBA_FILE_EXPLORER'));
     super.open();
   }
 

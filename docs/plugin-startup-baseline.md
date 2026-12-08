@@ -121,6 +121,27 @@ OS stores once. Idle reclamation is a separate issue (#319).
 - **Lazy loading broken**: any `loadAll()` that forks a child trips
   `gui: loadAll forked N children`.
 
+
+## E2E acceptance command
+
+The startup check above is not a browser test. For the real GUI sweep, run the
+plugin specs **together** with the container-backed desktop/file/ssh env vars -
+running a subset hides the token/route race that only shows up when a remote
+desktop session has run first (#321):
+
+```bash
+# containers up first (see test/integration/docker-compose.yml + e2e overlay)
+flock -w 900 /tmp/yaet-e2e.lock -c 'xvfb-run -a env \
+  YAET_E2E_DESKTOP_CONTAINERS=1 YAET_E2E_SSH_CONTAINER=1 YAET_E2E_FILE_CONTAINERS=1 \
+  npx playwright test test/e2e/_16_*.spec.ts test/e2e/_17_*.spec.ts \
+    test/e2e/_25_*.spec.ts test/e2e/_26_*.spec.ts \
+    test/e2e/_27_*.spec.ts test/e2e/_28_*.spec.ts --reporter=line'
+```
+
+For the full plugin sweep, use the same env vars and pass every `_16`–`_30`
+spec in one invocation instead of a subset. The lock and `xvfb-run` are the same
+ones the e2e workflow uses.
+
 ## CI
 
 `.github/workflows/plugin-startup.yml` runs the self-test and then both entries on

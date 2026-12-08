@@ -17,10 +17,10 @@ export class FtpSession extends Session {
     super.close();
   }
 
-  override open(): void {
-    this.ftpService.connect(this.id, this.profile.getProfile('FTP_FILE_EXPLORER')).then(
-      () => this.tabService.connected(this.id)
-    );
+  override async open(): Promise<void> {
+    // The first list request must not race the backend registration: wait for
+    // session.fe.<proto>.register before the file list is rendered (#321).
+    await this.ftpService.connect(this.id, this.profile.getProfile('FTP_FILE_EXPLORER'));
     super.open();
   }
 

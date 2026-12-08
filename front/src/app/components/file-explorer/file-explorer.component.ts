@@ -1,3 +1,4 @@
+import {AsyncPipe} from '@angular/common';
 import {HttpClient} from '@angular/common/http';
 import {Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {Session} from '../../domain/session/Session';
@@ -10,11 +11,12 @@ import {NODE_EXPRESS_API_ROOT} from '../../services/electron/ElectronConstant';
 @Component({
     selector: 'app-file-explorer',
     imports: [
+    AsyncPipe,
     FileListComponent
 ],
     template: `
-    @if (sessionReady) {
-      <app-file-list [ajaxSettings]="ajaxSettings" [path]="path" (pathChange)="path = $event" [session]="session"></app-file-list>
+    @if (ready | async; as settings) {
+      <app-file-list [ajaxSettings]="settings" [path]="path" (pathChange)="path = $event" [session]="session"></app-file-list>
     }
     `,
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -22,16 +24,17 @@ import {NODE_EXPRESS_API_ROOT} from '../../services/electron/ElectronConstant';
 })
 export class FileExplorerComponent extends AbstractFileManager implements OnInit, OnDestroy {
   @Input() session!: Session;
-  sessionReady = false;
 
   constructor(http: HttpClient, private tabService: TabService) {
     super(http);
   }
 
   async ngOnInit(): Promise<void> {
+    // Wait for the session register invoke before building the URLs the first
+    // read will use; the file list is only created once `ready` resolves.
     await this.session.open();
     this.ajaxSettings = this.generateAjaxSettings();
-    this.sessionReady = true;
+    this.markReady(this.ajaxSettings);
   }
 
   ngOnDestroy(): void {

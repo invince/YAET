@@ -10,7 +10,19 @@ export abstract class AbstractFileManager {
   public toolbarSettings = this.generateToolbarSettings();
   public uploadSettings = this.generateUploadSettings();
 
+  /**
+   * Resolves with the ajax settings only once the session register invoke has
+   * completed. The file list subscribes to this so its first read cannot race
+   * the backend and go out without a session (or a token).
+   */
+  private resolveReady!: (settings: any) => void;
+  public readonly ready: Promise<any> = new Promise<any>(resolve => this.resolveReady = resolve);
+
   protected constructor(protected http: HttpClient) {
+  }
+
+  protected markReady(settings: any): void {
+    this.resolveReady(settings);
   }
 
   abstract generateAjaxSettings(): any;

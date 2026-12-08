@@ -17,10 +17,10 @@ export class ScpSession extends Session {
     super.close();
   }
 
-  override open(): void {
-    this.scpService.connect(this.id, this.profile.getProfile('SSH_TERMINAL'), this.profile.proxyId).then(
-      () => this.tabService.connected(this.id)
-    );
+  override async open(): Promise<void> {
+    // The first list request must not race the backend registration: wait for
+    // session.fe.<proto>.register before the file list is rendered (#321).
+    await this.scpService.connect(this.id, this.profile.getProfile('SSH_TERMINAL'), this.profile.proxyId);
     super.open();
   }
 
