@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Human actions and the agent work they trigger share one chain via
   `parentRequestId`.
 - New reference: [`docs/execution-lifecycle.md`](docs/execution-lifecycle.md).
+- **Plugin runtime reference for plugin authors.** `docs/plugin-development.md`
+  now carries a per-key capability table (what `ipcMain`, `projectRequire`,
+  `secretService`, `knownHostsService`, `expressApp`, … really are inside the
+  child, including the two keys that are not implemented there yet), the
+  fork/timeout/SIGKILL/crash-cleanup lifecycle in
+  `docs/execution-lifecycle.md`, a hard rule in `AGENTS.md` naming the tests that
+  break if a backend is ever `require()`d in the app process, and a
+  troubleshooting section with three runnable diagnostics for undeclared modules,
+  denied paths and missing host objects (#313).
 
 ### Changed
 
@@ -57,6 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **External plugin session frames render their element.** The `yaet-plugin://`
+  shell loaded the frame client before the plugin bundle, so the init message
+  could arrive before `customElements.define()`: the element was created as an
+  unknown `HTMLElement`, never upgraded, `setSession()` was skipped, and the frame
+  still reported ready — a blank tab with no error (#314). The bundle now loads
+  first, the client waits for `customElements.whenDefined()` and reports
+  `plugin:error` when the element never appears, and the frame CSP allows
+  `connect-src ws://localhost:* ws://127.0.0.1:*` so a plugin can reach its own
+  local bridge (without it every remote-desktop plugin died silently).
 - **Host-key failures no longer leak the address.** `SSH host key for
   203.0.113.9 has changed` handed an agent the remote address it is otherwise
   never told; both host-key errors now name the profile (with the hop number for

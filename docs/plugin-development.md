@@ -101,37 +101,58 @@ electronMain.js
 
 **Key points about backend loading:**
 
-- `require()` happens **in the child**, not in the app process
-- `createRoutes()` receives a frozen capability context: there is no live `ipcMain`, `expressApp`, `terminalMap`, `sessionRegistry` or `runtimeAPI`
-- IPC registration and invocation are proxied to the app process
+- `require()` happens **in the child**. The app process never loads plugin backend code; it only talks to the child over the runtime message channel (`protocol.js`), so a backend that calls `process.exit()` takes down a plugin, not the app.
+- `createRoutes()` (`register` is the legacy alias, kept while plugins migrate) receives a frozen capability context. There is **no** live `ipcMain`, `expressApp`, `terminalMap`, `sessionRegistry`, `runtimeAPI` or `knownHostsService` object in the child — every one of those keys is a child-side proxy or a snapshot (table below).
+- IPC registration and invocation are proxied to the app process: the child announces `handle`/`on` per channel, the app process registers the real handler, and a call is forwarded with the result posted back.
 - Those channels are wrapped by the audit layer at boot (`back/src/runtime/execution/entries/ipc.js`): every call is recorded as `ingress → result`. The caller is derived from the channel name — channels prefixed `plugin` get `caller: "plugin"`, everything else (including the usual `session.*` / `fe.*` plugin channels) gets `caller: "ipc"`. Plugin channels are not in the policy verb table (`ENTRY_VERBS` in `back/src/runtime/policy/action.js` unless they are core channels like `plugins.list`), so they audit as verb `unknown` (effect unknown). If a channel needs a meaningful verb (and therefore effect/fail-closed behaviour), add it to `ENTRY_VERBS`.
-- If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws in the child and that plugin is skipped (other plugins continue loading)
-- A child that fails to start is SIGKILLed
-- `context.projectRequire(moduleName)` resolves npm dependencies from the project's `node_modules`, restricted to Node builtins plus the modules listed in the plugin manifest's `dependencies` array
+- A channel is refused unless the manifest declares it (`PLUGIN_CHANNEL_DENIED`) or the app process already has a listener for it (`PLUGIN_CHANNEL_TAKEN`) — one plugin cannot receive another plugin's traffic.
+- If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws in the child and that plugin is skipped (other plugins continue loading); the child is SIGKILLed and the reason is logged.
+- A child that has not reported `ready` within 10 s fails with `PLUGIN_RUNTIME_TIMEOUT` and is SIGKILLed (`host.js`); if it dies later, every in-flight call rejects with `PLUGIN_RUNTIME_EXITED` and its terminals/sessions are released.
+
+**What each context key actually is in the child** (measured against `pluginRuntime/child.js`, `host.js`, `sandbox.js`):
+
+| context key | shape in the child | can | cannot |
+|---|---|---|---|
+| `logger` | wrapper that posts `{t:'log', level, parts}` | `info` / `warn` / `error` / `debug` into the app log | touch the log file |
+| `ipcMain` | shim; `handle()` / `on()` / `removeAllListeners()` only | register a declared channel; `event.sender.send(channel, payload)` when the manifest declares that channel | `handleOnce`, `off`, `once`, a real `WebContents` (the `sender` object has only `send`) |
+| `projectRequire` | restricted `require` | Node builtins in `BUILTINS` (`path fs fs/promises os crypto events stream url util zlib buffer string_decoder timers assert querystring`) plus anything listed in `manifest.dependencies` | the privileged builtins (`child_process net http https tls dns dgram worker_threads`) unless declared, and any module not declared — the error names the module, e.g. `Module "ws" is not allowed — add it to manifest dependencies` |
+| plain `require` | Node's own `require` (only `electron` is intercepted) | resolve modules from the plugin directory and the project's `node_modules`; `require('electron')` returns `{ ipcMain, shell.openPath }` | read files outside the `--allow-fs-read` list, write outside the tmp dir, spawn processes (`--permission` denies `child_process`) |
+| `secretService()` | snapshot taken at boot | `secrets` (only types listed in `manifest.secretTypes`; **empty array if you declare none**), `findSecretById`, `findSecretByName` | read other secret types, write the store |
+| `settings()`, `platform` | one snapshot fetched at boot via capability RPC | read | see later changes without a restart |
+| `terminalMap` | child-side map + resizer (`terminalShim.js`) | register/report a terminal the child owns | iterate the app's terminals |
+| `sessionRegistry` | child-side proxy (`sessionShim.js`) | register/unregister sessions it created | look up sessions from other plugins |
+| `runtimeAPI` | child-side (`createRuntimeAPI`), module-gated | `registerConnector`, `registerConfigResolver`, `createConnector` | reach the app-process object |
+| `knownHostsService` | proxy with a local snapshot (`knownHostsMatch.js`) | synchronous `verify()` against the snapshot; `add` / `list` / `filePath` over RPC | decide on an address you have not pinned yet — until the first snapshot lands `verify()` answers `UNKNOWN`, and the ssh connector treats that as fail-closed |
+| `expressApp` | child-side express app; routes are registered in the app process under the plugin's `/api/` prefix | `get` / `post` / … on the child app | serve HTTP itself, register an unprefixed route |
+| `proxyService`, `proxyTunnel` | **not implemented in the process runtime** — a `Proxy` that throws `CAPABILITY_NOT_IMPLEMENTED` on any access | — | anything. A plugin that needs a proxy cannot work in the child yet; say so rather than shipping a stub that looks alive |
+
+Context key order matches `PluginManager._externalPluginContext()`; there is no `appRoot` in the child.
 
 ```
 PluginManager.loadAll(context)
   │
   ├─ plugins/ssh-terminal (bundled)
-  │   ├─ require('<repo>/plugins/ssh-terminal/backend/index.js')
-  │   └─ createRoutes({ ipcMain, logger, ... })
-  │       └─ ipcMain.on('session.open.terminal.ssh', handler)
+  │   └─ PluginRuntimeHost.start()  → child_process.fork(--permission …)
+  │       ├─ require('<repo>/plugins/ssh-terminal/backend/index.js')  (in the child)
+  │       └─ createRoutes({ ipcMain: <shim>, logger, projectRequire, … })
+  │           └─ ipcMain.on('session.open.terminal.ssh', handler)
+  │               └─ app process registers the real listener (audited, channel must be declared)
   │
   ├─ ~/.yaet/plugins/my-terminal (external, non-conflicting id)
-  │   ├─ require('~/.yaet/plugins/my-terminal/backend/index.js')
-  │   │   └─ const { MyTerminalSession } = require('./my-terminal.connector')
-  │   │       └─ npm deps come from the plugin's own node_modules / manifest dependencies
-  │   └─ createRoutes({ ipcMain, logger, projectRequire, ... })
-  │       └─ ipcMain.on('session.open.terminal.my-terminal', handler)
-  │           (an external id conflicting with a bundled plugin is SKIPPED, never overrides)
+  │   └─ … same path; ids that collide with a bundled plugin are SKIPPED, never override
   │
-  ├─ plugins/telnet-terminal (bundled)
-  │   ├─ require('./plugins/telnet-terminal/backend/index.js')
-  │   │   └─ const { TelnetSession } = require('./telnet.connector')  ← telnet-client loaded here
-  │   └─ createRoutes({ ipcMain, logger, ... })
-  │       └─ ipcMain.on('session.open.terminal.telnet', handler)
-  │
-  └─ ...
+  └─ … one child per plugin: N plugins = N + 1 processes (the MCP probe printed ten)
+```
+
+**Watching a single child.** There is no switch that runs a bare plugin child — `YAET_PLUGIN_ID` is set by the transport for identity only, and the loader always goes through `PluginRuntimeHost`. Three ways to see what actually started:
+
+```bash
+# 1. the app log line per plugin, with the real pid
+grep "\[pluginRuntime\]" ~/.yaet/logs/*.log | tail        # or the terminal the app was started from
+
+# 2. the sandbox flags the child really got (not what the code planned)
+pid=$(grep -lz "^YAET_PLUGIN_ID=ssh-terminal$" /proc/[0-9]*/environ 2>/dev/null | sed 's#/proc/##;s#/environ##' | head -1)
+tr '\0' '\n' < /proc/$pid/cmdline | grep -- '^--allow' | sed 's#^#  #'
 ```
 
 ### How Frontend Code Loads
@@ -525,22 +546,22 @@ module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createR
 
 **Context object available to plugins (`createRoutes(ctx)` / `createConnector(ctx)` / `createDesktop(ctx)`):**
 
-| Property | Type | Description |
+| Property | Shape in the child (what you can rely on) | Description |
 |---|---|---|
-| `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the manifest's `ipc` section** |
-| `logger` | `electron-log` | Logging |
-| `platform` | object | Platform services (`keyring`, …) |
-| `terminalMap` | `Map` | Shared terminal session map (for resize/input routing) |
-| `sessionRegistry` | `SessionRegistry` or `() => SessionRegistry` | Session tracking for AI tools |
-| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector()` / `registerConfigResolver()` only for the manifest's declared `profileType` |
-| `proxyService` | `() => {proxies: [...]}` | Proxy **repository** getter (config entries) |
-| `proxyTunnel` | `(log) => ProxyService` | Tunnelling service (SOCKS/HTTP CONNECT), injected by the composition root |
-| `knownHostsService` | `(log) => KnownHostsService` | Pinned host-key store, injected by the composition root |
-| `secretService` | `() => {secrets, findSecretById, findSecretByName}` | Secrets filtered by the manifest's declared `secretTypes` |
-| `expressApp` | `() => Express` | Backend REST API (for file explorers) |
-| `settings` | `() => Settings` | App settings (lazy-loaded) |
-| `projectRequire` | Function | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
-| `appRoot` | string | Absolute path to the project root — **bundled plugins only**; external plugins do not receive it. |
+| `ipcMain` | shim: `handle` / `on` / `removeAllListeners` only | Register IPC handlers — **only for channels declared in the manifest's `ipc` section**; `event.sender` has only `send` |
+| `logger` | wrapper posting to the app log (`info`/`warn`/`error`/`debug`) — not `electron-log` | Logging |
+| `platform` | `{platform, arch, versions: {node, electron?, chrome?}}` — snapshot fetched at boot | Platform identity; no live services |
+| `terminalMap` | child-local map + resizer, mirrored into main as a proxy | Shared terminal session map (for resize/input routing) |
+| `sessionRegistry` | child-local proxy; `register()` installs a proxy session in main | Session tracking for AI tools |
+| `runtimeAPI` | child-local registry, gated by the manifest's `profileType` | `registerConnector()` / `registerConfigResolver()` only for the manifest's declared `profileType` |
+| `proxyService` | **not implemented in the child** — throws `CAPABILITY_NOT_IMPLEMENTED` | Proxy **repository** getter (config entries) |
+| `proxyTunnel` | **not implemented in the child** — throws `CAPABILITY_NOT_IMPLEMENTED` | Tunnelling service (SOCKS/HTTP CONNECT) |
+| `knownHostsService` | proxy with a local snapshot: sync `verify()`, RPC `add`/`list`/`filePath` | Pinned host-key store |
+| `secretService` | `() => {secrets, findSecretById, findSecretByName}` — snapshot filtered by the manifest's declared `secretTypes` (**empty if you declare none**) | Secrets |
+| `expressApp` | child-local `express()` app; routes must live under `/api/` | Backend REST API (for file explorers) |
+| `settings` | `() => settings` — snapshot fetched at boot | App settings (read-only) |
+| `projectRequire` | Function | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` (privileged builtins included) |
+| `appRoot` | **absent** for every plugin | The child has no project-root handle; resolve paths from `__dirname` or the manifest |
 
 ### Step 3: Write the Runtime Connector
 
@@ -905,6 +926,132 @@ The build script `scripts/generate-plugin-barrel.js` scans all `plugins/*/manife
 | External with deps | `npm install --ignore-scripts` (auto on startup) | Zip directory (no `node_modules/`) | Extract to `~/.yaet/plugins/<id>/` |
 | External with frontend build | `npm run build` → `frontend/index.js` | Zip directory (include `frontend/index.js`, no `node_modules/`) | Extract to `~/.yaet/plugins/<id>/` |
 | Bundled | `npm run build` (Angular build) | Git commit to `plugins/` | Ships with app |
+
+## Troubleshooting: "my plugin does not run in the child"
+
+The child differs from the old in-process world in three ways, and each one fails
+in its own voice. Set `ID=<your plugin id>`, then match the message.
+
+### 1. `Module "x" is not allowed — add it to manifest dependencies`
+
+The backend asked `context.projectRequire('x')` for something the manifest never
+declared. Declarations are per plugin, and privileged builtins (`child_process`,
+`net`, `http`, `https`, `tls`, `dns`, `dgram`, `worker_threads`) need declaring
+too — that is why the SPICE example carries `["ws", "find-free-ports", "net",
+"tls"]`. Compare what the code asks for with what the manifest promises:
+
+```bash
+cd "$(dirname "$(readlink -f ~/.yaet/plugins/$ID/manifest.json)")"   # bundled: <repo>/plugins/$ID
+python3 - <<'PY'
+import json, glob, re
+BUILTINS = {'path','fs','fs/promises','os','crypto','events','stream','url','util','zlib',
+            'buffer','string_decoder','timers','assert','querystring'}
+deps = set(json.load(open('manifest.json')).get('dependencies') or [])
+used = set()
+for f in glob.glob('backend/**/*.js', recursive=True):
+    if f.endswith('.spec.js'):
+        continue
+    used |= set(re.findall(r"(?:projectRequire|pr)\(\s*['\"]([^'\"]+)", open(f).read()))
+used -= BUILTINS        # always allowed, no declaration needed
+print('declared:', sorted(deps))
+print('used:', sorted(used))
+print('declared-but-unused:', sorted(deps - used))
+print('used-but-undeclared:', sorted(used - deps))
+PY
+```
+
+Measured on the installed `s3-file-explorer`:
+
+```
+declared: ['multer', 'uuid', 'yazl']
+used: ['multer', 'uuid', 'yazl']
+declared-but-unused: []
+used-but-undeclared: []
+```
+
+and on `plugins/winrm-terminal`:
+
+```
+declared: ['child_process', 'inspector', 'node-pty']
+used: ['node-pty']
+declared-but-unused: ['child_process', 'inspector']
+used-but-undeclared: []
+```
+
+`used-but-undeclared` must be empty; `declared-but-unused` is noise, not a bug.
+
+### 2. `ERR_ACCESS_DENIED` (or a `fs` read that silently returns odd data)
+
+The child runs under Node's permission model (`--permission`) with a fixed
+read list: the plugin directory, the project's `node_modules`, the runtime
+directory, the plugin's tmp dir, plus `/etc/os-release`, `/etc/alpine-release`
+and the known-hosts comparison module. Anything else — `~/.ssh`, your own data
+directory, the repo outside those paths — is denied even when the file exists.
+Read the *actual* flags off the running child rather than trusting the plan:
+
+```bash
+pid=$(grep -lz "^YAET_PLUGIN_ID=$ID$" /proc/[0-9]*/environ 2>/dev/null | sed 's#/proc/##;s#/environ##' | head -1)
+tr '\0' '\n' < /proc/$pid/cmdline | grep -- '^--allow' | sed 's#^#  #'
+```
+
+Measured on a live `ssh-terminal` child:
+
+```
+  --permission
+  --allow-fs-read=<repo>/plugins/ssh-terminal
+  --allow-fs-read=<repo>/node_modules
+  --allow-fs-read=<repo>/back/src/runtime/core/pluginRuntime
+  --allow-fs-read=<tmp>/yaet-plugins/ssh-terminal
+  --allow-fs-write=<tmp>/yaet-plugins/ssh-terminal
+  --allow-fs-read=/etc/alpine-release
+  --allow-fs-read=/etc/os-release
+  --allow-fs-read=<repo>/back/src/runtime/services/knownHostsMatch.js
+  --allow-fs-read=<repo>/back
+```
+
+To see the model's verdict without a plugin in the way:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/electron \
+  --permission --allow-fs-read=$PWD \
+  -e "try{require('fs').readFileSync('/etc/hostname');console.log('READ OK - model not active')}catch(e){console.log('denied',e.code)}"
+# → denied ERR_ACCESS_DENIED
+```
+
+Keep the write side in the tmp dir (`context` gives you no other writable path);
+`--allow-addons` is granted only when the manifest declares
+`nativeDependencies`.
+
+### 3. `undefined is not a function` / `Cannot read properties of undefined` on a host object
+
+The plugin is still using a main-process object. The child's `ipcMain` has
+`handle`, `on`, `removeAllListeners` and nothing else; its `event.sender` only
+has `send`; `app`, `BrowserWindow`, `dialog`, `expressApp` are absent (only
+`electron.ipcMain` and `electron.shell.openPath` survive the shim). Grep the
+backend for the shapes that cannot work, then map them onto the capability
+table above:
+
+```bash
+grep -rnE "require\(['\"]electron['\"]\)|app\.getPath|ipcMain\.(handleOnce|once|off|removeHandler)\(|new BrowserWindow|dialog\." \
+  ~/.yaet/plugins/$ID/backend | grep -v '\.spec\.js'
+```
+
+Measured on the shipped plugins (these hits are fine — they use `ipcMain.handle`
+from the shim; the grep exists to catch `handleOnce` / `app.getPath` style calls):
+
+```
+plugins/rdp-remote-desktop/backend/index.js:63:  ipcMain.handle('session.open.rd.rdp.wasm', …
+plugins/serial-terminal/backend/index.js:34:  ipcMain.handle('serial.list-ports', …
+plugins/ssh-terminal/backend/index.js:166:  ipcMain.handle('session.metrics.ssh', …
+plugins/vnc-remote-desktop/backend/index.js:35:  ipcMain.handle('session.open.rd.vnc', …
+```
+
+If your plugin truly needs something the child does not have (a proxy, the app's
+own windows, a path outside the read list), that is a capability the runtime
+does not offer yet — see `proxyService` / `proxyTunnel` in the table. File it
+rather than reaching around the boundary.
+
+---
 
 ## Checklist for New Plugins
 

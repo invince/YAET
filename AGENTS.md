@@ -45,6 +45,20 @@ one; if the rule is wrong, change the rule and its test in the same commit.
    an aborted request is denied immediately. A privilege action whose audit line
    cannot be written does not run. Never turn either into a timeout or a warning.
 
+6. **Every plugin backend runs in its own process — never `require()` one from
+   the app process.** Bundled and external alike go through
+   `PluginManager._loadOutOfProcess()` → `PluginRuntimeHost.start()` →
+   `child_process.fork(child.js, --permission …)`. There is no in-process path and
+   no environment switch any more. Break it and
+   `pluginHost.spec.js` ("always runs external backends out of process, whatever
+   the environment says") fails, followed by `pluginRuntime.spec.js`,
+   `pluginSandbox.spec.js` and the e2e `_20`/`_21`/`_22`/`_23`. The consequence to
+   keep in mind: `manifest.dependencies` / `manifest.ipc` are **enforced** in the
+   child (undeclared module ⇒ `Module "x" is not allowed`; undeclared channel ⇒
+   `PLUGIN_CHANNEL_DENIED`), while the network is not restricted at all — plugins
+   still run as the same OS user.
+
+
 ---
 
 ## Layout
@@ -123,17 +137,22 @@ applied to human routes by design.
 - **`settings.json` is rewritten wholesale by the renderer.** Security config
   lives in `policy.json` for that reason; never move rules back.
 - **`YAET_AUDIT_RETENTION_DAYS=0` deletes today's log too** (`age >= retention`).
-- **`ctx.projectRequire` is not a boundary.** It is a convenience wrapper handed
-  to the backend; the backend's own `require('child_process')` / `require('fs')`
-  still resolve normally because the module is loaded into the main process.
-  Never describe the `manifest.dependencies` declaration as a control — it is
-  documentation until the backend moves out of process (#306).
-- **External plugin frontends are sandboxed; their backends are not.** A plugin's
-  UI runs in `<iframe sandbox="allow-scripts">` and reaches main only through
-  `plugins.rpc` (declared channels, crown jewels and `privilege` verbs refused).
-  Its **backend** is still `require()`d in the main process with `fs`,
-  `child_process` and `net` in scope — installing a plugin is a full-trust act
-  (#306 is the fix). Never claim plugin isolation without that qualifier.
+- **`ctx.projectRequire` is not a boundary — but it is enforced.** It resolves
+  npm modules from the project's `node_modules` and refuses anything the manifest
+  does not declare, privileged builtins (`child_process`, `net`, `http`, `https`,
+  `tls`, `dns`, `dgram`, `worker_threads`) included. The *real* boundary is the
+  child process: Node's permission model (`--permission` + `--allow-fs-read` /
+  `--allow-fs-write`) plus the missing Electron objects. Declaring a module does
+  not contain it, and the network is not restricted at all.
+- **Plugin backends are out of process; plugin frontends are sandboxed.** A
+  plugin's UI runs in an iframe served from `yaet-plugin://<id>/…` with its own
+  origin and reaches main only through `plugins.rpc` (declared channels, crown
+  jewels and `privilege` verbs refused). Its backend runs in a child process
+  (`child_process.fork`, `--permission`, read list = plugin dir + project
+  `node_modules` + runtime + tmp). Installing a plugin is still a trust decision:
+  same OS user, network unrestricted, `--allow-addons` only with
+  `manifest.nativeDependencies`. Never describe this as "the plugin is
+  sandboxed" without those qualifiers.
 - **Never call `CryptoJS` (or a cipher) directly.** `runtime/services/cipherFormat.js`
   is the only entry point: `encryptString` / `decryptString` / `rewrapString`.
   New ciphertext is v2 (AES-256-GCM with a wrapped data key); v0 and v1 stay
@@ -154,5 +173,5 @@ applied to human routes by design.
 - `docs/plugin-development.md` — writing a connector plugin
 - `docs/headless-cli.md` — CLI/scripting surface and its guarantees
 - `CHANGELOG.md` — what changed and why, per release
-- Open work with design context: issues #279 (policy UI), #287 (real stdio
-  integration tests), #284 (e2e SSH tab), #289 (plugin frontend isolation)
+- Open work with design context: issues #279 (policy UI), #312 (child-process
+  performance baseline), #313 (plugin author docs / migration)

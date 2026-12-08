@@ -35,8 +35,30 @@ flowchart TB
     HUMAN --> HUMANN["HumanExecution\ningress → result\n(no policy, no approval)"]
     AGENT --> OPS["runtime/ops"]
     HUMANN --> OPS
-    OPS --> CONN["connectors · plugins"]
+    OPS --> CONN["connectors · plugin IPC channels"]
+    CONN -->|"declared channel → plugins.rpc"| CHILD["plugin child process · one per plugin<br/>child_process.fork(--permission)<br/>backend: require() → createRoutes(context)"]
 ```
+
+### Plugin backends sit one process below this picture
+
+Every plugin backend — bundled and external alike — runs in a child process of
+its own, forked by the app (`runtime/core/pluginRuntime/host.js`). The lifecycle
+above does not change; what changes is *where the work finally runs*:
+
+| who | does what |
+|---|---|
+| `PluginManager.loadAll()` (`core/pluginHost.js`) | decides which plugins load; there is no in-process path and no env switch (`pluginHost.spec.js`: "always runs external backends out of process, whatever the environment says") |
+| `PluginRuntimeHost.start()` | forks `child.js` with `--permission` + the `--allow-fs-*` list from `sandbox.js`, sends `{t:'init'}` with the manifest, and waits **10 s** for `{t:'ready'}` — otherwise `PLUGIN_RUNTIME_TIMEOUT` and `SIGKILL` |
+| the child | builds the capability context, `require()`s the backend, calls `createRoutes(ctx)`; IPC calls and capability requests are posted to the app process and answered there |
+| the app process (`host.js`) | registers the real `ipcMain` handler per declared channel, runs the audit wrapper, enforces `PLUGIN_CHANNEL_DENIED` / `PLUGIN_CHANNEL_TAKEN` |
+| `stop()` | sends `{t:'shutdown'}`, waits **2 s**, then `SIGKILL`; then drops its channels, express bridge, connector bridge, terminals and sessions |
+| `_onExit()` (a crash) | logs `<id> exited: <code>` as an error (info if the shutdown was ours), rejects every in-flight call with `PLUGIN_RUNTIME_EXITED`, releases its terminals (`releaseAllFor`) and unregisters its sessions, so the UI sees a failure rather than a frozen pane |
+
+Consequence for the log format: an agent/MCP call that ends up in a plugin still
+writes its three audit lines in the app process (`caller: "plugin"` / `"ipc"`,
+verb often `unknown`); the child never writes audit lines itself, because it has
+no `runtime/audit` in reach.
+
 
 ---
 
@@ -311,6 +333,8 @@ stdio subprocess and asserts both the JSON-RPC response and the audit lines.
 
 - **#279** — UI to review and revoke the persistent grants written to
   `~/.yaet/policy.grants.json`.
-- **#289** — plugin frontend code runs in the app document and inherits the whole
-  IPC bridge; the audit trail cannot tell a plugin action from a core one beyond
-  the `caller: plugin` label.
+- **#312** — no performance baseline or gate for the child-process runtime
+  (terminal throughput, VNC frame latency, reconnect after a crash). The
+  isolation work is done; the cost of it is not measured yet.
+- Plugin channels audit as verb `unknown` unless they are listed in
+  `ENTRY_VERBS`, so an effect-aware decision is unavailable for them (see §1).
