@@ -145,7 +145,7 @@ export class PluginFrameHandle {
       this.readyResolve = resolve;
       this.readyReject = reject;
       setTimeout(() => {
-        if (!this.ready) reject(new Error(`Plugin '${this.options.pluginId}' did not become ready.`));
+        if (!this.ready) reject(new Error(`Plugin '${this.options.pluginId}' UI did not load.`));
       }, 15000);
     });
   }

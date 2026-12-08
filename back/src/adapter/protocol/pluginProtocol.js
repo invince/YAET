@@ -71,11 +71,11 @@ function issueFrameUrl(pluginId) {
 }
 
 const SHELL = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob: 'self'; font-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob: 'self'; font-src data:; connect-src ws://localhost:* ws://127.0.0.1:*">
 <style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}</style>
 </head><body>
-<script src="./client.js"></script>
 <script src="./plugin.js"></script>
+<script src="./client.js"></script>
 </body></html>`;
 
 const TYPES = {

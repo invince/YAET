@@ -42,6 +42,29 @@
     post({ type: 'plugin:error', message: String(message && message.message || message) });
   }
 
+  /**
+   * Wait until the plugin bundle has registered `tag`.
+   *
+   * The bundle is a separate <script> and it is large; the parser can hand control
+   * back to the event loop between the two scripts, so an init message can arrive
+   * before `customElements.define()` has run. Creating the element at that moment
+   * produced an unknown HTMLElement: it never upgraded (it is detached when the
+   * definition lands), `setSession()` was skipped because the method did not exist,
+   * and the frame still reported ready — a blank pane with no error (#314).
+   */
+  function whenDefined(tag, timeoutMs) {
+    if (!tag) return Promise.reject(new Error('manifest declares no frontend element'));
+    if (customElements.get(tag)) return Promise.resolve();
+    return Promise.race([
+      customElements.whenDefined(tag),
+      new Promise(function (_resolve, reject) {
+        setTimeout(function () {
+          reject(new Error('plugin did not define <' + tag + '> in time'));
+        }, timeoutMs || 5000);
+      }),
+    ]);
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent) return;
     var data = event.data || {};
@@ -109,7 +132,7 @@
     });
   }
 
-  function install() {
+  async function install() {
     // A plugin can only ever see this shape, never the host's real bridge.
     var api = {
       platform: (initPayload.platform || 'unknown'),
@@ -135,8 +158,19 @@
 
     ready = true;
 
-    // The plugin bundle has already run (it is loaded before this script), so the
-    // custom element is defined. Mount it and hand it the session shape real
+    // Creating the element before the bundle defined it yields an unknown
+    // HTMLElement that never upgrades — see `whenDefined()` (#314). Wait for the
+    // definition, and report it if it never arrives: a blank frame is worse than
+    // a visible error.
+    try {
+      await whenDefined(initPayload.element, 5000);
+    } catch (e) {
+      fail(e);
+      return;
+    }
+
+    // The bundle has loaded (the host only sends init after the page load event),
+    // so the custom element is defined. Mount it and hand it the session shape real
     // plugins use: { id, profile: { getProfile(type) } } — plain data, no live
     // objects cross the frame boundary.
     try {
@@ -165,6 +199,8 @@
     }
   }
 
-  // Tell the host we are alive: the bundle has been evaluated by now.
+  // Tell the host we are alive. This runs after `plugin.js` (the shell loads the
+  // bundle first), so `customElements.define()` has already happened — the init
+  // message cannot overtake the definition (#314).
   post({ type: 'plugin:booting' });
 })();

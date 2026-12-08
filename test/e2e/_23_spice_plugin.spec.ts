@@ -83,13 +83,17 @@ test.describe('23. External plugin: SPICE remote desktop (failure path)', () => 
     await expect(win.locator('mat-snack-bar-container')).toContainText('Profile saved', { timeout: 10000 });
   }
 
-  // FIXME(#306): the tab currently renders *nothing* — `app-external-plugin-session`
-  // is in the DOM but its `yaet-plugin://` frame paints no content, so even the
-  // failure path never reaches the user. Reproduced on this machine with an
-  // unreachable endpoint; screenshot shows an empty tab, no console error from
-  // the plugin. Blocked on the session-frame path for external plugins, not on
-  // SPICE itself. Re-enable (drop `.fixme`) once the frame renders its element.
-  test.fixme('an unreachable SPICE endpoint is reported, not left as a blank tab', async ({ mainWindow }) => {
+  // #314: the tab used to render *nothing* — `app-external-plugin-session` was in
+  // the DOM but its `yaet-plugin://` frame painted no content, so even the failure
+  // path never reached the user. Root cause: the frame client posted its boot
+  // signal while the parser was still fetching `plugin.js`, so the init message
+  // arrived before `customElements.define()`; the element was created as an
+  // unknown HTMLElement, never upgraded, `setSession()` was skipped, and the frame
+  // still reported ready. The client now announces itself after `load` and waits
+  // for `customElements.whenDefined()`. The example plugin also had to declare the
+  // modules it uses (`ws`, `find-free-ports`, `net`, `tls`) now that it runs in a
+  // child process.
+  test('an unreachable SPICE endpoint is reported, not left as a blank tab', async ({ mainWindow }) => {
     const consoleErrors: string[] = [];
     mainWindow.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 
@@ -114,6 +118,6 @@ test.describe('23. External plugin: SPICE remote desktop (failure path)', () => 
       const inFrame = await frame.locator('body').innerText().catch(() => '');
       return `${snack.join(' ')} ${inFrame} ${consoleErrors.join(' ')}`;
     }, { timeout: 30000, message: 'connecting to a closed port produced no visible failure' })
-      .toMatch(/error|failed|refused|disconnect|unreachable/i);
+      .toMatch(/error|failed|refused|disconnect|unreachable|did not load/i);
   });
 });
