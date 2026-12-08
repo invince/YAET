@@ -55,6 +55,13 @@ function pickTarget(): { container: string; shell: string } | null {
   return null;
 }
 
+function dockerTerminalFixture(): { plugin: boolean; docker: boolean } {
+  const plugin = fs.existsSync(path.join(os.homedir(), '.yaet', 'plugins', 'docker-terminal'));
+  let docker = false;
+  try { execSync('docker ps', { stdio: 'ignore' }); docker = true; } catch {}
+  return { plugin, docker };
+}
+
 function seedPluginHome(): { home: string; pluginSource: string } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-e2e-docker-'));
   const pluginsDir = path.join(home, '.yaet', 'plugins');
@@ -83,6 +90,10 @@ let container: string | null;
 
 test.describe('20. External plugin: docker terminal over the process runtime', () => {
   test.beforeAll(async () => {
+    const fixture = dockerTerminalFixture();
+    test.skip(!fixture.plugin, 'external plugin docker-terminal is not installed in ~/.yaet/plugins');
+    test.skip(!fixture.docker, 'docker is not available on this host');
+
     const seeded = seedPluginHome();
     home = seeded.home;
 
