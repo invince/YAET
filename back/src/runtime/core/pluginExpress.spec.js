@@ -159,6 +159,8 @@ async function boot({ id = 'express-fixture', backend, manifestOver = {}, proces
 
   try {
     await pm.loadAll(context);
+    // #317: loadAll prepares only. The express routes exist once the child ran.
+    if (processRuntime) await pm._ensureStarted(id);
   } catch (err) {
     await teardown();
     throw err;

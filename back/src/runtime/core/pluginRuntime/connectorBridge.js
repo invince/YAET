@@ -67,8 +67,11 @@ class ConnectorBridge {
       };
     }
 
+    // #317: a lazy placeholder is not an owner - it exists precisely so this
+    // registration can replace it once the child is up.
+    const lazy = typeof this.registry.isLazy === 'function' && this.registry.isLazy(type);
     const existing = owners.get(type);
-    if (!existing && typeof this.registry.hasConnector === 'function' && this.registry.hasConnector(type)) {
+    if (!lazy && !existing && typeof this.registry.hasConnector === 'function' && this.registry.hasConnector(type)) {
       // Registered by core, a bundled plugin or an earlier mechanism: the owner
       // map cannot see those, but overwriting them would hijack someone else's
       // session construction all the same.
@@ -112,6 +115,7 @@ class ConnectorBridge {
       // The registry factory signature is (log, config); the proxy is lazy, so
       // the session is only built when the first method is called.
       this.registry.registerConnector(type, (log, config) => createRemoteConnector({ type, config, host }));
+      if (lazy && typeof this.registry.settleLazy === 'function') this.registry.settleLazy(type);
     } catch (err) {
       return { ok: false, code: 'CONNECTOR_REGISTER_FAILED', message: err.message };
     }

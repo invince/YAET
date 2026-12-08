@@ -106,6 +106,10 @@ async function loadRealPlugins() {
     expressApp: () => fakeExpressApp(),
   });
 
+  // #317: loadAll prepares the lazy surface. This suite is about the real
+  // bundled backends, so start every enabled one explicitly.
+  await Promise.all([...pm.plugins.keys()].map((id) => pm._ensureStarted(id)));
+
   return { pm, registered, infos, warns, errors };
 }
 

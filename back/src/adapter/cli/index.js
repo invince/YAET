@@ -50,11 +50,6 @@ function runCommand(args) {
 
   const command = args[0];
 
-  // Composition root: every CLI command that needs a live session (known-hosts
-  // today) asks the connector registry, which is filled from the plugin
-  // backends here instead of by requiring a plugin inside the command.
-  require('../../host/plugins/loader').bootstrapPlugins({ ctx: {} });
-
   switch (command) {
     case 'mcp':
       require('../mcp/index');
@@ -95,6 +90,10 @@ function runCommand(args) {
       break;
     }
     case 'known-hosts': {
+      // Composition root for the one CLI command that needs a live session:
+      // the connector registry is filled lazily from the plugin manifests here
+      // instead of by requiring a plugin inside the command.
+      require('../../host/plugins/loader').bootstrapPlugins({ ctx: {} });
       const { runHostkey } = require('./commands/hostkey');
       runAuditedCommand('known-hosts', args.slice(1), () => runHostkey(args.slice(1))).then(
         (code = 0) => process.exit(code),

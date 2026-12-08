@@ -4,6 +4,9 @@ const os = require('os');
 const crypto = require('crypto');
 const {execSync} = require('child_process');
 const { getAppConfigPath } = require('../services/envConfig');
+const { checkChannel } = require('./pluginChannels');
+const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../policy/action');
+const connectorRegistry = require('../connectors/registry');
 
 /**
  * PluginManager — discovers and loads backend plugins.
@@ -50,16 +53,23 @@ class PluginManager {
     this.plugins = new Map(); // id -> { manifest, loaded, module, source }
 
     // Bundled plugins (shipped with the app)
-    this.bundledDir = path.join(appRoot, '..', 'plugins');
+    this.bundledDir = options.bundledDir || path.join(appRoot, '..', 'plugins');
 
-    // External plugins (user-installed at <configDir>/plugins/)
-    this.externalDir = path.join(getAppConfigPath(), 'plugins');
+    // External plugins (user-installed at <configDir>/plugins/). The override
+    // exists so a test bootstrap does not scan the developer's real ~/.yaet.
+    this.externalDir = options.externalDir || path.join(getAppConfigPath(), 'plugins');
 
     // User-controlled enabled list for external plugins
     this.enabledListPath = path.join(this.externalDir, 'enabled.json');
 
     /** Stored from last loadAll() call, reused by reloadExternal() */
     this._lastContext = null;
+
+    // #317: lazy loading. In the process runtime a plugin is only forked when
+    // something first needs it; the in-process path (constructor option used by
+    // the suites) keeps loading eagerly. `_placeholders` is channel ->
+    // { pluginId, kinds } for the forwarding IPC handlers installed up front.
+    this._placeholders = new Map();
 
     // Load the enabled list
     this._enabledList = this._loadEnabledList();
@@ -365,6 +375,13 @@ class PluginManager {
         this.logger.info(`[PluginManager] Plugin ${id} is disabled, skipping`);
         continue;
       }
+      // #317: in the process runtime, loading means preparing - manifest
+      // discovery already happened, connectors get a lazy proxy, IPC channels
+      // get a forwarding placeholder. No child is forked here.
+      if (this.processRuntime) {
+        this._prepareLazyPlugin(id, plugin);
+        continue;
+      }
       const result = this._loadPlugin(id, plugin, context);
       if (result && typeof result.then === 'function') pending.push(result);
     }
@@ -380,6 +397,140 @@ class PluginManager {
         }
       }
     });
+  }
+
+  /**
+   * Register the lazy surface for one plugin without forking it (#317):
+   * a connector proxy for its profile type and a forwarding IPC placeholder
+   * for every channel it declares.
+   */
+  _prepareLazyPlugin(id, plugin) {
+    if (plugin.prepared) return;
+    plugin.prepared = true;
+
+    const type = plugin.manifest.profileType;
+    if (type && !connectorRegistry.hasConnector(type) && !connectorRegistry.hasDesktop(type)) {
+      connectorRegistry.registerLazyConnector(type, () => this._ensureStarted(id));
+    }
+
+    this._installPlaceholders(id, plugin);
+  }
+
+  /**
+   * Start a plugin's backend on first need. Single-flight (#317): concurrent
+   * callers share one start promise, so the child is forked exactly once.
+   */
+  _ensureStarted(id) {
+    const plugin = this.plugins.get(id);
+    if (!plugin) {
+      return Promise.reject(Object.assign(
+        new Error(`Unknown plugin '${id}'`),
+        { code: 'PLUGIN_RUNTIME_START_FAILED' },
+      ));
+    }
+    if (plugin.runtime && plugin.loaded) return Promise.resolve(plugin.runtime);
+    if (plugin.startPromise) return plugin.startPromise;
+
+    plugin.startPromise = Promise.resolve(this._loadPlugin(id, plugin, this._lastContext))
+      .then((runtime) => {
+        if (!runtime) {
+          throw Object.assign(
+            new Error(`Plugin '${id}' did not start`),
+            { code: 'PLUGIN_RUNTIME_START_FAILED' },
+          );
+        }
+        return runtime;
+      })
+      .finally(() => {
+        plugin.startPromise = null;
+      });
+    return plugin.startPromise;
+  }
+
+  /**
+   * Install forwarding handlers for a plugin's declared channels before its
+   * child exists. The first message starts the child, then goes through the
+   * normal host gate to the handler the child registers.
+   */
+  _installPlaceholders(id, plugin) {
+    if (!this.ipc) return;
+    const ipc = plugin.manifest.ipc || {};
+    const wanted = new Map(); // channel -> Set<'invoke' | 'on'>
+    const add = (channel, kind) => {
+      if (!channel) return;
+      if (!wanted.has(channel)) wanted.set(channel, new Set());
+      wanted.get(channel).add(kind);
+    };
+    for (const channel of ipc.invoke || []) add(channel, 'invoke');
+    for (const channel of ipc.on || []) add(channel, 'on');
+    // `ipc.send` is renderer -> plugin: the plugin answers with ipcMain.on.
+    for (const channel of ipc.send || []) add(channel, 'on');
+
+    for (const [channel, kinds] of wanted) {
+      if (this._placeholders.has(channel)) {
+        this.logger.warn(`[PluginManager] ${id} cannot claim '${channel}': already has a placeholder (PLUGIN_CHANNEL_TAKEN)`);
+        continue;
+      }
+      const verdict = this._placeholderGate(id, plugin.manifest, channel, kinds);
+      if (!verdict.ok) {
+        this.logger.warn(`[PluginManager] ${id} refused placeholder ${channel} (${verdict.code})`);
+        continue;
+      }
+      if (kinds.has('on') && typeof this.ipc.listenerCount === 'function'
+          && this.ipc.listenerCount(channel) > 0) {
+        this.logger.warn(`[PluginManager] ${id} refused on:${channel}: channel already has listeners (PLUGIN_CHANNEL_TAKEN)`);
+        continue;
+      }
+
+      const record = { pluginId: id, kinds: new Set() };
+      try {
+        if (kinds.has('invoke')) {
+          this.ipc.handle(channel, (event, data) => this._forwardPlaceholder(id, 'invoke', channel, data, event));
+          record.kinds.add('handle');
+        }
+        if (kinds.has('on')) {
+          this.ipc.on(channel, (event, data) => {
+            this._forwardPlaceholder(id, 'on', channel, data, event).catch((err) => {
+              this.logger.warn(`[PluginManager] ${id} on(${channel}) failed: ${err.message}`);
+            });
+          });
+          record.kinds.add('on');
+        }
+      } catch (err) {
+        this.logger.warn(`[PluginManager] ${id} could not install placeholder ${channel}: ${err.message}`);
+        continue;
+      }
+      this._placeholders.set(channel, record);
+    }
+  }
+
+  _placeholderGate(id, manifest, channel, kinds) {
+    for (const kind of kinds) {
+      const gateKind = kind === 'invoke' ? 'invoke' : 'on';
+      let verdict = checkChannel({ pluginId: id, manifest, kind: gateKind, channel });
+      if (!verdict.ok && kind === 'on') {
+        verdict = checkChannel({ pluginId: id, manifest, kind: 'send', channel });
+      }
+      if (!verdict.ok) return verdict;
+    }
+    const verb = ENTRY_VERBS[channel] || TOOL_VERBS[channel];
+    if (effectForVerb(verb) === 'privilege') {
+      return {
+        ok: false,
+        code: 'PLUGIN_CHANNEL_FORBIDDEN',
+        message: `Channel '${channel}' is a privilege action`,
+      };
+    }
+    return { ok: true };
+  }
+
+  _forwardPlaceholder(id, kind, channel, data, event) {
+    return this._ensureStarted(id).then((runtime) => runtime.callIn(
+      kind,
+      channel,
+      data,
+      { webContentsId: event && event.sender ? event.sender.id : undefined },
+    ));
   }
 
   /**
@@ -648,6 +799,17 @@ class PluginManager {
       // #311: ssh verifies host keys against the store main owns; the child only
       // gets a capability proxy, never the file.
       knownHosts: () => context.knownHostsService,
+      // #317: the host must know which channels this plugin already owns via
+      // the lazy placeholders, so the child's own registration is absorbed
+      // rather than double-registered or refused as taken.
+      ownsPlaceholder: (channel) => {
+        const record = this._placeholders.get(channel);
+        return record && record.pluginId === id ? record : null;
+      },
+      onChannelReleased: (channel) => {
+        const record = this._placeholders.get(channel);
+        if (record && record.pluginId === id) this._placeholders.delete(channel);
+      },
     });
     plugin.runtime = runtime;
 

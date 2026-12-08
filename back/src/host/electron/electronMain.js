@@ -350,7 +350,7 @@ app.on('ready', () => {
     settings: () => lastSettings,
   });
   if (loaded && typeof loaded.then === 'function') {
-    loaded.then(() => log.info('[pluginRuntime] external plugins ready'))
+    loaded.then(() => log.info('[pluginRuntime] external plugins prepared (lazy)'))
       .catch((err) => log.error(`[pluginRuntime] startup failed: ${err && err.message}`));
   }
 

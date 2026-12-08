@@ -96,13 +96,17 @@ electronMain.js → app.on('ready')
   │       (sandboxed preload has no fs: the main process serves it
   │        via sync IPC `plugins.getMergedManifestSync` at window load)
   │
-  └─ pluginManager.loadAll(context)
+  └─ pluginManager.loadAll(context)          ← prepares, forks nothing (#317)
       └─ For each enabled plugin:
-          PluginRuntimeHost.start() → child_process.fork(... --permission ...)
-          └─ in the child:
-              require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
-              → IPC handlers are reached through the capability RPC
-                (undeclared channels are refused in the app process)
+          register lazy connector proxy for manifest.profileType
+          install forwarding IPC placeholders for declared channels
+          └─ first real need (IPC message / createConnector() method call):
+              PluginRuntimeHost.start() → child_process.fork(... --permission ...)
+              └─ in the child:
+                  require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
+                  → IPC handlers are reached through the capability RPC
+                    (undeclared channels are refused in the app process)
+              (concurrent first needs share one start promise — single-flight)
 ```
 
 #### Frontend loading flow (Angular renderer)

@@ -63,6 +63,8 @@ class PluginRuntimeHost {
     knownHosts,
     connectorRegistry,
     sandboxPlanner,
+    ownsPlaceholder,
+    onChannelReleased,
   }) {
     this.log = log;
     this.transportFactory = transportFactory;
@@ -79,6 +81,12 @@ class PluginRuntimeHost {
     this.getKnownHosts = typeof knownHosts === 'function' ? knownHosts : () => knownHosts || null;
     this.connectorRegistry = connectorRegistry || null;
     this.planSandbox = typeof sandboxPlanner === 'function' ? sandboxPlanner : planSandbox;
+    // #317: with lazy loading the host installs forwarding placeholders before
+    // the child exists. When the child then registers the same channel, the
+    // placeholder already owns it - absorb the registration instead of
+    // double-registering (ipcMain.handle would throw) or refusing it as taken.
+    this.ownsPlaceholder = typeof ownsPlaceholder === 'function' ? ownsPlaceholder : () => false;
+    this.onChannelReleased = typeof onChannelReleased === 'function' ? onChannelReleased : () => {};
 
     this.plugin = null;
     this.transport = null;
@@ -574,6 +582,19 @@ class PluginRuntimeHost {
       return;
     }
 
+    // #317: the lazy placeholder already registered this channel on the
+    // plugin's behalf. Record every kind the placeholder installed (so cleanup
+    // releases all of them) and accept.
+    const owned = this.ownsPlaceholder(channel);
+    if (owned) {
+      const kinds = this._channels.get(channel) || new Set();
+      const installed = owned.kinds instanceof Set ? owned.kinds : new Set([kind]);
+      for (const installedKind of installed) kinds.add(installedKind);
+      this._channels.set(channel, kinds);
+      this._replyRegister(id, true);
+      return;
+    }
+
     // A plugin may only listen on channels nobody else already owns. Without
     // this, a manifest declaring `on: ['session.open.terminal.ssh']` would
     // receive the data the *bundled* ssh plugin gets — including whatever the
@@ -796,6 +817,7 @@ class PluginRuntimeHost {
           if (kinds.has('handle')) this.ipcMain.removeHandler(channel);
           if (kinds.has('on')) this.ipcMain.removeAllListeners(channel);
         } catch {}
+        try { this.onChannelReleased(channel); } catch {}
       }
     }
     this._channels.clear();

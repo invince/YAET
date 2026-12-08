@@ -382,6 +382,8 @@ async function boot({
 
   try {
     await pm.loadAll(context);
+    // #317: loadAll prepares only. These tests inspect and kill the child.
+    if (processRuntime) await pm._ensureStarted(id);
   } catch (err) {
     await teardown();
     throw err;

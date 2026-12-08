@@ -46,16 +46,24 @@ function createRemoteConnector({ type, config, host }) {
     return target._creating;
   }
 
+  // Synchronous local status for registry/attach consumers. A disconnected
+  // child or an explicitly closed connector cannot be reported as running.
+  let closed = false;
   return new Proxy(target, {
     get(obj, prop) {
       // Never a thenable: `await connector` must not try to resolve it.
       if (prop === 'then' || typeof prop === 'symbol') return undefined;
       if (prop === '_type' || prop === '_config' || prop === '_handle') return obj[prop];
       if (prop === '__remoteConnector') return true;
+      if (['on', 'once', 'off', 'addListener', 'removeListener'].includes(prop)) return undefined;
+      if (prop === 'isAlive') return () => host.alive() && !closed;
       return async (...args) => {
         if (!host.alive()) throw goneError();
         const handleId = await ensure();
-        return host.call(handleId, String(prop), args);
+        const result = await host.call(handleId, String(prop), args);
+        if (prop === 'close' || prop === 'disconnect') closed = true;
+        if (prop === 'connect') closed = result === false;
+        return result;
       };
     },
     set() {

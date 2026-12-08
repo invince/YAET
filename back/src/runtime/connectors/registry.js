@@ -14,6 +14,11 @@
 
 const factories = new Map();
 const desktopFactories = new Map();
+// #317: a type whose plugin backend has not been forked yet. `factories` holds
+// a proxy factory so synchronous `createConnector()` keeps working; the entry
+// here remembers the starter and the proxy, so the real registration can take
+// the slot over once the child is up.
+const lazyFactories = new Map(); // type -> { starter, factory, kind }
 
 /** @param {string} type profile type, e.g. 'SSH_TERMINAL' */
 /** @param {(log: object, config: object) => object} factory */
@@ -48,10 +53,114 @@ function listConnectors() {
   return [...factories.keys()].sort();
 }
 
+/**
+ * A session proxy for a type whose backend has not been forked yet (#317).
+ *
+ * `createConnector()` is synchronous, so the proxy is handed out immediately
+ * and the child is started on the first method call. Once it is ready the real
+ * factory (registered by the plugin's `ConnectorBridge`) builds the session and
+ * every call is forwarded to it.
+ */
+function createLazySession({ type, kind, starter, log, config }) {
+  const target = { _type: type, _lazy: true };
+  let session = null;
+  let inflight = null;
+
+  const ensure = () => {
+    if (session) return Promise.resolve(session);
+    if (!inflight) {
+      inflight = Promise.resolve()
+        .then(() => starter(type))
+        .then(() => {
+          const table = kind === 'desktop' ? desktopFactories : factories;
+          const factory = table.get(type);
+          const lazy = lazyFactories.get(type);
+          if (!factory || (lazy && lazy.factory === factory)) {
+            throw new Error(
+              `No ${kind} registered for ${type} after the plugin backend started`,
+            );
+          }
+          session = factory(log, config);
+          return session;
+        })
+        .catch((err) => {
+          inflight = null;
+          throw err;
+        });
+    }
+    return inflight;
+  };
+
+  return new Proxy(target, {
+    get(obj, prop) {
+      if (prop === 'then' || typeof prop === 'symbol') return undefined;
+      if (prop === '_type' || prop === '_lazy') return obj[prop];
+      // Connector RPC cannot transport event listener callbacks. Event-capable
+      // terminal sessions use RemoteSession instead.
+      if (['on', 'once', 'off', 'addListener', 'removeListener'].includes(prop)) return undefined;
+      if (prop === 'isAlive') return () => {
+        if (!session) return false;
+        if (typeof session.isAlive === 'function') return session.isAlive();
+        if (typeof session.isConnected === 'function') return session.isConnected();
+        return session._connected !== false;
+      };
+      return async (...args) => {
+        const real = await ensure();
+        const value = real[prop];
+        if (typeof value !== 'function') {
+          // Same refusal the child gives a hot remote connector: never resolve
+          // a call to a method the connector does not have with `undefined`.
+          if (value === undefined) {
+            throw Object.assign(
+              new Error(`Connector '${type}' has no method '${String(prop)}'`),
+              { code: 'CONNECTOR_METHOD_MISSING' },
+            );
+          }
+          return value;
+        }
+        return value.apply(real, args);
+      };
+    },
+    set() {
+      return false;
+    },
+  });
+}
+
+/**
+ * Reserve `type` with a lazy proxy. The first method call runs `starter`, which
+ * forks the owning plugin; the plugin's own registration then replaces this
+ * entry. Returns false when something already owns the type.
+ */
+function registerLazyConnector(type, starter, kind = 'connector') {
+  if (typeof type !== 'string' || !type) throw new Error('registerLazyConnector: type is required');
+  if (typeof starter !== 'function') throw new Error(`registerLazyConnector: starter for ${type} must be a function`);
+  if (factories.has(type) || desktopFactories.has(type) || lazyFactories.has(type)) return false;
+  const factory = (log, config) => createLazySession({ type, kind, starter, log, config });
+  if (kind === 'desktop') desktopFactories.set(type, factory);
+  else factories.set(type, factory);
+  lazyFactories.set(type, { starter, factory, kind });
+  return true;
+}
+
+/** Is `type` still owned by its not-yet-started lazy placeholder? */
+function isLazy(type) {
+  const lazy = lazyFactories.get(type);
+  if (!lazy) return false;
+  const table = lazy.kind === 'desktop' ? desktopFactories : factories;
+  return table.get(type) === lazy.factory;
+}
+
+/** The real registration has taken over; forget the placeholder bookkeeping. */
+function settleLazy(type) {
+  lazyFactories.delete(type);
+}
+
 /** Tests only: drop every registration. */
 function resetConnectors() {
   factories.clear();
   desktopFactories.clear();
+  lazyFactories.clear();
 }
 
 /**
@@ -95,5 +204,8 @@ module.exports = {
   hasDesktop,
   createDesktop,
   listDesktops,
+  registerLazyConnector,
+  isLazy,
+  settleLazy,
   resetConnectors,
 };

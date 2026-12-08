@@ -290,6 +290,8 @@ test('refuses an undeclared channel and registers no handler', async (t) => {
 
   assert.equal(h.ipc.handlers.has('test.undeclared'), false);
   assert.throws(() => h.ipc.invoke('test.undeclared'), /no handler/);
+  // First need starts the child; its bootstrap is what tries the channel.
+  await h.ipc.invoke('test.pid');
   await waitFor(() => logText(h.log).includes('test.undeclared'));
   assert.match(logText(h.log), /PLUGIN_CHANNEL_DENIED/);
 });
@@ -380,6 +382,7 @@ test('cleans up channels when the child exits', async (t) => {
   const h = await boot();
   t.after(() => h.teardown());
 
+  await h.ipc.invoke('test.pid');
   assert.equal(h.ipc.handlers.has('test.pid'), true);
   assert.equal(h.plugin.loaded, true);
 
@@ -402,6 +405,7 @@ test('respawns the child on reload', async (t) => {
   const h = await boot();
   t.after(() => h.teardown());
 
+  await h.ipc.invoke('test.pid');
   const firstPid = h.plugin.runtime.pid;
   assert.ok(firstPid);
   assert.equal(h.ipc.handlers.has('test.pid'), true);
@@ -464,6 +468,8 @@ module.exports = {
 
   const started = pm.plugins.get('rt-both-kinds');
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+  ipc.emit('both.kinds', {});
+  await waitFor(() => started.loaded === true);
   await waitFor(() => ipc.handlers.has('both.kinds') && ipc.listenerCount('both.kinds') === 1);
 
   started.runtime.transport.kill('SIGKILL');
@@ -503,6 +509,8 @@ module.exports = {
 
   const started = pm.plugins.get('rt-send-declared');
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+  ipc.emit('legacy.send.declared', {});
+  await waitFor(() => started.loaded === true);
 
   assert.equal(started.loaded, true);
   assert.equal(ipc.listenerCount('legacy.send.declared'), 1, 'the listener must be mounted');
@@ -568,6 +576,7 @@ module.exports = {
 
   const started = pm.plugins.get('rt-env');
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
+  await ipc.invoke('test.env').catch(() => {});
   assert.equal(started.loaded, true);
 
   if (process.platform !== 'linux') return; // /proc is Linux-only
@@ -611,10 +620,11 @@ module.exports = {
 
   await pm.loadAll({ logger: log, platform: {}, terminalMap: new Map() });
   const plugin = pm.plugins.get('default-mode-fixture');
+  assert.equal(plugin.loaded, false, 'loadAll must not fork the child');
 
+  assert.notEqual(await ipc.invoke('default.pid'), process.pid);
   assert.equal(plugin.loaded, true);
   assert.equal(plugin.module, null, 'the default mode must not require the backend in main');
-  assert.notEqual(await ipc.invoke('default.pid'), process.pid);
   assert.match(logText(log), /external plugin runtime: process/);
 });
 
@@ -688,6 +698,7 @@ test('SIGKILLs a hung child after the 2s grace window instead of waiting forever
   const h = await boot({ backend: HANGING_BACKEND_SOURCE });
   t.after(() => h.teardown());
 
+  await h.ipc.invoke('test.pid');
   const runtime = h.plugin.runtime;
   assert.ok(runtime.pid);
 

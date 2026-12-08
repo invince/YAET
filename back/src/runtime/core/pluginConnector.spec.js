@@ -182,6 +182,9 @@ async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver 
 
   try {
     await pm.loadAll(context);
+    // #317: loadAll prepares only. Start the backend for the tests that
+    // exercise what the child registers.
+    if (processRuntime) await pm._ensureStarted(id);
   } catch (err) {
     await teardown();
     throw err;
@@ -265,7 +268,12 @@ module.exports = {
 
   await waitFor(() => logText(h.log).includes('CONNECTOR_TYPE_MISMATCH'));
   assert.equal(registry.hasConnector('SOMEONE_ELSES_TYPE'), false);
-  assert.equal(registry.hasConnector('S3_FILE_EXPLORER'), false);
+  // The declared type keeps its lazy proxy, but the child never registered a
+  // real connector behind it: first use must fail, not silently resolve.
+  await assert.rejects(
+    () => registry.createConnector('S3_FILE_EXPLORER', h.log, {}).listFiles('/x'),
+    /No connector registered for S3_FILE_EXPLORER/,
+  );
 });
 
 test('refuses a type another owner already registered', async (t) => {
