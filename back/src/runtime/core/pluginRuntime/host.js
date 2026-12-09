@@ -65,6 +65,7 @@ class PluginRuntimeHost {
     sandboxPlanner,
     ownsPlaceholder,
     onChannelReleased,
+    onActivity,
   }) {
     this.log = log;
     this.transportFactory = transportFactory;
@@ -87,6 +88,10 @@ class PluginRuntimeHost {
     // double-registering (ipcMain.handle would throw) or refusing it as taken.
     this.ownsPlaceholder = typeof ownsPlaceholder === 'function' ? ownsPlaceholder : () => false;
     this.onChannelReleased = typeof onChannelReleased === 'function' ? onChannelReleased : () => {};
+    // #319: idle reaping lives in the manager (it owns the setting and the
+    // timer), but only the host sees the traffic. Every message or call in
+    // either direction pokes this callback, which restarts the idle clock.
+    this.onActivity = typeof onActivity === 'function' ? onActivity : () => {};
 
     this.plugin = null;
     this.transport = null;
@@ -107,10 +112,65 @@ class PluginRuntimeHost {
     this._startTimer = null;
     this._exited = false;
     this._stopping = false;
+    // #319: set by stop({keepPlaceholders:true}) - the lazy forwarding
+    // placeholders are the wake-up path, so a reap must leave them installed
+    // (removing them would make the plugin unreachable forever).
+    this._keepPlaceholders = false;
   }
 
   get pid() {
     return this.transport ? this.transport.pid : null;
+  }
+
+  get exited() {
+    return this._exited;
+  }
+
+  _touch() {
+    try { this.onActivity(); } catch (_) { /* an idle clock must never break a call */ }
+  }
+
+  /**
+   * #319: true only when nothing is attached to this child - no session, no
+   * in-flight call, no terminal, no express/connector request, no extra
+   * renderer subscription. The manager additionally requires that the child has
+   * been idle for the configured threshold before it stops it.
+   */
+  isIdle() {
+    if (!this.transport || this._exited || this._stopping) return false;
+    if (this._pending.size > 0) return false;
+    if (this._sessionCalls.size > 0) return false;
+    if (this._sessions.size > 0) return false;
+    if (this._terminal && this._terminal.countFor(this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown') > 0) {
+      return false;
+    }
+    if (this._expressBridge && typeof this._expressBridge.inFlight === 'function'
+        && this._expressBridge.inFlight() > 0) {
+      return false;
+    }
+    if (this._connectorBridge && typeof this._connectorBridge.inFlight === 'function'
+        && this._connectorBridge.inFlight() > 0) {
+      return false;
+    }
+    if (this._activeSubscriptions() > 0) return false;
+    return true;
+  }
+
+  /**
+   * Renderer listeners on the plugin's `on` channels that are not the lazy
+   * placeholder itself. The placeholder is the wake-up mechanism, not a
+   * subscriber, so it must not block a reap.
+   */
+  _activeSubscriptions() {
+    if (!this.ipcMain || typeof this.ipcMain.listenerCount !== 'function') return 0;
+    let count = 0;
+    for (const [channel, kinds] of this._channels) {
+      if (!kinds.has('on')) continue;
+      const listeners = this.ipcMain.listenerCount(channel) || 0;
+      const placeholder = this.ownsPlaceholder(channel) ? 1 : 0;
+      count += Math.max(0, listeners - placeholder);
+    }
+    return count;
   }
 
   async start(plugin, options = {}) {
@@ -221,10 +281,11 @@ class PluginRuntimeHost {
     }
   }
 
-  async stop() {
+  async stop(options = {}) {
     const transport = this.transport;
     if (!transport) return;
     this._stopping = true;
+    this._keepPlaceholders = options.keepPlaceholders === true;
 
     if (!this._exited) {
       let timer = null;
@@ -251,6 +312,7 @@ class PluginRuntimeHost {
       this._connectorBridge = null;
     }
     this.transport = null;
+    this._keepPlaceholders = false;
   }
 
   /**
@@ -259,6 +321,7 @@ class PluginRuntimeHost {
    */
   call(method, payload) {
     if (typeof method === 'string' && method.startsWith('terminal.')) {
+      this._touch();
       try {
         this.transport.send({ t: method, ...(payload || {}) });
         return Promise.resolve();
@@ -270,6 +333,7 @@ class PluginRuntimeHost {
   }
 
   _callSession(id, method, args) {
+    this._touch();
     const callId = String(this._nextSessionCall++);
     return new Promise((resolve, reject) => {
       this._sessionCalls.set(callId, { resolve, reject });
@@ -283,6 +347,7 @@ class PluginRuntimeHost {
   }
 
   callIn(kind, channel, data, event) {
+    this._touch();
     const id = String(this._nextId++);
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
@@ -297,6 +362,7 @@ class PluginRuntimeHost {
 
   // ── inbound messages ─────────────────────────────────────────────────
   _onMessage(msg) {
+    this._touch();
     switch (msg.t) {
       case 'ready':
         this._settleReady();
@@ -813,6 +879,9 @@ class PluginRuntimeHost {
   _cleanupChannels() {
     if (this.ipcMain) {
       for (const [channel, kinds] of this._channels) {
+        // #319: during a reap the placeholder stays - it is what starts the
+        // plugin again. Anything else this child registered is torn down.
+        if (this._keepPlaceholders && this.ownsPlaceholder(channel)) continue;
         try {
           if (kinds.has('handle')) this.ipcMain.removeHandler(channel);
           if (kinds.has('on')) this.ipcMain.removeAllListeners(channel);

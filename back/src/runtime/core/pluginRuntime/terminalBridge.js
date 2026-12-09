@@ -124,6 +124,15 @@ function installTerminalBridge(realMap, { onInputMissing } = {}) {
     isClaimed(id) {
       return owners.has(id);
     },
+
+    /** #319: how many live terminals this plugin still owns. */
+    countFor(pluginId) {
+      let count = 0;
+      for (const [, owned] of owners) {
+        if (owned.pluginId === pluginId) count += 1;
+      }
+      return count;
+    },
   };
 
   try {

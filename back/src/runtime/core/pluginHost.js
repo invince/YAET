@@ -12,6 +12,12 @@ const {
   unregisterLazyPrefix,
 } = require('./pluginRuntime/expressBridge');
 
+// #319: a plugin backend is a whole node process (memory + fds). Five minutes
+// is long enough that a user moving between terminals/explorers of the same
+// plugin never pays a re-fork, short enough that a plugin touched once stops
+// costing anything. 0 or a negative value disables reaping.
+const DEFAULT_IDLE_REAP_SECONDS = 300;
+
 /**
  * PluginManager — discovers and loads backend plugins.
  *
@@ -488,6 +494,11 @@ class PluginManager {
       ));
     }
     if (plugin.runtime && plugin.loaded) return Promise.resolve(plugin.runtime);
+    // #319: a reap is in progress. Wait for it instead of racing it - the call
+    // then starts a fresh child (or fails clearly), never hangs on a dying one.
+    if (plugin.reapPromise) {
+      return plugin.reapPromise.then(() => this._ensureStarted(id));
+    }
     if (plugin.startPromise) return plugin.startPromise;
 
     plugin.startPromise = Promise.resolve(this._loadPlugin(id, plugin, this._lastContext))
@@ -498,12 +509,113 @@ class PluginManager {
             { code: 'PLUGIN_RUNTIME_START_FAILED' },
           );
         }
+        this._scheduleReap(id);
         return runtime;
       })
       .finally(() => {
         plugin.startPromise = null;
       });
     return plugin.startPromise;
+  }
+
+  // ── #319: idle reap ───────────────────────────────────────────────────
+
+  /**
+   * The configured idle threshold in milliseconds, 0 when reaping is off.
+   * Settings arrive as a plain object from the renderer (or a getter in the
+   * headless host); an absent field means the default, an explicit 0 disables.
+   */
+  _reapThresholdMs() {
+    const context = this._lastContext;
+    if (!context) return 0;
+    let settings = context.settings;
+    if (typeof settings === 'function') {
+      try { settings = settings(); } catch { settings = null; }
+    }
+    const general = settings && settings.general;
+    const raw = general && general.pluginIdleReapSeconds !== undefined
+      ? general.pluginIdleReapSeconds
+      : DEFAULT_IDLE_REAP_SECONDS;
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+    return seconds * 1000;
+  }
+
+  /** Restart the idle clock for a plugin after any activity. */
+  _touchPlugin(id) {
+    const plugin = this.plugins.get(id);
+    if (!plugin || plugin.reaping) return;
+    this._scheduleReap(id);
+  }
+
+  _clearReapTimer(plugin) {
+    if (plugin && plugin.reapTimer) {
+      clearTimeout(plugin.reapTimer);
+      plugin.reapTimer = null;
+    }
+  }
+
+  _scheduleReap(id) {
+    const plugin = this.plugins.get(id);
+    if (!plugin) return;
+    this._clearReapTimer(plugin);
+    if (plugin.reaping || !plugin.runtime || !plugin.loaded) return;
+    if (plugin.runtime.exited) return;
+    const threshold = this._reapThresholdMs();
+    if (!threshold) return;
+    plugin.reapTimer = setTimeout(() => {
+      plugin.reapTimer = null;
+      this._maybeReap(id);
+    }, threshold);
+    // Never keep the process (or a test runner) alive just for a reap.
+    if (typeof plugin.reapTimer.unref === 'function') plugin.reapTimer.unref();
+  }
+
+  /**
+   * Stop the child if - and only if - it is still completely idle at the
+   * moment the timer fires. The check and the stop decision happen in one
+   * synchronous block, so a request that arrives first is seen by isIdle();
+   * one that arrives during the stop waits on reapPromise and forks again.
+   */
+  _maybeReap(id) {
+    const plugin = this.plugins.get(id);
+    if (!plugin || plugin.reaping || plugin.startPromise) {
+      this._scheduleReap(id);
+      return;
+    }
+    const runtime = plugin.runtime;
+    if (!runtime || !plugin.loaded || typeof runtime.isIdle !== 'function' || !runtime.isIdle()) {
+      this._scheduleReap(id);
+      return;
+    }
+
+    plugin.reaping = true;
+    plugin.loaded = false;
+    const done = runtime.stop({ keepPlaceholders: true })
+      .catch((err) => {
+        this.logger.warn(`[PluginManager] Idle reap of ${id} failed: ${err.message}`);
+      })
+      .then(() => {
+        if (plugin.runtime === runtime) plugin.runtime = null;
+        this._rearmConnector(plugin);
+        plugin.reaping = false;
+        plugin.reapPromise = null;
+        this.logger.info(`[PluginManager] Reaped idle plugin ${id}`);
+      });
+    plugin.reapPromise = done;
+  }
+
+  /**
+   * Put the connector type back behind a lazy proxy: the child that owned the
+   * real factory is gone, so the next method call must fork it again instead
+   * of talking to a dead remote connector.
+   */
+  _rearmConnector(plugin) {
+    const type = plugin.manifest && plugin.manifest.profileType;
+    if (!type) return;
+    if (!connectorRegistry.hasConnector(type) && !connectorRegistry.hasDesktop(type)) return;
+    if (typeof connectorRegistry.rearmLazyConnector !== 'function') return;
+    connectorRegistry.rearmLazyConnector(type, () => this._ensureStarted(plugin.manifest.id));
   }
 
   /**
@@ -600,6 +712,13 @@ class PluginManager {
    * means orphaned node processes after quit.
    */
   async stopAll() {
+    // #319: cancel idle timers and let an in-progress reap finish before
+    // stopping, so two stop() calls never run on the same child.
+    for (const plugin of this.plugins.values()) this._clearReapTimer(plugin);
+    await Promise.allSettled(
+      [...this.plugins.values()].map((plugin) => plugin.reapPromise).filter(Boolean),
+    );
+
     const running = [...this.plugins.values()]
       .map((plugin) => plugin.runtime)
       .filter((runtime) => runtime && typeof runtime.stop === 'function');
@@ -879,6 +998,8 @@ class PluginManager {
         const record = this._placeholders.get(channel);
         if (record && record.pluginId === id) this._placeholders.delete(channel);
       },
+      // #319: any traffic in either direction restarts this plugin's idle clock.
+      onActivity: () => this._touchPlugin(id),
     });
     plugin.runtime = runtime;
 

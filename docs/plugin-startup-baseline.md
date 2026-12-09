@@ -142,6 +142,34 @@ For the full plugin sweep, use the same env vars and pass every `_16`–`_30`
 spec in one invocation instead of a subset. The lock and `xvfb-run` are the same
 ones the e2e workflow uses.
 
+## Idle reaping (#319)
+
+A backend that has been completely idle for `general.pluginIdleReapSeconds`
+(default **300 s**, `0` or negative disables) is stopped and forked again on the
+next need. "Completely idle" means, at the moment the timer fires: no session in
+the registry, no in-flight IPC/session/terminal/express/connector request, and no
+renderer listener beyond the lazy placeholder. The stop is the ordinary
+`stop()` (shutdown → 2 s grace → `SIGKILL`); the placeholders stay installed so
+the same channel wakes the plugin again. There is no in-process fallback: after a
+reap the plugin is simply gone until the next need forks it. The old child's
+sessions are unregistered and its channel handlers released first, so the new
+child starts from a clean state (nothing is replayed).
+
+Measured on the same host as the reference run above, all 10 bundled backends
+started and then reaped with `_maybeReap` (a 3600 s threshold so nothing reaped
+during startup):
+
+```
+before reap: 10 children  RSS 642572 KB  PSS 244922 KB
+after reap:   0 children  RSS      0 KB  PSS      0 KB
+main process during both:  RSS  61944 KB  PSS  41425 KB
+```
+
+The whole resident cost of the bundled set (~245 MB PSS, ~643 MB RSS) is
+returned; main does not shrink because the Node runtime is already there. A
+plugin touched again pays the 50–120 ms cold start from the table above - that
+trade is the point of the threshold, not a regression.
+
 ## CI
 
 `.github/workflows/plugin-startup.yml` runs the self-test and then both entries on

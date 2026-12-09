@@ -235,6 +235,11 @@ class ExpressBridge {
     this._disposed = false;
   }
 
+  /** #319: HTTP requests currently being answered by the child. */
+  inFlight() {
+    return this._pending.size;
+  }
+
   registerRoute({ method, path, reply }) {
     const answer = typeof reply === 'function' ? reply : () => {};
     const refuse = (code, message) => answer(false, { code, message });

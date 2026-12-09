@@ -42,6 +42,11 @@ class ConnectorBridge {
     return this._dead;
   }
 
+  /** #319: connector creates/calls still waiting on the child. */
+  inFlight() {
+    return this._pending.size;
+  }
+
   /**
    * @returns {{ok: boolean, code?: string, message?: string}}
    */

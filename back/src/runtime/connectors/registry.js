@@ -156,6 +156,25 @@ function settleLazy(type) {
   lazyFactories.delete(type);
 }
 
+/**
+ * Put a type back behind a lazy proxy after its backend was reaped (#319).
+ * The dead remote connector may still occupy the slot, so this deliberately
+ * overwrites it - the caller only does it for a plugin it just stopped while
+ * nothing was attached to it.
+ */
+function rearmLazyConnector(type, starter) {
+  if (typeof type !== 'string' || !type) return false;
+  if (typeof starter !== 'function') return false;
+  const kind = desktopFactories.has(type) ? 'desktop' : 'connector';
+  const table = kind === 'desktop' ? desktopFactories : factories;
+  const lazy = lazyFactories.get(type);
+  if (lazy && table.get(type) === lazy.factory) return false;
+  const factory = (log, config) => createLazySession({ type, kind, starter, log, config });
+  table.set(type, factory);
+  lazyFactories.set(type, { starter, factory, kind });
+  return true;
+}
+
 /** Tests only: drop every registration. */
 function resetConnectors() {
   factories.clear();
@@ -205,6 +224,7 @@ module.exports = {
   createDesktop,
   listDesktops,
   registerLazyConnector,
+  rearmLazyConnector,
   isLazy,
   settleLazy,
   resetConnectors,

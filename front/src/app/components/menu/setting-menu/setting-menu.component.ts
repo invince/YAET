@@ -171,6 +171,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         ['autoUpdate', 'autoUpdate'],
         ['language', { name: 'language', formControlOption: ['', Validators.required] }],
         ['proxyId', 'proxyId'],
+        ['pluginIdleReapSeconds', { name: 'pluginIdleReapSeconds', formControlOption: [300, [Validators.required, Validators.min(0)]] }],
       ])
     );
 

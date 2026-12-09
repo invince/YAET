@@ -85,6 +85,15 @@
             </div>
 
             <div class="form-section">
+              <div class="section-title">{{ 'SETTINGS.PLUGINS' | translate }}</div>
+              <mat-form-field class="field" appearance="outline">
+                <mat-label>{{ 'SETTINGS.PLUGIN_IDLE_REAP_SECONDS' | translate }}</mat-label>
+                <input matInput type="number" min="0" formControlName="pluginIdleReapSeconds" />
+                <mat-hint>{{ 'SETTINGS.PLUGIN_IDLE_REAP_HINT' | translate }}</mat-hint>
+              </mat-form-field>
+            </div>
+
+            <div class="form-section">
               <div class="section-title">{{ 'SETTINGS.SECURITY' | translate }}</div>
               <div style="display: flex; align-items: center; gap: 16px;">
                 <button mat-stroked-button color="primary" (click)="openMasterKeyModal()">
