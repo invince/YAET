@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const {execSync} = require('child_process');
 const { getAppConfigPath } = require('../services/envConfig');
 const { checkChannel } = require('./pluginChannels');
+const { manifestHash, manifestHmac } = require('./manifestHash');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../policy/action');
 const connectorRegistry = require('../connectors/registry');
 const {
@@ -202,22 +203,14 @@ class PluginManager {
   }
 
   _computeManifestHash(manifest) {
-    const clean = {...manifest};
-    delete clean._hash;
-    delete clean._hmac;
-    const content = JSON.stringify(clean, Object.keys(clean).sort());
-    return crypto.createHash('sha256').update(content).digest('hex');
+    return manifestHash(manifest);
   }
 
   /**
    * Compute HMAC-SHA256 of a manifest using a key.
    */
   _computeManifestHmac(manifest, key) {
-    const clean = {...manifest};
-    delete clean._hash;
-    delete clean._hmac;
-    const content = JSON.stringify(clean, Object.keys(clean).sort());
-    return crypto.createHmac('sha256', key).update(content).digest('hex');
+    return manifestHmac(manifest, key);
   }
 
   /**

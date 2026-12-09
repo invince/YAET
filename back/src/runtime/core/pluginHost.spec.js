@@ -146,6 +146,32 @@ describe('manifest hashing', () => {
     );
   });
 
+  // Regression: the hash used to be built with
+  // `JSON.stringify(m, Object.keys(m).sort())`, and an array replacer is a
+  // property whitelist at every depth — so a nested field was invisible to the
+  // digest and the "possible tampering" check could not see it change.
+  it('changes when a nested field changes', () => {
+    const { pm } = setup();
+    const a = { id: 'x', backend: { entry: 'backend/a.js' } };
+    const b = { id: 'x', backend: { entry: 'backend/b.js' } };
+    assert.notEqual(pm._computeManifestHash(a), pm._computeManifestHash(b));
+  });
+
+  it('is independent of nested key order', () => {
+    const { pm } = setup();
+    const a = { id: 'x', frontend: { entry: './e.ts', profileFormElement: 'p' } };
+    const b = { id: 'x', frontend: { profileFormElement: 'p', entry: './e.ts' } };
+    assert.equal(pm._computeManifestHash(a), pm._computeManifestHash(b));
+  });
+
+  it('sorts array contents by position, not by value', () => {
+    const { pm } = setup();
+    assert.notEqual(
+      pm._computeManifestHash({ id: 'x', tags: ['a', 'b'] }),
+      pm._computeManifestHash({ id: 'x', tags: ['b', 'a'] }),
+    );
+  });
+
   it('computes key-bound HMACs', () => {
     const { pm } = setup();
     const m = { id: 'x', name: 'X' };
