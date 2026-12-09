@@ -118,6 +118,9 @@
     "PLUGIN_UNKNOWN": "未知插件。",
     "PLUGIN_OP_FAIL": "操作失败。",
     "PLUGIN_TRUST_WARNING": "插件后端不在应用进程内运行：它只能读取自己的插件目录、应用的 node_modules、运行时和临时目录，不能启动进程。网络访问不受限制，插件仍以你的身份运行。插件前端在沙箱 iframe 中隔离。只安装你信任的插件。",
+    "PLUGIN_STATUS_RUNNING": "运行中",
+    "PLUGIN_STATUS_LAZY": "按需加载",
+    "PLUGIN_LAZY_HINT": "后端尚未启动：首次使用时才会拉起子进程，空闲一段时间后会自动停止。这是正常状态，并非错误。",
     "PLUGIN_ENABLED_TRUST": "{name} 已启用 —— 其后端现在拥有与应用相同的权限。"
   },
   "LANGUAGES": {

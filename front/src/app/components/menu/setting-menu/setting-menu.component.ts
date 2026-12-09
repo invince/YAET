@@ -9,6 +9,7 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import {TranslateModule, TranslateService} from '@ngx-translate/core';
 import {NgxSpinnerService} from 'ngx-spinner';
 import {Observable, of, Subject, Subscription} from 'rxjs';
@@ -70,6 +71,7 @@ import {PluginLoaderService} from '../../../plugin/services/plugin-loader.servic
     MatButton,
     MatCheckbox,
     MatExpansionModule,
+    MatTooltipModule,
     TranslateModule,
   ],
   templateUrl: './setting-menu.component.html',

@@ -118,6 +118,9 @@
     "PLUGIN_UNKNOWN": "Plugin desconocido.",
     "PLUGIN_OP_FAIL": "Operación fallida.",
     "PLUGIN_TRUST_WARNING": "Every plugin backend runs in its own process, not inside the app: it can read only its own plugin directory, the app's node_modules, the runtime and a temp directory, and it cannot start processes. Network access is not restricted, and the plugin still runs as you. Plugin frontend code is isolated in a sandboxed iframe. Only install plugins you trust.",
+    "PLUGIN_STATUS_RUNNING": "En ejecución",
+    "PLUGIN_STATUS_LAZY": "Bajo demanda",
+    "PLUGIN_LAZY_HINT": "El backend aún no se ha iniciado. Se lanza en su propio proceso solo al primer uso y se detiene tras un periodo de inactividad; es normal, no es un error.",
     "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {

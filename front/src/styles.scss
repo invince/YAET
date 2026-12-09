@@ -245,3 +245,10 @@ body {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+// Plugin trust explanation: long text, keep the tooltip readable instead of
+// letting it stretch across the screen.
+.plugin-trust-tooltip {
+  max-width: 360px;
+  line-height: 1.5;
+  white-space: normal;
+}

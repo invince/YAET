@@ -126,6 +126,21 @@
   letter-spacing: 0.5px;
 }
 
+/* Per-plugin run state: neutral until the lazily-started backend is forked. */
+.plugin-status {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  background: #9ca3af22;
+  color: #9ca3af;
+}
+
+.plugin-status.running {
+  background: #4caf5022;
+  color: #4caf50;
+}
+
 /* Footer Actions */
 .settings-actions {
   padding: t.$spacing-md t.$spacing-2xl;
