@@ -11,6 +11,7 @@ import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {TranslateModule, TranslateService} from '@ngx-translate/core';
+import {fillTranslationParams} from '../../../services/i18n/fill-params';
 import {NgxSpinnerService} from 'ngx-spinner';
 import {Observable, of, Subject, Subscription} from 'rxjs';
 import {debounceTime, finalize, switchMap, takeUntil, tap} from 'rxjs/operators';
@@ -473,10 +474,10 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         const ok = result.installed.filter((r: any) => r?.ok);
         const fail = result.installed.filter((r: any) => !r?.ok);
         if (ok.length > 0) {
-          this.notification.success(this.translate.instant('SETTINGS.PLUGIN_INSTALLED_N', { n: ok.length }));
+          this.notification.success(this.tr('SETTINGS.PLUGIN_INSTALLED_N', { n: ok.length }));
         }
         if (fail.length > 0) {
-          this.notification.error(this.translate.instant('SETTINGS.PLUGIN_INSTALL_FAIL', { n: fail.length }));
+          this.notification.error(this.tr('SETTINGS.PLUGIN_INSTALL_FAIL', { n: fail.length }));
         }
         await this.loadPlugins();
       }
@@ -518,6 +519,15 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   }
 
   /**
+   * translate.instant + our own interpolation: ngx-translate 17 drops
+   * `interpolateParams` here (see services/i18n/fill-params.ts), so a toast that
+   * carried the plugin name rendered a literal "{name}".
+   */
+  private tr(key: string, params: Record<string, unknown> = {}): string {
+    return fillTranslationParams(this.translate.instant(key), params);
+  }
+
+  /**
    * Enable or disable an external plugin, then hot-reload so it takes effect
    * immediately. Bundled plugins cannot be toggled here.
    */
@@ -537,11 +547,11 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         return;
       }
       if (plugin.enabled) {
-        this.notification.success(this.translate.instant('SETTINGS.PLUGIN_DISABLED', { name: plugin.name }));
+        this.notification.success(this.tr('SETTINGS.PLUGIN_DISABLED', { name: plugin.name }));
       } else {
         // Enabling is the moment trust is granted: say what is being trusted.
         this.notification.warn(
-          this.translate.instant('SETTINGS.PLUGIN_ENABLED_TRUST', { name: plugin.name }),
+          this.tr('SETTINGS.PLUGIN_ENABLED_TRUST', { name: plugin.name }),
           'OK',
           () => {},
           8000,

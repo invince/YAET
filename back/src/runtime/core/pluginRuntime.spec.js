@@ -420,6 +420,32 @@ test('respawns the child on reload', async (t) => {
   assert.equal(await h.ipc.invoke('test.pid'), reloaded.runtime.pid);
 });
 
+test('a reload does not fork a plugin that was never started (#317)', async (t) => {
+  const h = await boot();
+  t.after(() => h.teardown());
+
+  // Nothing used the plugin yet: lazy start means no child exists.
+  const before = h.pm.plugins.get(h.manifest.id);
+  assert.equal(before.loaded, false);
+  assert.ok(!before.runtime, 'no child runtime before the first need');
+
+  await h.pm.reloadExternal();
+
+  // The reload must keep it cold AND leave it reachable through its placeholder,
+  // otherwise opening the plugin manager in the UI silently boots every backend
+  // (which is what turned "on demand" plugins green a few seconds later).
+  const after = h.pm.plugins.get(h.manifest.id);
+  assert.ok(after, 'plugin is still discovered after the reload');
+  assert.equal(after.loaded, false, 'reload must not start an idle plugin');
+  assert.ok(!after.runtime, 'reload must not leave a forked child behind');
+  assert.equal(h.ipc.handlers.has('test.pid'), true, 'the lazy placeholder is back');
+
+  // …and the first real call still forks it.
+  const pid = await h.ipc.invoke('test.pid');
+  assert.ok(pid > 0);
+  assert.equal(h.pm.plugins.get(h.manifest.id).loaded, true);
+});
+
 test('filters secrets by the manifest secretTypes in the main process', async (t) => {
   const secrets = {
     secrets: [

@@ -777,6 +777,13 @@ class PluginManager {
    * thrown, because the IPC caller may not await this.
    */
   async _reloadExternalProcess(context) {
+    // #317: remember which external plugins were actually running, so a reload
+    // restarts those and leaves every idle one alone.
+    const wasRunning = new Set();
+    for (const [id, plugin] of this.plugins) {
+      if (plugin.source === 'external' && plugin.loaded) wasRunning.add(id);
+    }
+
     for (const [, plugin] of this.plugins) {
       if (plugin.source === 'external' && plugin.runtime) {
         try {
@@ -809,6 +816,14 @@ class PluginManager {
     const pending = [];
     for (const [id, plugin] of this.plugins) {
       if (plugin.source === 'external' && !plugin.loaded) {
+        // #317: a reload must not fork a plugin nobody is using. Only the ones
+        // that were running before the reload are started again; the rest get
+        // their lazy surface back and stay cold (this is what made opening the
+        // plugin manager turn every external plugin green).
+        if (!wasRunning.has(id)) {
+          this._prepareLazyPlugin(id, plugin);
+          continue;
+        }
         const result = this._loadPlugin(id, plugin, context);
         if (result && typeof result.then === 'function') pending.push(result);
       }
