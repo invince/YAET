@@ -11,7 +11,7 @@ or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (tha
 on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
 the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
 
-Total today: **87 cases** (14 SSH · 8 telnet · 50 file explorer · 1 VNC · 2 RDP · 1 settings
+Total today: **90 cases** (14 SSH · 8 telnet · 51 file explorer · 2 custom command · 1 VNC · 2 RDP · 1 settings
 sync · 11 agent stdio), all green in `npm run test:integration:docker`. The file-explorer suite injects the production explorer through
 the tools' supported `getExplorer` seam instead of passing manual credentials to the agent surface
 (which refuses them with `MANUAL_CREDENTIALS_FORBIDDEN`); it is coverage again, not a red block.
@@ -62,11 +62,11 @@ Grounding: the server answers `ssh -V` with `/OpenSSH_/`, so a fake cannot pass 
 
 ## 3. Remote file explorer — real SFTP / FTP / SMB (`test/integration/files/`)
 
-The shared suite runs per protocol (sftp 17 · ftp 14 · smb-rw 15), each asserting the **server's**
+The shared suite runs per protocol (sftp 17 · ftp 15 · smb-rw 15), each asserting the **server's**
 filesystem through the shared `fe-data` volume. The tools are called with a real `profileId` resolved
 from an encrypted `profiles.json`/`secrets.json` under a temp `YAET_HOME` (master key in env) — the
 production credential path, not a test-only explorer injection (#307). Two standalone cases plus two
-SOCKS5 proxy cases bring the total to 50. FTP's backend `copyFiles` is file-only, so recursive
+SOCKS5 proxy cases bring the total to 51. FTP's backend `copyFiles` is file-only, so recursive
 directory copy is covered for SFTP/SMB and left to the renderer (e2e/manual) for FTP; directory
 delete and move are backend-owned everywhere.
 
@@ -75,6 +75,7 @@ delete and move are backend-owned everywhere.
 - [x] `write` lands byte-identical on the server filesystem
 - [x] `read` returns what `write` wrote
 - [x] `mkdir` and `rename` (same dir + across dirs) are visible server-side
+- [x] `rename` moves a directory server-side — FTP (its rename concatenates the parent path)
 - [x] `delete` removes the file server-side
 - [x] `delete` removes an empty directory server-side
 - [x] `delete` removes a non-empty directory tree recursively and leaves unrelated siblings byte-identical
@@ -143,7 +144,16 @@ cannot see the process boundary.
 - [x] ACP malformed line: `-32700` (id null) + one ingress, server keeps serving
 - [x] ACP `session/prompt`: runs non-session tools with `{prompt, sessionId, model}`, never calls the `PROMPT_EXCLUDED_TOOLS` session tools, and audits `yaet_profiles` as a full 3-line chain
 
-## 7. Cross-cutting invariants (must hold for every suite)
+## 7. Custom command launching (`test/integration/ops/`)
+
+A "custom command" profile (e.g. launching RealVNC) is executed by
+`createCustomProcessOps`: the program is validated, then spawned through a
+shell. These cases exercise the real spawn, not a mock.
+
+- [x] A custom command runs, its filesystem side effect lands, and its stdout reaches the log
+- [x] A command whose program does not exist is refused before spawning
+
+## 8. Cross-cutting invariants (must hold for every suite)
 
 - [x] The test container mounts the repo read-only: `touch /src/x` → `Read-only file system`
 - [x] `YAET_HOME=/tmp/yaet` and `/tmp` is tmpfs — the real `~/.yaet` is unreachable (`mtime` unchanged after a full run)

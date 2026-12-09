@@ -442,6 +442,18 @@ function runSuite(makeAdapter) {
       assert.ok(fs.existsSync(path.join(a.serverBase, 'dir2', 'b.txt')));
     });
 
+    if (a.name === 'ftp') {
+      it('renames a directory server-side', async () => {
+        await a.ops.mkdir(`${a.remoteBase}/dir-ren-src`);
+        assert.ok(fs.statSync(path.join(a.serverBase, 'dir-ren-src')).isDirectory());
+
+        await a.ops.rename(`${a.remoteBase}/dir-ren-src`, `${a.remoteBase}/dir-ren-dst`);
+
+        assert.ok(fs.statSync(path.join(a.serverBase, 'dir-ren-dst')).isDirectory());
+        assert.ok(!fs.existsSync(path.join(a.serverBase, 'dir-ren-src')));
+      });
+    }
+
     it('delete removes the file server-side', async () => {
       await a.ops.write(`${a.remoteBase}/gone.txt`, 'x');
       await a.ops.delete(`${a.remoteBase}/gone.txt`);

@@ -25,7 +25,8 @@
     "plugin": "./frontend/telnet.plugin.ts"
   },
   "secretTypes": [
-    "LOGIN_PASSWORD"
+    "LOGIN_PASSWORD",
+    "PASSWORD_ONLY"
   ],
   "supportedAuthTypes": [
     "N/A",

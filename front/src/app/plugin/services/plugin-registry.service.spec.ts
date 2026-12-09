@@ -91,6 +91,35 @@ describe('PluginRegistryService', () => {
     });
   });
 
+  it('re-registering a bundled plugin from the manifest keeps the sessionFactory', () => {
+    // PluginLoaderService re-adds every bundled plugin on each reload with only
+    // the merged-manifest fields. The plugin's own register() had attached the
+    // session factory and form bindings, and replacing the entry dropped them —
+    // then an SCP profile opened as a generic PluginSession with no connection
+    // data ("connect: Invalid username").
+    registry.registerBundledPlugin({
+      id: 'scp', name: 'scp', category: ProfileCategory.FILE_EXPLORER,
+      profileType: 'SCP_FILE_EXPLORER', profileFormElement: '',
+      ipcChannels: {send: [], invoke: ['session.fe.scp.register'], on: []},
+    });
+    const first = registry.getBundledPlugin('SCP_FILE_EXPLORER')!;
+    const sessionFactory = jasmine.createSpy('sessionFactory');
+    first.sessionFactory = sessionFactory;
+    first.formControlName = 'remoteTerminalProfileForm';
+    first.profileField = 'SSH_TERMINAL';
+
+    registry.registerBundledPlugin({
+      id: 'scp', name: 'scp', category: ProfileCategory.FILE_EXPLORER,
+      profileType: 'SCP_FILE_EXPLORER', profileFormElement: '',
+      ipcChannels: {send: [], invoke: ['session.fe.scp.register'], on: []},
+    });
+
+    const second = registry.getBundledPlugin('SCP_FILE_EXPLORER')!;
+    expect(second.sessionFactory).toBe(sessionFactory);
+    expect(second.formControlName).toBe('remoteTerminalProfileForm');
+    expect(second.profileField).toBe('SSH_TERMINAL');
+  });
+
   it('getPluginSupportsProxy excludes local/custom only', () => {
     expect(registry.getPluginSupportsProxy('')).toBeFalse();
     expect(registry.getPluginSupportsProxy('LOCAL_TERMINAL')).toBeFalse();

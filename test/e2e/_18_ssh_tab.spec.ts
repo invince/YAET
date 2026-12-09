@@ -57,6 +57,15 @@ function readSshdHostKey(): { keyType: string; base64: string } {
   return {keyType, base64};
 }
 
+/** Run a shell command inside the sshd container (as root) to assert server state. */
+function sshdExec(command: string): string {
+  return execFileSync('docker', ['compose', ...COMPOSE, 'exec', '-T', 'sshd', 'sh', '-c', command], {
+    encoding: 'utf8',
+    cwd: REPO_ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
 /** Everything xterm currently shows, shadow DOM pierced (ViewEncapsulation.ShadowDom). */
 function xtermText(mainWindow: Page): Promise<string> {
   return mainWindow.evaluate(() => {
@@ -225,5 +234,42 @@ test.describe('18. SSH tab against the containerized sshd', () => {
     await waitForXterm(mainWindow, new RegExp(expectedSha));
     await waitForXterm(mainWindow, new RegExp(`(^|\\n)\\s*${bytes.length}\\s*(\\n|$)`));
     await expect(mainWindow.locator('mat-snack-bar-container').filter({hasText: /ERROR/i})).toHaveCount(0);
+  });
+
+  test('vi edits a remote file and writes it back', async ({mainWindow}) => {
+    const app = new AppPage(mainWindow);
+    const marker = `VI-${crypto.randomBytes(6).toString('hex')}`;
+    const target = `/tmp/yaet-e2e-vi-${crypto.randomBytes(4).toString('hex')}.txt`;
+    await connectToSshd(mainWindow, app, 'SshVi');
+
+    await mainWindow.keyboard.type(`vi ${target}`);
+    await mainWindow.keyboard.press('Enter');
+    // vi draws its tilde column / status line once the editor is up; typing
+    // before that would be swallowed by the shell.
+    await waitForXterm(mainWindow, /~|\[New File\]/);
+    await mainWindow.waitForTimeout(400);
+
+    await mainWindow.keyboard.press('i');
+    await mainWindow.waitForTimeout(200);
+    await mainWindow.keyboard.type(marker);
+    await mainWindow.waitForTimeout(200);
+    await mainWindow.keyboard.press('Escape');
+    await mainWindow.waitForTimeout(200);
+    await mainWindow.keyboard.type(':wq');
+    await mainWindow.keyboard.press('Enter');
+    // Back at the shell prompt: the write has completed.
+    await waitForXterm(mainWindow, /[$#]\s*$/m);
+
+    // Assert the file on the server, not the xterm buffer: the marker was also
+    // visible while it was being typed into the vi buffer.
+    await expect.poll(() => {
+      try {
+        return sshdExec(`cat ${target}`);
+      } catch {
+        return '';
+      }
+    }, {timeout: 20000}).toBe(marker);
+
+    sshdExec(`rm -f ${target}`);
   });
 });

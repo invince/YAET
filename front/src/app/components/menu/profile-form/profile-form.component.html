@@ -126,10 +126,10 @@
       @if (form.get('category')?.value == 'CUSTOM') {
       <app-custom-profile-form formControlName="customProfileForm"></app-custom-profile-form>
       } @else if (getPluginFormComponent()) {
-        <app-plugin-form-host [componentType]="getPluginFormComponent()" [formControl]="getPluginFormControl()"></app-plugin-form-host>
+        <app-plugin-form-host [componentType]="getPluginFormComponent()" [componentInputs]="getPluginFormInputs()" [formControl]="getPluginFormControl()"></app-plugin-form-host>
       } @else if (isExternalTerminalPlugin()) {
         <div class="external-plugin-badge">External Plugin</div>
-        <app-remote-terminal-profile-form formControlName="remoteTerminalProfileForm" [type]="getExternalPluginType()">
+        <app-remote-terminal-profile-form formControlName="remoteTerminalProfileForm" [type]="getExternalPluginType()" [supportedSecretType]="getPluginSecretTypes()">
         </app-remote-terminal-profile-form>
       } @else if (getExternalPluginFormElement()) {
         <div class="external-plugin-badge">External Plugin</div>
@@ -139,7 +139,7 @@
           <div style="margin-top:12px">
             <app-auth-form formControlName="externalPluginAuth"
               [supportedAuthTypes]="getExternalPluginAuthTypes()"
-              [secretTypes]="getExternalPluginSecretTypes()"
+              [secretTypes]="getPluginSecretTypes()"
               [hideLogin]="getExternalPluginHideLogin()">
             </app-auth-form>
           </div>

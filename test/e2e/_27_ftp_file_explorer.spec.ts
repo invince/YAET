@@ -4,6 +4,8 @@ import {Page} from '@playwright/test';
 import crypto from 'crypto';
 import {execFileSync} from 'child_process';
 import path from 'path';
+import JSZip from 'jszip';
+import {captureDownloads, capturedDownload, restoreDownloads} from './download-capture';
 
 /**
  * 27. FTP file explorer end-to-end against the containerized proftpd (issue #306, bundled half).
@@ -17,6 +19,8 @@ import path from 'path';
  *
  * The proftpd container is published on 127.0.0.1:2021 (control) + 127.0.0.1:30000-30010
  * (passive data) by test/integration/docker-compose.e2e.yml because Electron runs on the host.
+ * If that passive range is already bound on the host, set YAET_E2E_FTP_PASSIVE_MIN / _MAX
+ * (e.g. 40000 / 40010) for both the compose up and the spec run.
  * Credentials are the harness ones: tester / tester.
  *
  * Gated on YAET_E2E_FILE_CONTAINERS like _17 is gated on its flag: without the
@@ -41,6 +45,36 @@ function seedFtpFile(fileName: string): void {
   execFileSync('docker', ['compose', ...COMPOSE, 'exec', '-T', 'ftp', 'sh', '-c', `echo ${fileName} > /data/ftp/${fileName}`], {
     encoding: 'utf8',
     cwd: REPO_ROOT,
+  });
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Run a shell command inside the proftpd container (as root). */
+function ftpExec(command: string): string {
+  return execFileSync('docker', ['compose', ...COMPOSE, 'exec', '-T', 'ftp', 'sh', '-c', command], {
+    encoding: 'utf8',
+    cwd: REPO_ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+/** Seed a file with exact content into the proftpd chroot (tester's home). */
+function writeFtpFile(fileName: string, content: string): void {
+  const encoded = Buffer.from(content).toString('base64');
+  ftpExec(`echo ${encoded} | base64 -d > ${shellQuote('/data/ftp/' + fileName)}`);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** A file-explorer row whose name cell is exactly `name`. */
+function rowByName(mainWindow: Page, name: string) {
+  return mainWindow.locator('app-file-explorer tr.mat-mdc-row').filter({
+    has: mainWindow.locator('td.name-cell', {hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`)}),
   });
 }
 
@@ -114,5 +148,29 @@ test.describe('27. FTP file explorer against the containerized proftpd', () => {
     const container = await connectToFtpExplorer(mainWindow, app, 'FtpE2E', FTP_PASSWORD);
     await expect.poll(async () => (await container.innerText()).includes(fileName), {timeout: 45000}).toBe(true);
     await expect(mainWindow.locator('mat-snack-bar-container').filter({hasText: /ERROR/i})).toHaveCount(0);
+  });
+
+  test('downloads several selected files as a zip', async ({mainWindow}) => {
+    const app = new AppPage(mainWindow);
+    const marker = crypto.randomBytes(4).toString('hex');
+    const fileA = `e2e-dl-a-${marker}.txt`;
+    const fileB = `e2e-dl-b-${marker}.txt`;
+    writeFtpFile(fileA, 'alpha');
+    writeFtpFile(fileB, 'beta');
+
+    await connectToFtpExplorer(mainWindow, app, 'FtpDlE2E', FTP_PASSWORD);
+    await captureDownloads(mainWindow);
+
+    await rowByName(mainWindow, fileA).click();
+    await rowByName(mainWindow, fileB).click({modifiers: ['Control']});
+    await mainWindow.locator('app-file-explorer button[title="Download Selected"]').click();
+
+    await expect.poll(async () => (await capturedDownload(mainWindow, 0))?.name, {timeout: 20000}).toBe('download.zip');
+    const zipped = await capturedDownload(mainWindow, 0);
+    const zip = await JSZip.loadAsync(Buffer.from(zipped!.bytes));
+    expect(await zip.file(fileA)!.async('string')).toBe('alpha');
+    expect(await zip.file(fileB)!.async('string')).toBe('beta');
+
+    await restoreDownloads(mainWindow);
   });
 });

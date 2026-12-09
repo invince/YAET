@@ -16,10 +16,16 @@ services:
       - "127.0.0.1:2222:22"
 
   ftp:
+    environment:
+      # Keep the server's advertised passive range and the published host
+      # range identical. Override both when the default range is taken
+      # (e.g. YAET_E2E_FTP_PASSIVE_MIN=40000 YAET_E2E_FTP_PASSIVE_MAX=40010).
+      - YAET_IT_FTP_PASSIVE_MIN=${YAET_E2E_FTP_PASSIVE_MIN:-30000}
+      - YAET_IT_FTP_PASSIVE_MAX=${YAET_E2E_FTP_PASSIVE_MAX:-30010}
     ports:
       - "127.0.0.1:2021:21"
-      # proftpd PassivePorts 30000-30010 — without this the data channel never opens
-      - "127.0.0.1:30000-30010:30000-30010"
+      # proftpd passive data range — without this the data channel never opens
+      - "127.0.0.1:${YAET_E2E_FTP_PASSIVE_MIN:-30000}-${YAET_E2E_FTP_PASSIVE_MAX:-30010}:${YAET_E2E_FTP_PASSIVE_MIN:-30000}-${YAET_E2E_FTP_PASSIVE_MAX:-30010}"
 
   samba:
     ports:

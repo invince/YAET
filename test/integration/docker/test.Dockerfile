@@ -37,4 +37,5 @@ CMD ["node", "--test", "--test-reporter=spec", \
      "test/integration/vnc/vnc.desktop.integration.spec.js", \
      "test/integration/rdp/rdp.proxy.integration.spec.js", \
      "test/integration/cloud/cloudSync.integration.spec.js", \
+     "test/integration/ops/customCommand.integration.spec.js", \
      "test/integration/protocol/agentStdio.integration.spec.js"]

@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy} from '@angular/core';
+import {Component, ChangeDetectionStrategy, Input} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {FormControl, ReactiveFormsModule, Validators} from '@angular/forms';
@@ -19,6 +19,8 @@ interface RequiredModel {
   template: '',
 })
 class RequiredPluginFormComponent extends ProfileFormBase<RequiredModel> {
+  @Input() marker = '';
+
   protected override readonly bridge = new FormModelBridge<RequiredModel>([
     {form: 'host', validators: [Validators.required], defaultValue: () => ''},
   ]);
@@ -32,10 +34,11 @@ class RequiredPluginFormComponent extends ProfileFormBase<RequiredModel> {
   standalone: true,
   imports: [ReactiveFormsModule, PluginFormHostComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
-  template: `<app-plugin-form-host [componentType]="type" [formControl]="control"></app-plugin-form-host>`,
+  template: `<app-plugin-form-host [componentType]="type" [componentInputs]="inputs" [formControl]="control"></app-plugin-form-host>`,
 })
 class HostComponent {
   type = RequiredPluginFormComponent;
+  inputs: Record<string, unknown> = {};
   control = new FormControl<RequiredModel | null>({host: ''});
 }
 
@@ -68,5 +71,23 @@ describe('PluginFormHostComponent', () => {
 
     inner.form.get('host')?.setValue('');
     expect(control.dirty).toBeFalse();
+  });
+
+  it('forwards component inputs to the created plugin form', async () => {
+    fixture.componentInstance.inputs = {marker: 'telnet'};
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const inner = fixture.debugElement.query(By.directive(RequiredPluginFormComponent)).componentInstance as RequiredPluginFormComponent;
+    expect(inner.marker).toBe('telnet');
+  });
+
+  it('ignores inputs the created plugin form does not declare', async () => {
+    fixture.componentInstance.inputs = {notAnInput: 'x'};
+    expect(() => fixture.detectChanges()).not.toThrow();
+    await fixture.whenStable();
+
+    const inner = fixture.debugElement.query(By.directive(RequiredPluginFormComponent)).componentInstance as RequiredPluginFormComponent;
+    expect((inner as unknown as Record<string, unknown>)['notAnInput']).toBeUndefined();
   });
 });

@@ -21,7 +21,7 @@ export function register(registry: PluginRegistryService, _injector: Injector) {
       defaultPort: 23,
       icon: 'terminal',
       enabled: true,
-      secretTypes: ['LOGIN_PASSWORD'],
+      secretTypes: ['LOGIN_PASSWORD', 'PASSWORD_ONLY'],
       supportedAuthTypes: ['N/A', 'login', 'secret'],
     },
     profileFormComponent: RemoteTerminalProfileFormComponent,

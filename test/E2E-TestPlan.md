@@ -36,7 +36,9 @@ run on `master-2027` (`03337a1`): **170 passed · 1 flaky · 2 skipped · 0 fail
 | `_15_profile_form_refactor.spec.ts` | 3 | Profile form after the refactor (fields, validation) |
 | `_16_plugin_terminal.spec.ts` | 1 | External plugin terminal tab and its error surface |
 | `_17_remote_desktop.spec.ts` | 2 | VNC via x11vnc and RDP via xrdp — **needs containers, gated** (see §2) |
-| `_18_ssh_tab.spec.ts` | 2 | SSH tab against real sshd: prompt renders, random marker round-trips, 4–8 KiB paste is byte-identical — **needs container, gated** (see §2) |
+| `_18_ssh_tab.spec.ts` | 3 | SSH tab against real sshd: prompt renders, random marker round-trips, 4–8 KiB paste is byte-identical, vi edits a remote file — **needs container, gated** (see §2) |
+| `_31_custom_command.spec.ts` | 1 | Custom command profile: the configured command really launches, with `$login`/`$password` substituted (verified by a marker file) |
+| `_32_plugin_manager.spec.ts` | 4 | Plugin manager: disabled (red, no green check), enable toast with the real name, On demand stays after reload, Running on first use, idle reap back to On demand |
 
 ## 2. Gating rule: anything that needs a real server
 
@@ -114,8 +116,8 @@ Each spec skips cleanly when its gate is unset, so a bare checkout stays green.
 | `_23_spice_plugin.spec.ts` | — (`test.fixme`) | blocked: the external-plugin session frame renders nothing at all (blank tab) |
 | `_24_telnet_tab.spec.ts` | `YAET_E2E_TELNET_CONTAINER=1` | telnet login + shell, refused port shows an error |
 | `_25_sftp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SFTP real listing + failed-listing path |
-| `_26_scp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SCP listing + failed-listing path |
-| `_27_ftp_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | FTP listing (passive range published on loopback) |
+| `_26_scp_file_explorer.spec.ts` | `YAET_E2E_SSH_CONTAINER=1` | SCP listing, failed listing, navigate, single/multi download, folder+file create/rename/delete, in-app edit save, drag-drop upload, open-to-temp re-upload |
+| `_27_ftp_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | FTP listing and multi-file download as a zip (passive range published on loopback; override with `YAET_E2E_FTP_PASSIVE_MIN/MAX` if taken) |
 | `_28_samba_file_explorer.spec.ts` | `YAET_E2E_FILE_CONTAINERS=1` | lists the seeded file over the containerized Samba (client is `@winlinux/smb2`: SMB 2/3 + NTLMv2) |
 | `_29_serial_terminal.spec.ts` | `YAET_E2E_SERIAL=1` | **`fixme`**: pty master marker never reaches xterm |
 | `_30_winrm_terminal.spec.ts` | — | negative only: no WinRM server on a Linux dev box; failure must be visible |
