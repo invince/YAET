@@ -121,6 +121,9 @@
     "PLUGIN_STATUS_RUNNING": "运行中",
     "PLUGIN_STATUS_LAZY": "按需加载",
     "PLUGIN_LAZY_HINT": "后端尚未启动：首次使用时才会拉起子进程，空闲一段时间后会自动停止。这是正常状态，并非错误。",
+    "PLUGIN_STATUS_DISABLED": "已禁用",
+    "PLUGIN_DISABLED_HINT": "该插件已禁用：后端不会启动，也不会出现在新建连接的插件类型里。点 Enable 才会信任并加载它。",
+    "PLUGIN_RUNNING_HINT": "后端正在运行。空闲一段时间后会自动停止，下次使用时再拉起。",
     "PLUGIN_ENABLED_TRUST": "{name} 已启用 —— 其后端现在拥有与应用相同的权限。"
   },
   "LANGUAGES": {

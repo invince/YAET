@@ -121,6 +121,9 @@
     "PLUGIN_STATUS_RUNNING": "En cours",
     "PLUGIN_STATUS_LAZY": "À la demande",
     "PLUGIN_LAZY_HINT": "Le backend n’est pas encore démarré : il est lancé dans son propre processus au premier usage, puis arrêté après une période d’inactivité. C’est normal, pas une erreur.",
+    "PLUGIN_STATUS_DISABLED": "Désactivé",
+    "PLUGIN_DISABLED_HINT": "Cette extension est désactivée : son backend ne démarre jamais et elle n’apparaît pas comme type de profil. Cliquez sur Activer pour lui faire confiance et le charger.",
+    "PLUGIN_RUNNING_HINT": "Le backend est en cours d’exécution. Il est arrêté après une période d’inactivité puis relancé à l’usage suivant.",
     "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {

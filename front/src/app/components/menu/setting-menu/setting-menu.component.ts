@@ -484,6 +484,40 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   }
 
   /**
+   * Three-state view of a plugin, because "loaded" alone lied (a disabled plugin
+   * used to draw a green check): disabled → red, enabled but not forked yet →
+   * amber, backend running → green.
+   */
+  pluginState(plugin: any): 'disabled' | 'lazy' | 'running' {
+    if (plugin && plugin.enabled === false) return 'disabled';
+    return plugin && plugin.loaded ? 'running' : 'lazy';
+  }
+
+  pluginStateLabel(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'SETTINGS.PLUGIN_STATUS_DISABLED';
+      case 'running': return 'SETTINGS.PLUGIN_STATUS_RUNNING';
+      default: return 'SETTINGS.PLUGIN_STATUS_LAZY';
+    }
+  }
+
+  pluginStateHint(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'SETTINGS.PLUGIN_DISABLED_HINT';
+      case 'running': return 'SETTINGS.PLUGIN_RUNNING_HINT';
+      default: return 'SETTINGS.PLUGIN_LAZY_HINT';
+    }
+  }
+
+  pluginStateIcon(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'block';
+      case 'running': return 'check_circle';
+      default: return 'hourglass_empty';
+    }
+  }
+
+  /**
    * Enable or disable an external plugin, then hot-reload so it takes effect
    * immediately. Bundled plugins cannot be toggled here.
    */

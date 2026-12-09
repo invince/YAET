@@ -121,6 +121,9 @@
     "PLUGIN_STATUS_RUNNING": "Running",
     "PLUGIN_STATUS_LAZY": "On demand",
     "PLUGIN_LAZY_HINT": "Backend not started yet. It is forked only on first use and stopped again after being idle for a while — normal, not an error.",
+    "PLUGIN_STATUS_DISABLED": "Disabled",
+    "PLUGIN_DISABLED_HINT": "This plugin is disabled: its backend never starts and it cannot be used as a profile type. Press Enable to trust and load it.",
+    "PLUGIN_RUNNING_HINT": "Backend is running. It is stopped again after being idle for a while and re-started on the next use.",
     "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {

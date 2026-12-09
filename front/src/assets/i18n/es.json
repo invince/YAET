@@ -121,6 +121,9 @@
     "PLUGIN_STATUS_RUNNING": "En ejecución",
     "PLUGIN_STATUS_LAZY": "Bajo demanda",
     "PLUGIN_LAZY_HINT": "El backend aún no se ha iniciado. Se lanza en su propio proceso solo al primer uso y se detiene tras un periodo de inactividad; es normal, no es un error.",
+    "PLUGIN_STATUS_DISABLED": "Desactivado",
+    "PLUGIN_DISABLED_HINT": "Este plugin está desactivado: su backend nunca se inicia y no aparece como tipo de perfil. Pulsa Activar para confiar en él y cargarlo.",
+    "PLUGIN_RUNNING_HINT": "El backend está en ejecución. Se detiene tras un periodo de inactividad y se relanza en el siguiente uso.",
     "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
