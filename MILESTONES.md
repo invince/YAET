@@ -17,7 +17,7 @@ repeat it.
 | v5 | First AI security review | 2026-05 |
 | v6 | Plugins, Phase 1 | 2026-05 |
 | v7 | Plugins, Phase 2 + MCP/ACP protocol surface | 2026-06 → 2026-12 |
-| v8 | Backend re-architecture + real integration tests | 2026-12 → |
+| v8 | Backend re-architecture, plugin isolation, real integration tests | 2026-12 |
 
 ---
 
@@ -142,22 +142,31 @@ grown its own permission logic. That is exactly what v8 re-architected.
 
 ## v8 · Backend re-architecture + real integration tests
 
-`8.0.0` (2026-12-03) → current
+`8.0.0` (2026-12-03) → `8.1.0` (2026-12-09)
 
 **The <u>agent execution path</u> becomes first-class: <u>auditable</u>, <u>interruptible</u>,
-<u>rate-limited</u>.**
+<u>rate-limited</u> — and <u>every plugin backend is its own process</u>.**
 
 - 8.0.0: a packaged **<u>`--acp` entry point</u>** (equal to `--mcp`, real Node
   re-exec); **<u>bounded output capture</u>** plus disk spill and `exec_read` paging
   (200 MB of output no longer kills the server); Angular 22; **<u>tunnel tools
   removed from MCP/ACP</u>** so an agent cannot open a public port on its own.
-- Unreleased, **<u>one execution lifecycle</u>**: `runtime/execution/` is the only
+- 8.1.0, **<u>one execution lifecycle</u>**: `runtime/execution/` is the only
   entry — **<u>policy → approval → audit</u>** as `ingress → decision → result`,
   **<u>one approval queue</u>**, **<u>fail-closed</u>** when no UI is attached, the
   queue is full, or the request times out; policy and audit are no longer
   written per adapter.
-- External plugin backends run **<u>out of process</u>**, on a frozen context rather
-  than a copy of the host.
+- 8.1.0, **<u>plugin isolation</u>**: every bundled backend — terminal, file
+  explorer, remote desktop — runs **<u>out of process</u>** on a frozen context,
+  **<u>starts on first need</u>** (zero children after boot, one child per
+  plugin, concurrent needs share one fork), **<u>is reaped when fully idle</u>**
+  and forked again on the next need with no state replayed. There is no in-process
+  fallback left to fall back to.
+- 8.1.0, **<u>the cost is measured, not guessed</u>**: a startup baseline check
+  asserts every declared channel is really registered by the child,
+  `bench:plugin-runtime` gates throughput/frame/reconnect against a committed
+  baseline, and the docs carry the RSS/PSS numbers for 0, 10 and reaped children
+  (≈245 MB PSS resident, 0 after reap).
 - Integration tests moved to **<u>real protocols in real containers</u>**:
   **<u>real sshd / VNC / RDP / Telnet under Docker</u>**
   (`test/integration/docker-compose.*`), file-tree copy/move/delete and SFTP over
@@ -165,7 +174,10 @@ grown its own permission logic. That is exactly what v8 re-architected.
 
 Cost: BREAKING — the agent surface no longer accepts manually supplied
 credentials (`ssh_execute` and friends take `profileId` / `profileName` only),
-so an external MCP client must be pointed at a profile.
+so an external MCP client must be pointed at a profile. Isolation is paid for in
+memory and start-up: a plugin call crosses a process boundary (~4.6 ms per MiB
+of terminal output, +0.3 ms per frame, ~60–80 ms cold fork) and the bundled set
+is ≈245 MB PSS while running — which is why idle reaping exists.
 
 ---
 
