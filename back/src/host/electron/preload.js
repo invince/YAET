@@ -166,8 +166,18 @@ const ALLOWED_ON_CHANNELS = [...CORE_ON_CHANNELS, ...pluginIpc.on];
 
 // ── Context Bridge ──────────────────────────────────────────────────────────
 
+// The local API port is injected by the main process (`additionalArguments`), so a
+// second instance / an e2e run can use a port that is actually free.
+const API_PORT = (() => {
+  const arg = process.argv.find((a) => String(a).startsWith('--yaet-api-port='));
+  const port = arg ? Number(String(arg).split('=')[1]) : NaN;
+  return Number.isFinite(port) && port > 0 ? port : 13012;
+})();
+
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
+  apiPort: API_PORT,
+  apiBaseUrl: `http://localhost:${API_PORT}/api`,
   send(channel, data) {
     if (ALLOWED_SEND_CHANNELS.includes(channel)) {
       ipcRenderer.send(channel, data);

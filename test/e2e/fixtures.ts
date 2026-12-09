@@ -2,6 +2,25 @@ import { test as base, _electron as electron, ElectronApplication, Page } from '
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
+import net from 'net';
+
+/**
+ * The app binds 127.0.0.1:13012 by default. A copy of YAET that is already
+ * running (the developer's own window) owns that port, and a spec-run app that
+ * cannot bind silently talks to it — every request then fails with 403 because
+ * the token is per-launch. Pick a free port per launch instead.
+ */
+async function freePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = (srv.address() as net.AddressInfo).port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 export type E2EFixtures = {
   electronApp: ElectronApplication;
@@ -39,6 +58,10 @@ export const test = base.extend<E2EFixtures>({
       ? 'electronMain.e2e-pty.js'
       : 'electronMain.e2e.js';
 
+    const apiPort = await freePort();
+    // Specs that talk to the local API directly read this (see _9_security_review).
+    process.env.YAET_E2E_API_PORT = String(apiPort);
+
     const electronApp = await electron.launch({
       args: [
         // test/e2e/ -> repo root is two levels up
@@ -48,6 +71,7 @@ export const test = base.extend<E2EFixtures>({
         ...process.env,
         NODE_ENV: 'e2e',
         YAET_HOME: tempUserData,
+        YAET_API_PORT: String(apiPort),
       },
     });
     await use(electronApp);

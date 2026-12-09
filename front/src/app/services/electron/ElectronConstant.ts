@@ -88,7 +88,11 @@ export const MASTER_KEY_CHANGED = 'masterkey-changed';
 export const CHECK_FOR_UPDATES = 'check-for-updates';
 export const GET_API_TOKEN = 'get-api-token';
 
-export const NODE_EXPRESS_API_ROOT = 'http://localhost:13012/api';
+// The port is injected by the preload (see back/src/host/electron/preload.js):
+// 13012 by default, `YAET_API_PORT` when a second instance or an e2e run needs
+// a free port. Falling back keeps unit tests and storybook happy.
+const API_PORT = (typeof window !== 'undefined' && (window as any).electronAPI?.apiPort) || 13012;
+export const NODE_EXPRESS_API_ROOT = `http://localhost:${API_PORT}/api`;
 
 export const ACP_SEND = 'acp.send';
 export const ACP_FETCH_MODELS = 'acp.fetch-models';

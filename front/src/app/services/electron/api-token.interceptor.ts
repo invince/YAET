@@ -1,6 +1,6 @@
 import {HttpEvent, HttpHandlerFn, HttpRequest} from '@angular/common/http';
 import {Observable, Subscription} from 'rxjs';
-import {GET_API_TOKEN} from './ElectronConstant';
+import {GET_API_TOKEN, NODE_EXPRESS_API_ROOT} from './ElectronConstant';
 
 /** Stable code the UI can show instead of an opaque 403. */
 export const API_TOKEN_UNAVAILABLE = 'API_TOKEN_UNAVAILABLE';
@@ -67,7 +67,7 @@ export function resetApiTokenCache(): void {
 }
 
 export function apiTokenInterceptor(req: HttpRequest<unknown>, next: HttpHandlerFn): Observable<HttpEvent<unknown>> {
-  if (!req.url.startsWith('http://localhost:13012/api')) {
+  if (!req.url.startsWith(NODE_EXPRESS_API_ROOT)) {
     return next(req);
   }
 

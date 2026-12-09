@@ -1,6 +1,12 @@
 const path = require("path");
 const fs = require("fs");
 
+// e2e (and a second instance for debugging) may move the local API off the
+// default port: a running YAET already owns 13012, and a second app that cannot
+// bind would silently talk to the first one's token (403 everywhere). The
+// renderer gets this value through `additionalArguments` (see preload.js).
+const API_PORT = Number(process.env.YAET_API_PORT) || 13012;
+
 // ── CLI mode: headless commands without Electron GUI ───────────────────
 // Must run before any Electron/GUI requires: Windows --mcp/--acp/--cli never
 // needs them, and a missing optional dep must not block headless entry.
@@ -272,6 +278,8 @@ app.on('ready', () => {
       enableRemoteModule: false,
       enableBlinkFeatures: 'Accelerated2dCanvas',
       preload: path.join(__dirname, 'preload.js'),
+      // The renderer builds the /api URLs itself, so it has to know the port.
+      additionalArguments: [`--yaet-api-port=${API_PORT}`],
     },
   });
 
@@ -519,7 +527,9 @@ function initHandlerBeforeSettingLoad() {
   // succession; the predecessor's socket may still be draining. Without a
   // retry the new app would run serverless while the dying predecessor
   // still answers with its own per-launch token (flaky 403s).
-  const API_PORT = 13012;
+  // e2e (and a second instance for debugging) may move the local API off the
+  // default port: a running YAET already owns 13012, and a second app that
+  // cannot bind would silently talk to the first one's token (403 everywhere).
   const API_HOST = '127.0.0.1';
   function listenApi(attempt = 1) {
     apiServer = expressApp.listen(API_PORT, API_HOST, () => log.info(`API listening on ${API_HOST}:${API_PORT}`));

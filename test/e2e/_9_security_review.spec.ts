@@ -235,7 +235,7 @@ test.describe('9.5 P0-S1 — Express /api requires a valid per-launch token', ()
     const token = await getToken(mainWindow);
     if (!token) { test.skip(); return; }
 
-    const status = await httpGetReady('http://127.0.0.1:13012/api/health', {});
+    const status = await httpGetReady(`http://127.0.0.1:${process.env.YAET_E2E_API_PORT || 13012}/api/health`, {});
     expect(status).toBe(403);
   });
 
@@ -243,7 +243,7 @@ test.describe('9.5 P0-S1 — Express /api requires a valid per-launch token', ()
     const token = await getToken(mainWindow);
     if (!token) { test.skip(); return; }
 
-    const status = await httpGetReady('http://127.0.0.1:13012/api/health', {
+    const status = await httpGetReady(`http://127.0.0.1:${process.env.YAET_E2E_API_PORT || 13012}/api/health`, {
       'x-api-token': 'definitely-wrong-token',
     });
     expect(status).toBe(403);
@@ -258,7 +258,7 @@ test.describe('9.5 P0-S1 — Express /api requires a valid per-launch token', ()
     // (transient 403), until this instance's server binds.
     let status = -1;
     for (let i = 0; i < 40; i++) {
-      status = await httpGet('http://127.0.0.1:13012/api/health', {
+      status = await httpGet(`http://127.0.0.1:${process.env.YAET_E2E_API_PORT || 13012}/api/health`, {
         'x-api-token': token,
       }).catch(() => -1);
       if (status === 200) break;
