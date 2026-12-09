@@ -51,7 +51,10 @@
             </button>
         }
         @if (!isEditingPath) {<div class="path-breadcrumb" (click)="enablePathEdit()" title="Click to edit path">{{
-            path }}</div>}
+            path }}</div>
+        <button mat-icon-button class="copy-path-button" (click)="copyCurrentPath()" title="Copy current path">
+            <mat-icon>content_copy</mat-icon>
+        </button>}
 
         @if (isEditingPath) {<div class="path-input-container">
             <button mat-icon-button class="favorite-button" (click)="toggleFavorite()"

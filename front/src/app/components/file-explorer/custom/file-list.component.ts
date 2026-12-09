@@ -273,6 +273,31 @@ export class FileListComponent implements OnInit, OnDestroy {
         return textFilesWithoutExt.some(name => lowerName === name || lowerName.endsWith('/' + name));
     }
 
+    /**
+     * Put the path the panel is showing on the clipboard (#322). Copies `path`,
+     * never `editPath`: while the breadcrumb is being edited the user is typing a
+     * path they have not committed yet.
+     */
+    async copyCurrentPath(): Promise<void> {
+        const path = this.path;
+        try {
+            await navigator.clipboard.writeText(path);
+        } catch {
+            // Older/denied clipboard: fall back to the textarea trick so the button
+            // still does something useful instead of failing silently.
+            const area = document.createElement('textarea');
+            area.value = path;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand('copy');
+            document.body.removeChild(area);
+        }
+        this.notification.success('Path copied');
+    }
+
     navigateUp() {
         if (this.path === '/') return;
         const parts = this.path.split('/').filter(p => p);

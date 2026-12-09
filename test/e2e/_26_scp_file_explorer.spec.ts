@@ -151,6 +151,36 @@ test.describe('26. SCP file explorer against the containerized sshd', () => {
     await expect(mainWindow.locator('mat-snack-bar-container').filter({hasText: /ERROR/i})).toHaveCount(0);
   });
 
+  test('copies the current path to the system clipboard', async ({mainWindow, electronApp}) => {
+    const app = new AppPage(mainWindow);
+    const container = await connectToSshdExplorer(mainWindow, app, 'Scp2E2E', SSH_PASSWORD);
+    await expect(container).toBeVisible({timeout: 25000});
+    await navigateToPath(mainWindow, SCP_PATH);
+
+    const breadcrumb = mainWindow.locator('app-file-explorer .path-breadcrumb');
+    await expect(breadcrumb).toHaveText(SCP_PATH);
+
+    // A real subdirectory on the server, so the copied path is provably different
+    // from the home directory the explorer opened with.
+    const subDir = `${SCP_PATH}/e2e-copypath-${crypto.randomBytes(4).toString('hex')}`;
+    execFileSync('docker', ['compose', ...COMPOSE, 'exec', '-T', 'sshd', 'sh', '-c', `mkdir -p ${subDir}`], {
+      encoding: 'utf8',
+      cwd: REPO_ROOT,
+    });
+    await navigateToPath(mainWindow, subDir);
+    await expect(breadcrumb).toHaveText(subDir);
+
+    await mainWindow.locator('app-file-explorer .copy-path-button').click();
+
+    // The click handler awaits the clipboard write, so poll instead of racing it.
+    await expect.poll(
+      async () => (await electronApp.evaluate(({clipboard}) => clipboard.readText())).trim(),
+      {timeout: 10000},
+    ).toBe(subDir);
+    // and the clipboard must agree with what the panel shows
+    expect(subDir).toBe((await breadcrumb.innerText()).trim());
+  });
+
   test('a wrong password fails the listing instead of showing files', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
 

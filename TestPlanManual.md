@@ -85,7 +85,7 @@
 - [x] Delete folder containing files *(automated: test/integration/files/)*
 - [ ] Double-click open file → downloaded to temp → opened in native app
   - [ ] Saving the file triggers re-upload to server
-- [ ] Copy current path
+- [x] Copy current path *(automated: test/e2e/_25_sftp_file_explorer.spec.ts, test/e2e/_26_scp_file_explorer.spec.ts)*
 - [ ] Detail view toggle
 - [x] Proxy support *(automated: test/integration/files/)*
 <img width="3317" height="1345" alt="image" src="https://github.com/user-attachments/assets/c2f160e3-04d3-4fb7-845b-1750add53d14" />
