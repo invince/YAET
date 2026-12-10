@@ -4,7 +4,8 @@
  */
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { createSshPool, runWithPool, poolKey } = require('./sshPool');
+const crypto = require('node:crypto');
+const { createSshPool, runWithPool, poolKey, configFingerprint, authFingerprint } = require('./sshPool');
 const { runSshCommand } = require('../exec/execShared');
 
 const CONFIG = {
@@ -129,6 +130,31 @@ describe('SSH connection pool', () => {
       poolKey({ ...CONFIG, privateKey: 'key-one' }),
       poolKey({ ...CONFIG, privateKey: 'key-two' }),
     );
+    assert.notEqual(
+      poolKey({ ...CONFIG, passphrase: 'one' }),
+      poolKey({ ...CONFIG, passphrase: 'two' }),
+    );
+    assert.notEqual(
+      poolKey({ ...CONFIG, jumper: { ...CONFIG, password: 'one' } }),
+      poolKey({ ...CONFIG, jumper: { ...CONFIG, password: 'two' } }),
+    );
+  });
+
+  it('identifies credentials by an opaque in-process id, never a SHA-256 digest', () => {
+    const secret = 'correct horse battery staple';
+    const id = authFingerprint(secret);
+
+    assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      'the fingerprint must be a random UUID');
+    assert.notEqual(id, crypto.createHash('sha256').update(secret).digest('hex'),
+      'the fingerprint must not be the bare SHA-256 of the secret');
+    assert.equal(authFingerprint(secret), id, 'the same secret keeps its id within the process');
+    assert.notEqual(authFingerprint(`${secret}!`), id, 'different secrets must not collide');
+    assert.equal(authFingerprint(''), null);
+
+    const fingerprint = configFingerprint({ ...CONFIG, password: secret });
+    assert.ok(!fingerprint.includes(crypto.createHash('sha256').update(secret).digest('hex')),
+      'the pool key must not embed a digest of the password');
   });
 
   it('can be disabled for debugging and closes one-shot sessions', async () => {

@@ -7,9 +7,10 @@
  * SSH channel via execOnLiveSession(), and reuses it for a short idle window.
  *
  * Safety:
- * - The pool key includes a hash of the resolved credentials, jumper/proxy
- *   config and the known_hosts file stamp, so rotating any of them creates a
- *   new entry instead of silently reusing the old connection.
+ * - The pool key includes an opaque in-process id for each resolved credential
+ *   (never a digest of the secret itself), the jumper/proxy config and the
+ *   known_hosts file stamp, so rotating any of them creates a new entry
+ *   instead of silently reusing the old connection.
  * - A failed command invalidates the entry and retries once on a fresh
  *   connection, unless the failure is a host-key or sudo-password contract
  *   error (retrying those would just repeat the same answer).
@@ -28,6 +29,8 @@ function envPositiveInt(name, fallback) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
+// Non-secret pool-key digest (host/port/known_hosts stamp/opaque auth ids).
+// Credential values never reach it: authFingerprint() only returns ids.
 function stableHash(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
@@ -42,8 +45,21 @@ function knownHostsStamp() {
   }
 }
 
+// Secret value -> opaque id, this process only. The pool needs an identity for
+// a credential, not a digest of it: an unsalted SHA-256 of a password is a
+// dictionary lookup away from the plaintext. Ids are random UUIDs and never
+// leave memory (the pool is rebuilt on restart, so cross-process stability is
+// not needed).
+const authIds = new Map();
+
 function authFingerprint(value) {
-  return value ? stableHash(value) : null;
+  if (!value) return null;
+  let id = authIds.get(value);
+  if (!id) {
+    id = crypto.randomUUID();
+    authIds.set(value, id);
+  }
+  return id;
 }
 
 function configFingerprint(config) {
@@ -294,6 +310,7 @@ module.exports = {
   runWithPool,
   poolKey,
   configFingerprint,
+  authFingerprint,
   supportsReuse,
   isRetryable,
 };

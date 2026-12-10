@@ -11,6 +11,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--mcp` on Linux and macOS ignored `~/.yaet/policy.json`.** `electronMain.js`
+  intercepted `--mcp` and started its own MCP server (`new MCPServer` +
+  `registerAll`) instead of going through `adapter/cli` → `adapter/mcp/index`,
+  which is where the policy store is loaded and the plugin connectors are
+  bootstrapped. The two copies drifted after the v8 policy work landed in one of
+  them, so the shipped binary enforced only the builtin rule table on the MCP
+  surface while the GUI and ACP honoured the file: a `deny` rule written in
+  `policy.json` was silently a no-op for any agent talking MCP — the surface with
+  the highest privilege and nobody watching. Windows was unaffected (it re-execs
+  the CLI) and `--acp` already used the CLI entry. The inline block is gone;
+  `--mcp` now delegates like every other entry, so `ask` also fails closed with
+  `APPROVAL_DENIED` / `via: headless` there instead of running, and
+  `headless: "allow"` without `acknowledgeRisk` now refuses to start instead of
+  leaving the whole surface unpoliced. A spec
+  (`electronMain.headless.spec.js`) fails if a second `new MCPServer` appears
+  anywhere but `adapter/mcp/index.js`.
+
+### Security
+
+- **RDP certificates are now pinned (trust-on-first-use).** The proxy still runs
+  with `rejectUnauthorized: false` — RDP hosts present self-signed certificates
+  and `maxVersion: 'TLSv1.2'` is already there for the key-usage problem, so
+  strict chain validation would break every existing connection — but the leaf
+  certificate is now pinned per `host:port` in `rdp_known_hosts.json` (app config
+  dir, tmp+rename, mode 0600, corrupt file degrades to "nothing pinned"). First
+  connection records the fingerprint and continues; a pinned host presenting a
+  different certificate is refused with `RDP_CERT_CHANGED` carrying both
+  fingerprints; `trustRdpCertificate()` re-pins deliberately.
+- **The SSH connection pool no longer hashes passwords.** `authFingerprint()`
+  used an unsalted SHA-256 of the password / private key / passphrase as a pool
+  key. The pool never needed a digest of the secret, only an identity for it, so
+  it now returns a random UUID cached per distinct secret value for the process
+  lifetime. No credential reaches `createHash`/`createHmac` any more; the pool
+  key is still a digest, but only over non-secret material.
+- **Removed two dead CodeQL suppression comments** (`cloud.js`,
+  `connectors/local.js`). GitHub code scanning ignores `codeql[…]`/`lgtm[…]`
+  markers, so the comments claimed a suppression that was not happening while the
+  alert stayed open. They are replaced with a note describing what the code
+  actually does (the `v2:` AES-256-GCM envelope, key wrapped with
+  PBKDF2-HMAC-SHA256) and that a reappearing alert must be dismissed with a
+  reason.
+
 ### Added
 
 - **Stable and beta update channels.** Settings now offers an update channel:
