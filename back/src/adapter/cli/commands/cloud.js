@@ -51,11 +51,12 @@ function encryptJson(obj, key) {
   // Not a password hash: `obj` is *encrypted* (reversible by design — the git
   // credential must be replayable to authenticate), and `key` is the YAET
   // master key from the OS keyring / 0600 file, not a user password.
-  // cipherFormat writes the versioned `v1:` envelope; unprefixed legacy data
-  // still decrypts (see runtime/services/cipherFormat.js).
-  // The suppression must sit directly above the call (CodeQL only honours the
-  // comment on the reported line or the line immediately before it).
-  // codeql[js/insufficient-password-hash] lgtm[js/insufficient-password-hash]
+  // cipherFormat writes the versioned `v2:` envelope (AES-256-GCM, data key
+  // wrapped with PBKDF2-HMAC-SHA256); legacy v0/v1 data still decrypts (see
+  // runtime/services/cipherFormat.js). No inline suppression: GitHub code
+  // scanning ignores `codeql[...]`/`lgtm[...]` markers (verified against the
+  // CodeQL CLI), so a reappearing alert must be dismissed in the UI with a
+  // reason.
   return encryptString(JSON.stringify(stampSchemaVersion(obj)), key);
 }
 

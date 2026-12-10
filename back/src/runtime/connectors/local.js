@@ -165,9 +165,9 @@ class LocalTerminalSession extends TerminalRuntimeApi {
       // ACP exec, i.e. the user's own agent). Nothing here can sanitise the
       // argument without breaking the feature — the trust boundary is the
       // MCP/ACP client, which already has full shell access to this machine.
-      // Suppression sits directly above the call (CodeQL only honours the
-      // comment on the reported line or the line immediately before it).
-      // codeql[js/command-line-injection] lgtm[js/command-line-injection]
+      // No inline suppression: GitHub code scanning ignores
+      // `codeql[...]`/`lgtm[...]` markers, so an alert here would have to be
+      // dismissed in the UI with a reason.
       const child = exec(command, {
         ...shell,
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
