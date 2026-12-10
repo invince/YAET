@@ -42,6 +42,13 @@ RUN apt-get update \
 
 ENV NODE_PATH=/deps/node_modules
 
+# `NODE_PATH` is a CommonJS-only mechanism: `plugins/samba-file-explorer/backend/
+# samba.js` is ESM and imports `@winlinux/smb2`, which ESM resolves by walking up
+# from the importing file — /src/plugins/…, /src/node_modules (absent in a CI
+# checkout, which is why this only failed there), then /node_modules. Point that
+# last step at the dependency tree so ESM and CJS both see it.
+RUN ln -s /deps/node_modules /node_modules
+
 WORKDIR /src
 CMD ["node", "--test", "--test-reporter=spec", \
      "test/integration/ssh/ssh.connector.integration.spec.js", \
