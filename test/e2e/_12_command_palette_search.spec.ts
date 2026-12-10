@@ -130,12 +130,16 @@ test.describe('12. Command Palette & Terminal Search', () => {
       const count = search.locator('.terminal-search-count');
       await expect(count).toHaveText(/^\s*[12]\/2\s*$/, { timeout: 5000 });
 
-      // The first match is decorated and selected
-      const selections = await mainWindow.evaluate(() => {
-        const termEl = document.querySelector('app-terminal')?.shadowRoot?.querySelector('.xterm');
+      // The first match is decorated and selected. The addon renders the
+      // decoration on the next terminal render tick, and CI is slow enough that
+      // a single evaluate() reads the DOM before that tick — poll instead of
+      // asserting once.
+      const decorations = () => mainWindow.evaluate(() => {
+        const termEl = document.querySelector('app-terminal')?.shadowRoot?.querySelector('.xterm')
+          ?? document.querySelector('app-terminal .xterm');
         return termEl?.querySelectorAll('.xterm-find-result-decoration, .xterm-find-active-result-decoration').length ?? 0;
       });
-      expect(selections).toBeGreaterThan(0);
+      await expect.poll(decorations, { timeout: 10000, intervals: [250, 500, 1000] }).toBeGreaterThan(0);
     });
 
   });

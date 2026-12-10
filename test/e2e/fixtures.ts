@@ -62,7 +62,12 @@ export const test = base.extend<E2EFixtures>({
     // Specs that talk to the local API directly read this (see _9_security_review).
     process.env.YAET_E2E_API_PORT = String(apiPort);
 
-    const electronApp = await electron.launch({
+    // `spawn ETXTBSY` on a fresh checkout: several workers launch the same
+    // electron binary at once while the first one is still being written, and
+    // the kernel refuses to exec a file open for writing. It is a launch race,
+    // not a test failure — retrying the launch is the whole fix (CI otherwise
+    // reports these as "flaky" and burns a retry each).
+    const launch = () => electron.launch({
       args: [
         // test/e2e/ -> repo root is two levels up
         path.join(__dirname, '..', '..', 'back', 'src', 'host', 'electron', entryPoint),
@@ -74,6 +79,18 @@ export const test = base.extend<E2EFixtures>({
         YAET_API_PORT: String(apiPort),
       },
     });
+
+    let electronApp;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        electronApp = await launch();
+        break;
+      } catch (err: any) {
+        const transient = /ETXTBSY/.test(String(err && err.message));
+        if (!transient || attempt >= 5) throw err;
+        await new Promise((r) => setTimeout(r, 250 * attempt));
+      }
+    }
     await use(electronApp);
     await electronApp.close();
   },
