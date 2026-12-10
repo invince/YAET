@@ -2,9 +2,21 @@ const { autoUpdater } = require('electron-updater');
 const { dialog, ipcMain, BrowserWindow } = require("electron");
 const { getProxyUrl } = require("../../host/electron/utils/proxyUtils");
 
-function initAutoUpdater(log, settings, proxyRepo, secretRepo) {
+function initAutoUpdater(log, settings, proxyRepo, secretRepo, getSettings) {
 
   log.info("AutoUpdate is active");
+
+  // Stable reads `latest.yml`; beta reads prerelease builds (`beta.yml`, and
+  // GitHub prereleases). Resolved live so a channel change applies on the next
+  // manual check without restarting the app.
+  const currentSettings = () => (typeof getSettings === 'function' ? getSettings() : settings);
+  function applyChannel() {
+    const channel = currentSettings()?.general?.updateChannel === 'beta' ? 'beta' : 'latest';
+    autoUpdater.channel = channel;
+    autoUpdater.allowPrerelease = channel !== 'latest';
+    log.info(`Update channel: ${channel}`);
+    return channel;
+  }
 
   autoUpdater.logger = log;
   // Unsigned/self-built macOS apps fail Squirrel.Mac code-signature
@@ -52,6 +64,7 @@ function initAutoUpdater(log, settings, proxyRepo, secretRepo) {
   applyProxyEnv();
 
   // Auto check only in production when autoUpdate is enabled
+  applyChannel();
   if (!isDev) {
     autoUpdater.checkForUpdatesAndNotify();
   }
@@ -68,6 +81,7 @@ function initAutoUpdater(log, settings, proxyRepo, secretRepo) {
     log.info('Manual update check triggered');
     envRestored = false;
     applyProxyEnv();
+    applyChannel();
     autoUpdater.checkForUpdatesAndNotify();
   });
 

@@ -57,6 +57,15 @@
                 </button>
               </div>
               <mat-checkbox formControlName="autoUpdate">{{ 'SETTINGS.AUTO_UPDATE' | translate }}</mat-checkbox>
+              <div style="margin-top: 10px;">
+                <mat-form-field class="field" appearance="outline">
+                  <mat-label>{{ 'SETTINGS.UPDATE_CHANNEL' | translate }}</mat-label>
+                  <mat-select formControlName="updateChannel">
+                    <mat-option value="stable">{{ 'SETTINGS.CHANNEL_STABLE' | translate }}</mat-option>
+                    <mat-option value="beta">{{ 'SETTINGS.CHANNEL_BETA' | translate }}</mat-option>
+                  </mat-select>
+                </mat-form-field>
+              </div>
               @if (generalForm.get('autoUpdate')?.value) {
               <div style="margin-top: 10px;">
                 <mat-form-field class="field" appearance="outline">

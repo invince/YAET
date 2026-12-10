@@ -552,7 +552,7 @@ function initHandlerAfterSettingLoad(settings) {
   if (!initialized) {
     const autoUpdate = settings?.general?.autoUpdate;
     if (autoUpdate) {
-      initAutoUpdater(log, settings, () => allProxies, () => allSecrets);
+      initAutoUpdater(log, settings, () => allProxies, () => allSecrets, () => lastSettings);
     }
     initLocalTerminalIpcHandler(settings, log, terminalMap, sessionRegistry);
     initialized = true;

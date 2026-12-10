@@ -172,6 +172,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
     this.mfcGeneral = new ModelFormController<GeneralSettings>(
       new Map<string | ModelFieldWithPrecondition, string | FormFieldWithPrecondition>([
         ['autoUpdate', 'autoUpdate'],
+        ['updateChannel', { name: 'updateChannel', formControlOption: ['', Validators.required] }],
         ['language', { name: 'language', formControlOption: ['', Validators.required] }],
         ['proxyId', 'proxyId'],
         ['pluginIdleReapSeconds', { name: 'pluginIdleReapSeconds', formControlOption: [300, [Validators.required, Validators.min(0)]] }],

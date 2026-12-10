@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Stable and beta update channels.** Settings now offers an update channel:
+  `stable` follows `latest.yml` releases, `beta` follows prereleases
+  (`beta.yml`, e.g. `8.2.0-beta.1`). The CLI mirrors it with
+  `yaet upgrade --channel stable|beta`, and `build:release-beta` publishes a
+  prerelease.
+
 ### Fixed
 
 - **Installing the example plugins failed in packaged builds** with "3 plugins

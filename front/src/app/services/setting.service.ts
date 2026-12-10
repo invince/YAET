@@ -1,5 +1,6 @@
 import {Injectable} from '@angular/core';
 import {MySettings} from '../domain/setting/MySettings';
+import {GeneralSettings} from '../domain/setting/GeneralSettings';
 import {Profile} from '../domain/profile/Profile';
 import {ElectronService} from './electron/electron.service';
 import {SETTINGS_LOADED} from './electron/ElectronConstant';
@@ -98,11 +99,18 @@ export class SettingService extends ConfigStoreService<MySettings> {
 
   validate(_settings: MySettings) {
     if (_settings) {
+      this.validateGeneralSettings(_settings.general);
       this.validateTerminalSettings(_settings.terminal);
       this.validateRemoteDesktopSettings(_settings.remoteDesktop);
       this.validateFileExplorerSettings(_settings.fileExplorer);
       this.validateAiSettings(_settings.ai);
     }
+  }
+
+  private validateGeneralSettings(general: GeneralSettings) {
+    if (!general) return;
+    // Older settings.json predates channels: default to stable.
+    if (general.updateChannel !== 'beta') general.updateChannel = 'stable';
   }
 
   private validateAiSettings(ai: AiSettings) {

@@ -1,6 +1,8 @@
 export class GeneralSettings {
 
   autoUpdate: boolean = true;
+  // 'stable' downloads latest.yml; 'beta' downloads prereleases (beta.yml).
+  updateChannel: string = 'stable';
   proxyId: string = '';
   language: string = 'en';
   // Seconds a plugin backend may sit completely idle before its child process

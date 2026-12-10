@@ -10,6 +10,7 @@ const {
   debArch,
   pickDebAssetUrl,
   debInstallHint,
+  resolveRelease,
   replaceAppImage,
 } = require('./upgrade');
 
@@ -20,6 +21,15 @@ test('compareVersions orders semver correctly', () => {
   assert.ok(compareVersions('10.0.0', '9.9.9') > 0);
   assert.ok(compareVersions('7.6', '7.6.0') === 0); // missing tail counts as 0
   assert.ok(compareVersions('v7.6.0'.replace(/^v/, ''), '7.6.0') === 0);
+});
+
+test('compareVersions orders prereleases below the stable release', () => {
+  assert.ok(compareVersions('8.2.0-beta.1', '8.2.0-beta.2') < 0);
+  assert.ok(compareVersions('8.2.0-beta.2', '8.2.0') < 0);
+  assert.ok(compareVersions('8.2.0', '8.2.0-beta.9') > 0);
+  assert.ok(compareVersions('8.2.0-beta.1', '8.1.0') > 0);
+  assert.ok(compareVersions('8.2.0-alpha.1', '8.2.0-beta.1') < 0);
+  assert.strictEqual(compareVersions('8.2.0-beta.1', '8.2.0-beta.1'), 0);
 });
 
 test('loadCurrentVersion reads the package manifest', () => {
@@ -43,14 +53,22 @@ test('replaceAppImage writes atomically and leaves no temp file', () => {
 });
 
 test('parseUpgradeArgs accepts --check and ignores Electron switches', () => {
-  assert.deepStrictEqual(parseUpgradeArgs([]), { checkOnly: false });
-  assert.deepStrictEqual(parseUpgradeArgs(['--check']), { checkOnly: true });
+  assert.deepStrictEqual(parseUpgradeArgs([]), { checkOnly: false, channel: 'stable' });
+  assert.deepStrictEqual(parseUpgradeArgs(['--check']), { checkOnly: true, channel: 'stable' });
   // Root installs must pass --no-sandbox; it rides along with our own argv.
-  assert.deepStrictEqual(parseUpgradeArgs(['--check', '--no-sandbox']), { checkOnly: true });
+  assert.deepStrictEqual(parseUpgradeArgs(['--check', '--no-sandbox']), { checkOnly: true, channel: 'stable' });
   assert.deepStrictEqual(
     parseUpgradeArgs(['--no-sandbox', '--ozone-platform=headless', '--disable-gpu']),
-    { checkOnly: false },
+    { checkOnly: false, channel: 'stable' },
   );
+});
+
+test('parseUpgradeArgs selects the update channel', () => {
+  assert.deepStrictEqual(parseUpgradeArgs(['--channel', 'beta']), { checkOnly: false, channel: 'beta' });
+  assert.deepStrictEqual(parseUpgradeArgs(['--channel=beta', '--check']), { checkOnly: true, channel: 'beta' });
+  assert.deepStrictEqual(parseUpgradeArgs(['--channel', 'stable']), { checkOnly: false, channel: 'stable' });
+  assert.throws(() => parseUpgradeArgs(['--channel', 'nightly']), /Unknown channel: nightly/);
+  assert.throws(() => parseUpgradeArgs(['--channel']), /requires a value/);
 });
 
 test('parseUpgradeArgs still rejects unknown positional tokens', () => {
@@ -74,6 +92,23 @@ test('pickDebAssetUrl picks the deb for this architecture', () => {
   assert.strictEqual(pickDebAssetUrl(assets, 'arm64'), 'https://x/arm64.deb');
   assert.strictEqual(pickDebAssetUrl(assets, 'ia32'), null);
   assert.strictEqual(pickDebAssetUrl([], 'x64'), null);
+});
+
+test('resolveRelease extracts the AppImage and arch-matching deb', async () => {
+  const rel = await resolveRelease({
+    tag_name: 'v8.2.0-beta.1',
+    assets: [
+      { name: 'YetAnotherElectronTerm-8.2.0-beta.1.AppImage', browser_download_url: 'https://x/app.AppImage' },
+      { name: 'yet-another-electron-term_8.2.0-beta.1_amd64.deb', browser_download_url: 'https://x/amd64.deb' },
+      { name: 'yet-another-electron-term_8.2.0-beta.1_arm64.deb', browser_download_url: 'https://x/arm64.deb' },
+      { name: 'beta-linux.yml', browser_download_url: 'https://x/beta-linux.yml' },
+    ],
+  }, 'beta');
+  assert.strictEqual(rel.tag, 'v8.2.0-beta.1');
+  assert.strictEqual(rel.version, '8.2.0-beta.1');
+  assert.strictEqual(rel.appimageUrl, 'https://x/app.AppImage');
+  const want = debArch();
+  assert.strictEqual(rel.debUrl, want ? `https://x/${want}.deb` : null);
 });
 
 test('debInstallHint prints download + apt commands, never sudo itself', () => {

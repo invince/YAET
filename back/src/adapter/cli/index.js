@@ -17,7 +17,8 @@ Commands:
   cloud         Cloud sync on headless machines (status|download|setup)
   doctor        Local self-check for headless machines
   upgrade       Upgrade to the latest release (--check: compare only;
-                /opt deb installs print the apt command and exit 2)
+                --channel stable|beta; /opt deb installs print the apt
+                command and exit 2)
   known-hosts   Host-key management (probe|pin|import|list)
 
 Options:

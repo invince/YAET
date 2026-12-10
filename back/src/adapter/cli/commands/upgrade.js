@@ -1,5 +1,5 @@
 /**
- * `yaet upgrade [--check]` — upgrade a headless CLI install.
+ * `yaet upgrade [--check] [--channel stable|beta]` — upgrade a headless CLI install.
  *
  * Layouts:
  *   - AppImage install (created by install.sh):
@@ -47,14 +47,52 @@ function loadCurrentVersion() {
   return String(pkg.version || '');
 }
 
-/** Compare dotted numeric versions ("7.6.0"); non-numeric tails are ignored. */
+/** Split a version into its numeric core and optional prerelease identifiers. */
+function parseVersion(v) {
+  const s = String(v).trim().replace(/^v/i, '').split('+')[0];
+  const dash = s.indexOf('-');
+  const core = dash === -1 ? s : s.slice(0, dash);
+  const pre = dash === -1 ? null : s.slice(dash + 1);
+  const nums = core.split('.').map((n) => parseInt(n, 10));
+  return {
+    core: [0, 1, 2].map((i) => (Number.isFinite(nums[i]) ? nums[i] : 0)),
+    pre: pre ? pre.split('.') : null,
+  };
+}
+
+/**
+ * Compare dotted numeric versions ("7.6.0"), honouring semver prerelease
+ * ordering so beta builds order correctly: `8.2.0-beta.1` < `8.2.0-beta.2`
+ * < `8.2.0`, while still being greater than `8.1.0`.
+ */
 function compareVersions(a, b) {
-  const pa = String(a).split(/[.-]/).map((s) => parseInt(s, 10));
-  const pb = String(b).split(/[.-]/).map((s) => parseInt(s, 10));
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
   for (let i = 0; i < 3; i++) {
-    const na = Number.isFinite(pa[i]) ? pa[i] : 0;
-    const nb = Number.isFinite(pb[i]) ? pb[i] : 0;
-    if (na !== nb) return na - nb;
+    if (pa.core[i] !== pb.core[i]) return pa.core[i] - pb.core[i];
+  }
+  // Same core: a release outranks a prerelease; two prereleases order by identifier.
+  if (!pa.pre && !pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    if (pa.pre[i] === undefined) return -1; // shorter identifier list is smaller
+    if (pb.pre[i] === undefined) return 1;
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = parseInt(x, 10) - parseInt(y, 10);
+      if (d !== 0) return d;
+    } else if (nx) {
+      return -1; // numeric identifiers sort before alphanumeric
+    } else if (ny) {
+      return 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
   }
   return 0;
 }
@@ -67,15 +105,30 @@ function compareVersions(a, b) {
 function parseUpgradeArgs(argv) {
   const args = argv || [];
   let checkOnly = false;
-  for (const a of args) {
+  let channel = 'stable';
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
     if (a === '--check') {
       checkOnly = true;
+      continue;
+    }
+    let value;
+    if (a === '--channel') {
+      value = args[++i];
+      if (value === undefined) throw new Error('--channel requires a value (stable|beta)');
+    } else if (a.startsWith('--channel=')) {
+      value = a.slice('--channel='.length);
+    }
+    if (value !== undefined) {
+      const v = String(value).toLowerCase();
+      if (v !== 'stable' && v !== 'beta') throw new Error(`Unknown channel: ${value}`);
+      channel = v;
       continue;
     }
     if (a.startsWith('-')) continue; // --no-sandbox, --ozone-platform=…, etc.
     throw new Error(`Unknown option: ${a}`);
   }
-  return { checkOnly };
+  return { checkOnly, channel };
 }
 
 /** deb arch suffix for this machine, or null when there is no such asset. */
@@ -127,19 +180,20 @@ function httpsGet(url, encoding = null, maxRedirects = 5) {
   });
 }
 
-async function fetchLatestRelease() {
-  const url = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
-  const json = JSON.parse(await httpsGet(url, 'utf8'));
-  if (!json.tag_name) throw new Error(`no releases found for ${RELEASE_REPO}`);
+/** Resolve the download URLs for one GitHub release object. */
+async function resolveRelease(json, channel = 'stable') {
+  if (!json || !json.tag_name) throw new Error(`no releases found for ${RELEASE_REPO}`);
   const tag = String(json.tag_name);
+  const version = tag.replace(/^v/, '');
   const assets = json.assets || [];
   let appimageUrl = assets
     .map((a) => a.browser_download_url)
     .find((u) => /\.AppImage$/i.test(u)) || null;
   if (!appimageUrl) {
-    // Fallback used by install.sh: resolve the artifact name from
-    // latest-linux.yml (electron-updater), then build the download URL.
-    const ymlAsset = assets.find((a) => /latest-linux\.yml$/.test(a.name || ''));
+    // Fallback used by install.sh: resolve the artifact name from the channel
+    // manifest (electron-updater), then build the download URL.
+    const candidates = [channel === 'beta' ? 'beta-linux.yml' : 'latest-linux.yml', 'latest-linux.yml', 'beta-linux.yml'];
+    const ymlAsset = assets.find((a) => candidates.includes(String(a.name || '')));
     if (ymlAsset) {
       const yml = await httpsGet(ymlAsset.browser_download_url, 'utf8');
       const file = (yml.match(/^path:\s*(\S+)\s*$/m) || [])[1];
@@ -148,10 +202,29 @@ async function fetchLatestRelease() {
   }
   return {
     tag,
-    version: tag.replace(/^v/, ''),
+    version,
     appimageUrl,
     debUrl: pickDebAssetUrl(assets),
   };
+}
+
+async function fetchLatestRelease(channel = 'stable') {
+  if (channel === 'beta') {
+    // `/releases/latest` excludes prereleases, so beta lists them and picks the
+    // highest overall. Including stable entries lets a beta user move onto a
+    // newer stable release once its core version catches up.
+    const url = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=30`;
+    const list = JSON.parse(await httpsGet(url, 'utf8'));
+    if (!Array.isArray(list)) throw new Error(`no releases found for ${RELEASE_REPO}`);
+    const usable = list.filter((r) => r && r.tag_name && !r.draft);
+    if (!usable.length) throw new Error(`no releases found for ${RELEASE_REPO}`);
+    usable.sort((a, b) =>
+      compareVersions(String(b.tag_name).replace(/^v/, ''), String(a.tag_name).replace(/^v/, '')));
+    return resolveRelease(usable[0], channel);
+  }
+  const url = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
+  const json = JSON.parse(await httpsGet(url, 'utf8'));
+  return resolveRelease(json, channel);
 }
 
 function detectInstall() {
@@ -179,11 +252,12 @@ function debInstallHint(debUrl) {
 }
 
 async function runUpgrade(argv) {
-  const { checkOnly } = parseUpgradeArgs(argv);
+  const { checkOnly, channel } = parseUpgradeArgs(argv);
 
   const current = loadCurrentVersion();
   const install = detectInstall();
   console.log(`current version: ${current}`);
+  console.log(`update channel: ${channel}`);
   console.log(`install layout: ${install.kind}${install.target ? ` (${install.target})` : ''}`);
 
   if (install.kind === 'none') {
@@ -192,7 +266,7 @@ async function runUpgrade(argv) {
     throw new Error('nothing to upgrade');
   }
 
-  const latest = await fetchLatestRelease();
+  const latest = await fetchLatestRelease(channel);
   console.log(`latest release: ${latest.tag}`);
 
   const newer = compareVersions(latest.version, current) > 0;
@@ -236,10 +310,12 @@ module.exports = {
   runUpgrade,
   loadCurrentVersion,
   compareVersions,
+  parseVersion,
   parseUpgradeArgs,
   debArch,
   pickDebAssetUrl,
   debInstallHint,
+  resolveRelease,
   fetchLatestRelease,
   detectInstall,
   replaceAppImage,
