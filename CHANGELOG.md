@@ -11,17 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+Nothing yet.
 
-- **An `ask` policy rule written with `command.basename` / `command.pattern`
-  was silently a deny.** `commandRulesFor()` folded every rule's command
-  matcher into the global dangerous-command list consulted by the builtin
-  `deny-exec-dangerous-command`, which sorts first, so the ask rule was
-  unreachable. Only `deny` rules feed that list now (the per-rule matcher still
-  handles `basename` / `pattern`), and an `ask` verdict reports "Requires
-  approval." instead of "Allowed by policy." (#327)
-
-## [8.1.0] - 2026-12-09
+## [8.1.0] - 2026-12-10
 
 The first official v8 release.
 
@@ -117,6 +109,25 @@ The first official v8 release.
 
 ### Fixed
 
+- **An `ask` policy rule written with `command.basename` / `command.pattern`
+  was silently a deny.** `commandRulesFor()` folded every rule's command
+  matcher into the global dangerous-command list consulted by the builtin
+  `deny-exec-dangerous-command`, which sorts first, so the ask rule never fired
+  and the approval banner never appeared. Only `deny` rules feed that list now
+  (the per-rule matcher still handles `basename` / `pattern`), which also makes
+  rules migrated from the old `safetyRules.dangerousCommands` reachable for the
+  first time. An `ask` verdict reports "Requires approval." instead of "Allowed
+  by policy." (#327).
+- **Bundled plugin manifests were hashed over a key whitelist instead of their
+  content.** `JSON.stringify(manifest, Object.keys(manifest).sort())` treats the
+  array as a property whitelist at every depth, so nested fields (`backend.entry`,
+  `ipcChannels.invoke`, …) were invisible to the digest and nested key order was
+  never normalised — the tamper check could not see those edits. Manifests are
+  now serialised with recursive key sorting, and
+  `scripts/generate-plugin-hashes.js` (wired into `prebuild`) regenerates
+  `plugins/manifest-hashes.json` from the same module the runtime verifies with,
+  which ends the drift that made released builds log "possible tampering" about
+  their own binary (#328).
 - **A lazy-started plugin's HTTP routes existed ~700 ms too late.** The file
   explorers fire their first list request concurrently with the register IPC, so
   the request arrived while no route existed and the app answered 404 — the
