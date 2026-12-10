@@ -126,6 +126,32 @@
   letter-spacing: 0.5px;
 }
 
+/* Per-plugin run state: red = disabled, amber = enabled but not forked yet,
+   green = backend running. "Not started" is normal after the lazy start (#317),
+   so it must not look like an error. */
+.plugin-state-icon.disabled { color: #f44336; }
+.plugin-state-icon.lazy { color: #ffb300; }
+.plugin-state-icon.running { color: #4caf50; }
+
+.plugin-status {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  background: #ffb30022;
+  color: #ffb300;
+}
+
+.plugin-status.running {
+  background: #4caf5022;
+  color: #4caf50;
+}
+
+.plugin-status.disabled {
+  background: #f4433622;
+  color: #f44336;
+}
+
 /* Footer Actions */
 .settings-actions {
   padding: t.$spacing-md t.$spacing-2xl;

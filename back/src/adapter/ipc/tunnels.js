@@ -8,76 +8,31 @@
  * - invoke 'tunnels.stop-all'  → void
  * - on     'tunnels.status-changed' → full snapshot list on every transition
  *
+ * Inbound-connection approval is not handled here: TunnelService asks the
+ * shared runtime approval queue, and the renderer resolves it over the same
+ * policy.approval-* channels as every other approval.
+ *
  * Only IDs cross the boundary — the tunnel itself is re-read server-side
  * from the encrypted tunnels file (RuntimeAPI.resolveTunnel).
  */
 const { app, ipcMain } = require('electron');
 const { TunnelService } = require('../../runtime/services/tunnelService');
 
-/** Incoming-connection approval dialog round-trip budget (fail closed). */
-const APPROVAL_TIMEOUT_MS = 60000;
-
 let service = null;
-let approvalSeq = 0;
-/** requestId -> { settle } for in-flight approval dialogs. */
-const pendingApprovals = new Map();
 
 function getService(log, runtime) {
   if (!service) {
-    service = new TunnelService(log, { runtime });
+    service = new TunnelService(log, {
+      runtime,
+      approvalQueue: runtime && runtime.approvalQueue,
+      grantTtlMs: runtime?.policyStore?.getDefaults?.().grantTtlMs,
+    });
   }
   return service;
 }
 
-/**
- * Ask the renderer to approve one inbound connection on a publicly-bound
- * tunnel. Resolves false on deny, timeout, stop (abort), send failure, or
- * a dead window — never leaves the SSH channel hanging.
- */
-function requestApproval(log, mainWindow, info, { signal } = {}) {
-  return new Promise((resolve) => {
-    const requestId = `tunnel-approval-${Date.now().toString(36)}-${(approvalSeq += 1)}`;
-    const timer = setTimeout(() => {
-      pendingApprovals.delete(requestId);
-      log.warn(`Tunnel approval ${requestId} timed out — connection rejected`);
-      resolve(false);
-    }, APPROVAL_TIMEOUT_MS);
-    if (timer.unref) timer.unref();
-
-    const settle = (outcome) => {
-      if (!pendingApprovals.has(requestId)) return;
-      pendingApprovals.delete(requestId);
-      clearTimeout(timer);
-      // Pass the outcome object through ({ approved, trustSource });
-      // TunnelService normalizes bare booleans (timeout/abort paths).
-      resolve(outcome && typeof outcome === 'object' ? outcome : !!outcome);
-    };
-    pendingApprovals.set(requestId, { settle });
-
-    if (signal) {
-      if (signal.aborted) {
-        settle(false);
-        return;
-      }
-      signal.addEventListener('abort', () => settle(false), { once: true });
-    }
-
-    try {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('tunnels.approval-request', { requestId, ...info });
-      } else {
-        settle(false);
-      }
-    } catch (err) {
-      log.warn(`Tunnel approval request failed: ${err.message}`);
-      settle(false);
-    }
-  });
-}
-
 function initTunnelsIpcHandler(log, runtime, mainWindow) {
   const tunnels = getService(log, runtime);
-  tunnels.requestApproval = (info, opts) => requestApproval(log, mainWindow, info, opts);
 
   const broadcast = (list) => {
     try {
@@ -113,13 +68,6 @@ function initTunnelsIpcHandler(log, runtime, mainWindow) {
     return true;
   });
 
-  ipcMain.on('tunnels.approval-resolve', (_event, data) => {
-    const pending = data && pendingApprovals.get(data.requestId);
-    if (pending) {
-      pending.settle({ approved: !!data.approved, trustSource: !!data.trustSource });
-    }
-  });
-
   // Never leave listeners/ssh connections behind on quit (same pattern as
   // customSession's will-quit cleanup).
   app.on('will-quit', () => {
@@ -138,4 +86,4 @@ function initTunnelsIpcHandler(log, runtime, mainWindow) {
   return tunnels;
 }
 
-module.exports = { initTunnelsIpcHandler, getService, requestApproval, APPROVAL_TIMEOUT_MS };
+module.exports = { initTunnelsIpcHandler, getService };

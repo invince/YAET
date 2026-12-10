@@ -1,0 +1,51 @@
+# Overlay for the settings-sync integration suite (#303).
+#
+# Adds a disposable Git remote (bare repo over smart HTTP with Basic auth) so
+# CloudService runs its production clone/commit/push path against a real
+# server instead of a local path. Use with the base file:
+#
+#   docker compose -f test/integration/docker-compose.yml \
+#                  -f test/integration/docker-compose.cloud.yml up -d --build --wait git-remote
+#   docker compose -f test/integration/docker-compose.yml \
+#                  -f test/integration/docker-compose.cloud.yml run --rm --build test \
+#     node --test test/integration/cloud/cloudSync.integration.spec.js
+#
+# Nothing is persisted on the host: the remote repo is container-local, and the
+# two YAET_HOMEs used by the spec live under the test container's tmpfs.
+name: yaet-integration
+
+services:
+  git-remote:
+    build:
+      context: ./docker
+      dockerfile: git.Dockerfile
+    image: yaet-integration-git:node22
+    hostname: git-remote
+    environment:
+      - YAET_IT_GIT_ROOT=/srv/git
+      - YAET_IT_GIT_REPO=repo.git
+      # test-only credential, same convention as tester/tester
+      - YAET_IT_GIT_USER=gituser
+      - YAET_IT_GIT_PASSWORD=gitpass
+    healthcheck:
+      # node:22-slim has no netcat; the runtime is already there.
+      test: ["CMD-SHELL", "node -e \"require('net').connect(8080,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  test:
+    depends_on:
+      git-remote:
+        condition: service_healthy
+    # The base file mounts /tmp as noexec. CloudService creates its GIT_ASKPASS
+    # helper there (os.tmpdir()) and git has to execute it, so this overlay adds
+    # an exec-capable tmpfs and points TMPDIR at it. Still RAM only.
+    tmpfs:
+      - /run/yaet-cloud-tmp:mode=1777,exec
+    environment:
+      - TMPDIR=/run/yaet-cloud-tmp
+      - YAET_IT_GIT_URL=http://git-remote:8080/repo.git
+      - YAET_IT_GIT_USER=gituser
+      - YAET_IT_GIT_PASSWORD=gitpass

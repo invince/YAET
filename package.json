@@ -1,6 +1,6 @@
 {
   "name": "yet-another-electron-term",
-  "version": "8.0.3",
+  "version": "8.1.0",
   "engines": {
     "node": ">=22.22.3"
   },
@@ -14,17 +14,18 @@
     "ng": "ng",
     "generate-plugin-barrel": "node scripts/generate-plugin-barrel.js",
     "preserve": "node scripts/generate-plugin-barrel.js",
-    "prebuild": "node scripts/generate-plugin-barrel.js",
-    "prebuild:angular": "node scripts/generate-plugin-barrel.js",
+    "prebuild": "node scripts/generate-plugin-barrel.js && node scripts/generate-plugin-hashes.js",
+    "prebuild:angular": "node scripts/generate-plugin-barrel.js && node scripts/generate-plugin-hashes.js",
     "clean": "rimraf dist",
     "build": "npm run clean && patch-package && ng build --base-href ./ && electron-builder",
     "build:angular": "npm run prebuild:angular && npm run clean && patch-package && ng build --base-href ./",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "test:integration:docker": "docker compose -f test/integration/docker-compose.yml up -d --build --wait sshd ftp samba telnetd && docker compose -f test/integration/docker-compose.yml run --rm --build test",
+    "test:integration:docker": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.cloud.yml up -d --build --wait sshd ftp samba telnetd vnc git-remote && docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.cloud.yml run --rm --build test",
+    "test:integration:cloud": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.cloud.yml up -d --build --wait git-remote && docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.cloud.yml run --rm --build test node --test --test-reporter=spec test/integration/cloud/cloudSync.integration.spec.js",
     "test:integration:host": "mkdir -p /tmp/yaet-it-host/keys /tmp/yaet-it-host/authkeys /tmp/yaet-it-host/home && chmod 755 /tmp/yaet-it-host /tmp/yaet-it-host/keys /tmp/yaet-it-host/authkeys /tmp/yaet-it-host/home && docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.host.yml up -d --build --wait sshd && YAET_HOME=/tmp/yaet-it-home YAET_IT_SSH_HOST=127.0.0.1 YAET_IT_SSH_PORT=2222 YAET_IT_KEYS_DIR=/tmp/yaet-it-host/keys YAET_IT_AUTHKEYS_DIR=/tmp/yaet-it-host/authkeys node --test test/integration/ssh/ssh.connector.integration.spec.js",
-    "test:integration:down": "docker compose -f test/integration/docker-compose.yml down -v",
-    "test:main": "node --test back/src/runtime/services/tunnelRules.spec.js back/src/runtime/services/socksServer.spec.js back/src/runtime/services/tunnelService.spec.js back/src/runtime/services/knownHostsService.spec.js back/src/runtime/core/runtimeAPI.spec.js back/src/runtime/platform/platform.spec.js back/src/adapter/ipc/tunnels.spec.js back/src/adapter/acp/acp.spec.js back/src/runtime/audit/auditLog.spec.js back/src/runtime/exec/outputCapture.spec.js back/src/runtime/exec/outputSpill.spec.js back/src/runtime/exec/execShared.spec.js back/src/runtime/session/sshPool.spec.js back/src/adapter/mcp/mcp.spec.js plugins/ssh-terminal/backend/ssh.connector.capture.spec.js plugins/telnet-terminal/backend/telnet.connector.proxy.spec.js plugins/ssh-terminal/backend/ssh.connector.proxy.spec.js plugins/ssh-terminal/backend/ssh.connector.knownhosts.spec.js back/src/adapter/cli/commands/upgrade.spec.js back/src/runtime/exec/pathUtil.spec.js back/src/runtime/exec/toolResult.spec.js back/src/runtime/core/sessionRegistry.spec.js back/src/runtime/core/approvalManager.spec.js back/src/runtime/services/envConfig.spec.js back/src/runtime/credentials/masterKey.spec.js back/src/runtime/services/configService.spec.js back/src/runtime/boundary.spec.js back/src/runtime/credentials/credentialResolver.spec.js back/src/runtime/services/proxyService.spec.js back/src/runtime/services/cloudService.spec.js back/src/runtime/core/pluginHost.spec.js back/src/runtime/exec/execDetached.spec.js back/src/runtime/session/sessionAttach.spec.js back/src/runtime/connectors/registry.spec.js back/src/host/plugins/loader.spec.js back/src/runtime/tools/builtin-ai/local.spec.js back/src/adapter/ai/ai-tools.spec.js back/src/runtime/ops/config.spec.js back/src/runtime/services/configService.atomic.spec.js back/src/runtime/ops/sessions.spec.js back/src/runtime/tools/shared/schema-credentials.spec.js back/src/runtime/core/pluginHost.realplugins.spec.js plugins/vnc-remote-desktop/backend/vnc.connector.binding.spec.js",
+    "test:integration:down": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.cloud.yml down -v",
+    "test:main": "node --test back/src/runtime/services/tunnelRules.spec.js back/src/runtime/services/socksServer.spec.js back/src/runtime/services/tunnelService.spec.js back/src/runtime/services/knownHostsService.spec.js back/src/runtime/core/runtimeAPI.spec.js back/src/runtime/core/pluginFrontend.spec.js back/src/runtime/core/pluginChannelsBundled.spec.js back/src/runtime/platform/platform.spec.js back/src/adapter/ipc/tunnels.spec.js back/src/adapter/ipc/policy.spec.js back/src/adapter/acp/acp.spec.js back/src/runtime/audit/auditLog.spec.js back/src/runtime/execution/entries/ipc.spec.js back/src/runtime/execution/entries/cli.spec.js back/src/runtime/execution/entries/coverage.spec.js back/src/runtime/execution/agent.spec.js back/src/runtime/execution/human.spec.js back/src/runtime/execution/context.spec.js back/src/runtime/exec/outputCapture.spec.js back/src/runtime/exec/outputSpill.spec.js back/src/runtime/exec/execShared.spec.js back/src/runtime/session/sshPool.spec.js back/src/adapter/mcp/mcp.spec.js plugins/ssh-terminal/backend/ssh.connector.capture.spec.js plugins/telnet-terminal/backend/telnet.connector.proxy.spec.js plugins/ssh-terminal/backend/ssh.connector.proxy.spec.js plugins/ssh-terminal/backend/ssh.connector.knownhosts.spec.js back/src/adapter/cli/commands/upgrade.spec.js back/src/adapter/cli/commands/doctor.spec.js back/src/runtime/exec/pathUtil.spec.js back/src/runtime/exec/toolResult.spec.js back/src/runtime/core/sessionRegistry.spec.js back/src/runtime/core/approvalManager.spec.js back/src/runtime/policy/policy.spec.js back/src/runtime/policy/approvalQueue.spec.js back/src/runtime/policy/grants.spec.js back/src/runtime/policy/policyConfig.spec.js back/src/runtime/services/envConfig.spec.js back/src/runtime/credentials/masterKey.spec.js back/src/runtime/services/configService.spec.js back/src/runtime/boundary.spec.js back/src/runtime/credentials/credentialResolver.spec.js back/src/runtime/services/proxyService.spec.js back/src/runtime/services/cloudService.spec.js back/src/runtime/core/pluginHost.spec.js back/src/runtime/exec/execDetached.spec.js back/src/runtime/session/sessionAttach.spec.js back/src/runtime/connectors/registry.spec.js back/src/host/plugins/loader.spec.js back/src/runtime/tools/builtin-ai/local.spec.js back/src/adapter/ai/ai-tools.spec.js back/src/runtime/ops/config.spec.js back/src/runtime/ops/security.spec.js back/src/runtime/services/cipherFormat.spec.js back/src/runtime/ops/connectors.spec.js back/src/runtime/services/configService.atomic.spec.js back/src/runtime/ops/sessions.spec.js back/src/runtime/tools/shared/schema-credentials.spec.js back/src/runtime/core/pluginHost.realplugins.spec.js plugins/vnc-remote-desktop/backend/vnc.connector.binding.spec.js back/src/runtime/core/pluginHost.frontend-integrity.spec.js back/src/runtime/execution/toolRunner.spec.js back/src/runtime/core/pluginChannels.spec.js back/src/adapter/ipc/pluginRpc.spec.js back/src/runtime/core/pluginRuntime.spec.js back/src/runtime/core/pluginExpress.spec.js back/src/runtime/core/pluginTerminal.spec.js back/src/runtime/core/pluginIsolation.spec.js back/src/runtime/core/pluginConnector.spec.js back/src/runtime/core/pluginSandbox.spec.js back/src/runtime/core/pluginLazy.spec.js back/src/runtime/core/pluginIdleReap.spec.js",
     "start": "npm run generate-plugin-barrel && concurrently \"npm run ng:serve\" \"npm run electron:dev\"",
     "test:e2e": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && playwright test",
     "test:e2e:headed": "node scripts/generate-plugin-barrel.js && ng build --base-href ./ && cross-env YAET_SHOW_WINDOW=1 playwright test",
@@ -33,9 +34,16 @@
     "postinstall": "patch-package",
     "rebuild-native": "electron-builder install-app-deps",
     "build:release-win-local": "npm run clean && patch-package && ng build --base-href ./ && electron-builder --windows --publish always",
+    "bench:plugin-runtime": "node scripts/bench/plugin-runtime.js",
     "mcp": "node back/src/adapter/cli/index.js mcp",
     "acp": "node back/src/adapter/cli/index.js acp",
-    "migrate:profiles": "node scripts/migrate-profile-fields.js"
+    "migrate:profiles": "node scripts/migrate-profile-fields.js",
+    "test:e2e:desktop:up": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp",
+    "test:e2e:desktop:down": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.e2e.yml down -v",
+    "test:e2e:ssh:up": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.e2e.yml up -d --build --wait sshd",
+    "test:e2e:ssh:down": "docker compose -f test/integration/docker-compose.yml -f test/integration/docker-compose.e2e.yml down -v",
+    "startup:plugins": "node scripts/plugin-startup.js",
+    "generate-plugin-hashes": "node scripts/generate-plugin-hashes.js"
   },
   "build": {
     "appId": "io.github.invince",
@@ -140,6 +148,8 @@
     "@novnc/novnc": "1.6.0",
     "@types/lodash": "^4.17.13",
     "@types/novnc__novnc": "^1.5.0",
+    "@winlinux/auth": "^1.1.0",
+    "@winlinux/smb2": "^1.1.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-web-links": "^0.11.0",
@@ -177,12 +187,12 @@
     "telnet-client": "^2.2.2",
     "tslib": "^2.3.0",
     "uuid": "^14.0.1",
-    "v9u-smb2": "^1.0.6",
     "ws": "^8.21.3",
     "yazl": "^3.3.1",
     "zone.js": "~0.15.1"
   },
   "devDependencies": {
+    "@angular/build": "~22.3.0",
     "@angular/cli": "~22.3.0",
     "@angular/compiler-cli": "~22.3.2",
     "@playwright/test": "^1.65.0",
@@ -202,7 +212,6 @@
     "karma-jasmine-html-reporter": "~2.1.0",
     "rimraf": "^6.0.1",
     "typescript": "~6.0.3",
-    "wait-on": "^8.0.1",
-    "@angular/build": "~22.3.0"
+    "wait-on": "^8.0.1"
   }
 }

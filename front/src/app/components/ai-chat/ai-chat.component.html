@@ -89,6 +89,12 @@
         <span class="approval-text">AI wants to execute <strong>{{ pendingCommand.toolName }}</strong>: <strong>{{ pendingCommand.preview }}</strong></span>
       </div>
       <div class="approval-banner-actions">
+        @if (pendingCommand.grantScope) {
+        <label class="approval-remember">
+          <input type="checkbox" [(ngModel)]="rememberApproval" />
+          Remember {{ (pendingCommand.grantTtlMs || 600000) / 60000 }} min
+        </label>
+        }
         <button mat-stroked-button color="warn" (click)="rejectCommand()">Reject</button>
         <button mat-flat-button color="primary" (click)="approveCommand()">Approve</button>
       </div>

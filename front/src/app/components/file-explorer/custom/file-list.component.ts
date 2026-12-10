@@ -26,6 +26,7 @@ import {FolderNameDialogComponent} from './folder-name-dialog.component';
 import {RenameDialogComponent} from './rename-dialog.component';
 import {ProfileService} from '../../../services/profile.service';
 import {TabService} from '../../../services/tab.service';
+import {NotificationService} from '../../../services/notification.service';
 
 @Component({
     selector: 'app-file-list',
@@ -58,6 +59,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     dataSource = new MatTableDataSource<FileItem>([]);
     displayedColumns: string[] = ['icon', 'name', 'size', 'dateModified', 'actions'];
     isLoading = false;
+    loadError: string | null = null;
     isEditingPath = false;
     editPath = '';
     isSaving = false;
@@ -108,7 +110,8 @@ export class FileListComponent implements OnInit, OnDestroy {
         private tabService: TabService,
         private sessionService: SessionService,
         private profileService: ProfileService,
-        private dialog: MatDialog
+        private dialog: MatDialog,
+        private notification: NotificationService
     ) { }
 
     ngOnInit(): void {
@@ -147,9 +150,17 @@ export class FileListComponent implements OnInit, OnDestroy {
     refresh() {
         if (!this.ajaxSettings?.url) return;
         this.isLoading = true;
+        this.loadError = null;
         this.readSub?.unsubscribe();
         this.readSub = this.api.read(this.ajaxSettings.url, this.path).pipe(takeUntil(this.destroy$)).subscribe({
             next: (res) => {
+                if (res.error) {
+                    this.isLoading = false;
+                    this.dataSource.data = [];
+                    this.loadError = this.describeError({error: res.error});
+                    this.notification.error(this.loadError, 'OK', () => {}, 8000);
+                    return;
+                }
                 this.dataSource.data = res.files;
                 this.isLoading = false;
                 // Update path if changed by server (e.g. normalization)
@@ -161,8 +172,58 @@ export class FileListComponent implements OnInit, OnDestroy {
             error: (err) => {
                 console.error('Error loading files', err);
                 this.isLoading = false;
+                // Never leave stale entries on screen: a failed list is not an empty list.
+                this.dataSource.data = [];
+                this.loadError = this.describeError(err);
+                this.notification.error(this.loadError, 'OK', () => {}, 8000);
             }
         });
+    }
+
+    /** Short protocol label for user-facing messages (e.g. SFTP, WebDAV). */
+    private protocolLabel(): string {
+        const type = this.session?.profileType || this.session?.profile?.profileType || '';
+        const base = type.replace(/_FILE_EXPLORER$/i, '');
+        return base ? base.toUpperCase() : 'Files';
+    }
+
+    /**
+     * Turn an HTTP/IPC failure into one readable line. Credentials are never
+     * echoed: anything that looks like a secret value is redacted.
+     */
+    private describeError(err: any): string {
+        let detail = '';
+        const body = err?.error;
+        if (typeof body === 'string') {
+            detail = body;
+        } else if (body?.error?.message) {
+            detail = body.error.message;
+        } else if (body?.message) {
+            detail = body.message;
+        } else if (err?.message) {
+            detail = err.message;
+        }
+
+        const status = err?.status;
+        if (status) {
+            detail = `${status}${err?.statusText ? ' ' + err.statusText : ''}${detail ? ': ' + detail : ''}`;
+        }
+
+        detail = this.redact(detail).replace(/\s+/g, ' ').trim();
+        if (detail.length > 300) detail = detail.slice(0, 300) + '…';
+
+        return `${this.protocolLabel()} failed to load: ${detail || 'unknown error'}`;
+    }
+
+    private redact(text: string): string {
+        return text
+            // credentials embedded in a URL: scheme://user:pass@host
+            .replace(/(\/\/)[^/\s@]+@/g, '$1[redacted]@')
+            // password=..., "secretKey": "...", access_key: ...
+            .replace(/(["']?(?:password|passwd|passphrase|secret|token|access[_-]?key|secret[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(["']?)[^"'\s,}]+\2/gi,
+                '$1[redacted]')
+            // Authorization: Basic/Bearer <value>
+            .replace(/(authorization\s*[:=]\s*)(?:basic|bearer)?\s*\S+/gi, '$1[redacted]');
     }
 
     navigate(item: FileItem) {
@@ -210,6 +271,31 @@ export class FileListComponent implements OnInit, OnDestroy {
         ];
 
         return textFilesWithoutExt.some(name => lowerName === name || lowerName.endsWith('/' + name));
+    }
+
+    /**
+     * Put the path the panel is showing on the clipboard (#322). Copies `path`,
+     * never `editPath`: while the breadcrumb is being edited the user is typing a
+     * path they have not committed yet.
+     */
+    async copyCurrentPath(): Promise<void> {
+        const path = this.path;
+        try {
+            await navigator.clipboard.writeText(path);
+        } catch {
+            // Older/denied clipboard: fall back to the textarea trick so the button
+            // still does something useful instead of failing silently.
+            const area = document.createElement('textarea');
+            area.value = path;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand('copy');
+            document.body.removeChild(area);
+        }
+        this.notification.success('Path copied');
     }
 
     navigateUp() {
@@ -372,13 +458,15 @@ export class FileListComponent implements OnInit, OnDestroy {
                         } as any); // cast as any to avoid type error until I update the definition
 
                         if (!this.watchedFiles.has(localPath)) {
-                            await this.localFileService.watchFile(localPath);
+                            const watched = await this.localFileService.watchFile(localPath);
                             if (this.destroyed) return;
-                            this.watchedFiles.add(localPath);
+                            if (watched.success) this.watchedFiles.add(localPath);
+                            else console.error('Failed to watch file:', watched.error);
                         }
 
-                        // Open it
-                        await this.localFileService.openFile(localPath);
+                        // Open it without blocking: a slow launcher must not
+                        // stop the watcher/upload path.
+                        this.openLocalFile(localPath);
 
                         // We don't upload immediately. We wait for user to save content.
                     } else {
@@ -411,27 +499,19 @@ export class FileListComponent implements OnInit, OnDestroy {
                 dialogRef.afterClosed().pipe(takeUntil(this.destroy$)).subscribe(result => {
                     if (result !== null && result !== undefined) {
                         this.isSaving = true;
-                        // Delete the original file first to prevent duplicates
-                        this.api.delete(this.ajaxSettings.url, fullPath, [item]).pipe(takeUntil(this.destroy$)).subscribe({
+                        // Overwrite in place. Deleting first left a window where
+                        // the remote file was gone if the upload failed, and the
+                        // delete/upload pair could disagree about the path.
+                        const file = new File([result], item.name, { type: 'text/plain' });
+                        this.api.upload(this.ajaxSettings.uploadUrl, fullPath, file, true).pipe(takeUntil(this.destroy$)).subscribe({
                             next: () => {
-                                // Then upload the new version
-                                const file = new File([result], item.name, { type: 'text/plain' });
-                                this.api.upload(this.ajaxSettings.uploadUrl, fullPath, file).pipe(takeUntil(this.destroy$)).subscribe({
-                                    next: () => {
-                                        this.isSaving = false;
-                                        this.refresh();
-                                    },
-                                    error: (err: any) => {
-                                        this.isSaving = false;
-                                        console.error('Error saving file', err);
-                                        alert('Failed to save file');
-                                    }
-                                });
+                                this.isSaving = false;
+                                this.refresh();
                             },
                             error: (err: any) => {
                                 this.isSaving = false;
-                                console.error('Error deleting original file', err);
-                                alert('Failed to delete original file');
+                                console.error('Error saving file', err);
+                                alert('Failed to save file: ' + (err.error?.error?.message || err.message));
                             }
                         });
                     }
@@ -1013,11 +1093,12 @@ export class FileListComponent implements OnInit, OnDestroy {
                     if (saveResult.success && saveResult.path) {
                         const localPath = saveResult.path;
 
-                        // Open with system default app
-                        await this.localFileService.openFile(localPath);
-                        if (this.destroyed) return;
-
-                        // If it is a text-based file, watch for changes
+                        // Watch BEFORE opening. shell.openPath can take a long
+                        // time (or never settle on some desktop launchers) and
+                        // the old order awaited it first — so on this machine the
+                        // watcher was never registered and edits made in the
+                        // external editor were never uploaded. Creating a file
+                        // worked because createFile() watches first.
                         if (this.isTextBasedFile(item.name)) {
                             this.activeWatchers.set(localPath, {
                                 uploadUrl: this.ajaxSettings.uploadUrl,
@@ -1026,11 +1107,17 @@ export class FileListComponent implements OnInit, OnDestroy {
                             });
 
                             if (!this.watchedFiles.has(localPath)) {
-                                await this.localFileService.watchFile(localPath);
+                                const watched = await this.localFileService.watchFile(localPath);
                                 if (this.destroyed) return;
-                                this.watchedFiles.add(localPath);
+                                if (watched.success) this.watchedFiles.add(localPath);
+                                else console.error('Failed to watch file:', watched.error);
                             }
                         }
+
+                        // The download is on disk and watched: stop the progress
+                        // bar now, then launch the editor without blocking on it.
+                        this.isLoading = false;
+                        this.openLocalFile(localPath);
                     } else {
                         console.error('Failed to save file locally:', saveResult.error);
                         alert('Failed to save file locally.');
@@ -1047,6 +1134,18 @@ export class FileListComponent implements OnInit, OnDestroy {
                 alert('Failed to download file.');
             }
         });
+    }
+
+    /**
+     * Launch the OS handler for a temp file without letting it gate the caller.
+     * shell.openPath resolves only when the launcher reports back, which on
+     * some desktops is after the app exits (or never) — awaiting it kept
+     * isLoading true and skipped watcher registration.
+     */
+    private openLocalFile(localPath: string): void {
+        this.localFileService.openFile(localPath).then(res => {
+            if (!res.success) console.error('Failed to open file:', res.error);
+        }).catch(err => console.error('Failed to open file:', err));
     }
 
     handleLocalFileChange(localPath: string) {

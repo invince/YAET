@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // ── Core IPC channels (always allowed) ──────────────────────────────────────
 
 const CORE_SEND_CHANNELS = [
+  'plugins.rpcSend',
   'log',
   'open-url',
   'session.open.terminal.local',
@@ -33,21 +34,25 @@ const CORE_SEND_CHANNELS = [
   'proxies.reload',
   'tunnels.save',
   'tunnels.reload',
-  'tunnels.approval-resolve',
   'trigger-native-clipboard-paste',
   'check-for-updates',
   'ai.command-approved',
   'ai.command-rejected',
+  'policy.approval-approved',
+  'policy.approval-rejected',
   'ai.cancel-chat',
   'session.close.fe.webdav',
 ];
 
 const CORE_INVOKE_CHANNELS = [
   'settings.get',
+  'app.startup-error',
   'plugins.list',
   'plugins.getMergedManifest',
+  'plugins.rpc',
   'plugins.getExternalDir',
   'plugins.readFrontend',
+  'plugins.frameSession',
   'plugins.reloadExternal',
   'plugins.listExamples',
   'plugins.installExamples',
@@ -97,6 +102,12 @@ const CORE_INVOKE_CHANNELS = [
   'known-hosts.add',
   'known-hosts.remove',
   'known-hosts.import',
+  'cipher.status',
+  'cipher.upgrade',
+  'policy.get',
+  'policy.set-builtin-decision',
+  'policy.revoke-grant',
+  'policy.revoke-grant-prefix',
 ];
 
 const CORE_ON_CHANNELS = [
@@ -114,15 +125,27 @@ const CORE_ON_CHANNELS = [
   'acp.chunk',
   'ai.tool-progress',
   'ai.command-pending',
+  'policy.approval-pending',
+  'policy.approval-approved',
+  'policy.approval-rejected',
   'ai.web-chunk',
   'tunnels.status-changed',
-  'tunnels.approval-request',
 ];
 
-// ── Plugin IPC channels (loaded from merged manifest) ───────────────────────
-// Sandbox has no fs: ask the main process (which owns the manifest files)
-// via a synchronous channel. Fail closed — core channels only — if the main
-// side isn't ready yet.
+// ── Bundled plugin channels (loaded from main, synchronously) ───────────────
+// The sandboxed preload has no fs, so it asks the main process — which owns the
+// manifests — for the channels the *bundled* plugins declare. Bundled plugins
+// ship with the app and their frontends run in this document, so their channels
+// belong here.
+//
+// External (user-installed) plugins are deliberately absent (#289): their UI runs
+// in a `yaet-plugin://` frame with no preload and reaches main only through
+// `plugins.rpc`, where the plugin id, manifest and crown-jewel rules are checked
+// again. Adding their channels to this union is exactly the hole that refactor
+// closed — do not "simplify" by reading the merged manifest instead of the
+// bundled-only one.
+//
+// Fail closed: core channels only, if main is not ready.
 function loadPluginChannels() {
   try {
     const ipc = ipcRenderer.sendSync('plugins.getMergedManifestSync');
@@ -143,8 +166,18 @@ const ALLOWED_ON_CHANNELS = [...CORE_ON_CHANNELS, ...pluginIpc.on];
 
 // ── Context Bridge ──────────────────────────────────────────────────────────
 
+// The local API port is injected by the main process (`additionalArguments`), so a
+// second instance / an e2e run can use a port that is actually free.
+const API_PORT = (() => {
+  const arg = process.argv.find((a) => String(a).startsWith('--yaet-api-port='));
+  const port = arg ? Number(String(arg).split('=')[1]) : NaN;
+  return Number.isFinite(port) && port > 0 ? port : 13012;
+})();
+
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
+  apiPort: API_PORT,
+  apiBaseUrl: `http://localhost:${API_PORT}/api`,
   send(channel, data) {
     if (ALLOWED_SEND_CHANNELS.includes(channel)) {
       ipcRenderer.send(channel, data);
@@ -170,6 +203,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeAllListeners(channel) {
     if ([...ALLOWED_SEND_CHANNELS, ...ALLOWED_ON_CHANNELS].includes(channel)) {
       ipcRenderer.removeAllListeners(channel);
+    }
+  },
+
+  // External plugin RPC (#306 D1): `plugins.rpc` / `plugins.rpcSend` are the
+  // only path an external plugin's session may use — the app document's channel
+  // allowlist holds bundled channels and nothing else. Default renderer code
+  // (PluginSession) calls these names, so they are exposed here rather than
+  // reached through the Angular ElectronService.
+  pluginRpc(request) {
+    if (ALLOWED_INVOKE_CHANNELS.includes('plugins.rpc')) {
+      return ipcRenderer.invoke('plugins.rpc', request);
+    }
+    return Promise.reject(new Error("Invoke channel 'plugins.rpc' is not allowed"));
+  },
+
+  pluginRpcSend(request) {
+    if (ALLOWED_SEND_CHANNELS.includes('plugins.rpcSend')) {
+      ipcRenderer.send('plugins.rpcSend', request);
     }
   },
 });

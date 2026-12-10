@@ -1,5 +1,8 @@
 # Phase 3: AI Thinking Process Visualization
 
+> **Historical design record — not a description of the current tree.**
+> Written when progressive tool-call rendering was designed. Paths below (`src-electron/`…) have since moved under `back/src/`. Current contract: [AI-Integration.md](../AI-Integration.md). The Progress table records what had landed at the time.
+>
 > Show the AI's intermediate reasoning steps in the chat UI so users understand what the AI is doing in real time.
 > Last updated: 2026-09-05
 

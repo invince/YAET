@@ -1,5 +1,8 @@
 # Phase 2: AI Context Awareness via Session Registry
 
+> **Historical design record — not a description of the current tree.**
+> Written when the session registry was designed. Tool names and paths below have since changed (e.g. `profile_list` → `yaet_profiles`, `terminal_open`/`session_write` → `session_attach`/`session_send`, `src-electron/` → `back/src/`). Current contract: [AI-Integration.md](../AI-Integration.md) and [execution-lifecycle.md](../execution-lifecycle.md). The Progress table records what had landed at the time.
+>
 > Give the AI visibility into running sessions so it can understand context beyond one-shot function calls.
 > Last updated: 2026-09-05
 

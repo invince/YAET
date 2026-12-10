@@ -1,0 +1,79 @@
+<div>
+  <div class="settings-header" style="display:flex;align-items:center">
+    Execution Policy
+    <button mat-stroked-button (click)="refresh()" style="margin-left:auto;font-size:12px;padding:2px 12px;line-height:28px">
+      <mat-icon style="font-size:14px;width:14px;height:14px;line-height:14px;margin-right:4px">refresh</mat-icon>
+      Reload
+    </button>
+  </div>
+
+  @if (loading) {
+  <div class="setting-form"><div class="form-section policy-muted">Loading policy…</div></div>
+  } @else if (snapshot) {
+  <div class="setting-form">
+    @if (headlessOpen) {
+    <div class="policy-warning">
+      <mat-icon>warning</mat-icon>
+      <span>Headless has no approval: <b>defaults.headless = "allow"</b>. This stays visible while the guardrail is off.</span>
+    </div>
+    }
+
+    <div class="form-section">
+      <div class="section-title">Defaults</div>
+      <div class="policy-grid">
+        <div>headless</div><div><b>{{ defaults?.headless }}</b></div>
+        <div>ui</div><div><b>{{ defaults?.ui }}</b></div>
+        <div>grantTtlMs</div><div><b>{{ defaults?.grantTtlMs }}</b> ({{ (defaults?.grantTtlMs || 0) / 60000 }} min)</div>
+        <div>auditRetentionDays</div><div><b>{{ defaults?.auditRetentionDays }}</b></div>
+        <div>acknowledgeRisk</div><div><b>{{ snapshot.policy.acknowledgeRisk }}</b></div>
+      </div>
+    </div>
+
+    <div class="form-section">
+      <div class="section-title">Effective rules</div>
+      @for (rule of snapshot.effectiveRules; track rule.id) {
+      <div class="policy-row">
+        <div class="policy-row-main">
+          <div class="policy-row-title">
+            <span class="policy-badge" [class.builtin]="rule.source === 'builtin'">{{ rule.source }}</span>
+            <b>{{ rule.id }}</b>
+          </div>
+          <div class="policy-muted policy-mono">{{ whenText(rule) }}</div>
+          @if (rule.reason) { <div class="policy-muted">{{ rule.reason }}</div> }
+        </div>
+        @if (rule.source === 'builtin') {
+        <select class="policy-select" [ngModel]="rule.decision" (ngModelChange)="setDecision(rule, $event)">
+          <option value="allow">allow</option>
+          <option value="ask">ask</option>
+          <option value="deny">deny</option>
+        </select>
+        } @else {
+        <span class="policy-decision" [class.allow]="rule.decision === 'allow'" [class.ask]="rule.decision === 'ask'" [class.deny]="rule.decision === 'deny'">{{ rule.decision }}</span>
+        }
+      </div>
+      }
+    </div>
+
+    <div class="form-section">
+      <div class="section-title">Active grants</div>
+      <div class="policy-prefix">
+        <input class="policy-input" type="text" placeholder="Revoke by scope prefix, e.g. profile:abc#" [(ngModel)]="revokePrefix" />
+        <button mat-stroked-button color="warn" (click)="revokeByPrefix()" [disabled]="!revokePrefix.trim()">Revoke prefix</button>
+      </div>
+      @if (snapshot.grants.length === 0) {
+      <div class="policy-muted">No active grants.</div>
+      } @else {
+      @for (grant of snapshot.grants; track grant.id) {
+      <div class="policy-row">
+        <div class="policy-row-main">
+          <div class="policy-row-title"><b class="policy-mono">{{ grant.scope }}</b></div>
+          <div class="policy-muted">expires {{ grant.expiresAt }} · policy {{ grant.policyId }} · request {{ grant.requestId || '—' }}</div>
+        </div>
+        <button mat-stroked-button color="warn" (click)="revoke(grant)">Revoke</button>
+      </div>
+      }
+      }
+    </div>
+  </div>
+  }
+</div>

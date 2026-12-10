@@ -7,9 +7,20 @@
   "profileType": "SPICE_REMOTE_DESKTOP",
   "defaultPort": 5900,
   "icon": "desktop_windows",
+  "dependencies": [
+    "ws",
+    "find-free-ports",
+    "net",
+    "tls"
+  ],
   "enabled": true,
-  "secretTypes": ["PASSWORD_ONLY"],
-  "supportedAuthTypes": ["login", "secret"],
+  "secretTypes": [
+    "PASSWORD_ONLY"
+  ],
+  "supportedAuthTypes": [
+    "login",
+    "secret"
+  ],
   "backend": "./backend/index.js",
   "frontend": {
     "entry": "./frontend/index.js",
@@ -17,8 +28,16 @@
     "sessionElement": "spice-session"
   },
   "ipc": {
-    "send": ["session.disconnect.rd.spice"],
-    "invoke": ["session.open.rd.spice"],
-    "on": ["session.connect.rd.spice", "session.disconnect.rd.spice", "error"]
+    "send": [
+      "session.disconnect.rd.spice"
+    ],
+    "invoke": [
+      "session.open.rd.spice"
+    ],
+    "on": [
+      "session.connect.rd.spice",
+      "session.disconnect.rd.spice",
+      "error"
+    ]
   }
 }

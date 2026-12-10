@@ -1,0 +1,44 @@
+services:
+  # Overlay for the manual desktop e2e run: the Electron app runs on the host,
+  # so the containers must publish their ports on loopback.
+  #
+  #   docker compose -f test/integration/docker-compose.yml \
+  #                  -f test/integration/docker-compose.e2e.yml up -d --build --wait vnc rdp sshd
+  #   npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts test/e2e/_18_ssh_tab.spec.ts
+  #   docker compose -f test/integration/docker-compose.yml \
+  #                  -f test/integration/docker-compose.e2e.yml down -v
+  #
+  # sshd is published for _18_ssh_tab.spec.ts: the Electron app dials it from
+  # the host. Loopback only — a bare 2222:22 would expose a password-auth test
+  # box to the LAN.
+  sshd:
+    ports:
+      - "127.0.0.1:2222:22"
+
+  ftp:
+    environment:
+      # Keep the server's advertised passive range and the published host
+      # range identical. Override both when the default range is taken
+      # (e.g. YAET_E2E_FTP_PASSIVE_MIN=40000 YAET_E2E_FTP_PASSIVE_MAX=40010).
+      - YAET_IT_FTP_PASSIVE_MIN=${YAET_E2E_FTP_PASSIVE_MIN:-30000}
+      - YAET_IT_FTP_PASSIVE_MAX=${YAET_E2E_FTP_PASSIVE_MAX:-30010}
+    ports:
+      - "127.0.0.1:2021:21"
+      # proftpd passive data range — without this the data channel never opens
+      - "127.0.0.1:${YAET_E2E_FTP_PASSIVE_MIN:-30000}-${YAET_E2E_FTP_PASSIVE_MAX:-30010}:${YAET_E2E_FTP_PASSIVE_MIN:-30000}-${YAET_E2E_FTP_PASSIVE_MAX:-30010}"
+
+  samba:
+    ports:
+      - "127.0.0.1:1445:445"
+
+  telnetd:
+    ports:
+      - "127.0.0.1:2323:23"
+
+  vnc:
+    ports:
+      - "127.0.0.1:15900:5900"
+
+  rdp:
+    ports:
+      - "127.0.0.1:13389:3389"

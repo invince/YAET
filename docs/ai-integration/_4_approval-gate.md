@@ -4,6 +4,8 @@
 > Last updated: 2026-09-05
 >
 > **命名说明**：本文件原为 `_4_security.md`，2026-12-05 重命名为 `_4_approval-gate.md`。它描述的是**内置 AI 的 Phase 4 审批门实现**（ApprovalManager / banner / IPC），不是 YAET 的整体安全模型；跨 adapter 的执行策略（policy / 审计 / grant）见 issue #275–#280。
+>
+> **Historical design record — not a description of the current tree.** Written when the built-in chat's approval gate was designed. Two things have since changed: every agent call (built-in AI, MCP, ACP) now passes the shared execution policy and writes the audit trail, and the "Future" item *Audit log* exists. The single approval queue for all surfaces shipped in **#277** (`runtime/policy/approvalQueue.js`); `runtime/core/approvalManager.js` is now only the command-rule bridge, and MCP/ACP `ask` verdicts still fail closed to `deny` when no UI is present. Current contract: [AI-Integration.md](../AI-Integration.md) and [execution-lifecycle.md](../execution-lifecycle.md).
 
 ---
 

@@ -4,6 +4,7 @@
  */
 module.exports = {
   exec: require('./exec'),
+  connectors: require('./connectors'),
   files: require('./files'),
   sessions: require('./sessions'),
   profiles: require('./profiles'),

@@ -1,6 +1,6 @@
 const readline = require('readline');
 const crypto = require('crypto');
-const { auditToolCall } = require('../../runtime/audit/auditLog');
+const { runTool, recordUnknownTool, recordParseError } = require('../../runtime/execution/toolRunner');
 
 // `session/prompt` is a text prompt, not a tool runner. This server has no
 // model, so it historically called every registered tool with
@@ -17,8 +17,9 @@ const PROMPT_EXCLUDED_TOOLS = new Set([
 ]);
 
 class ACPServer {
-  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
+  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }, options = {}) {
     this.serverInfo = serverInfo;
+    this.policyContext = { rules: options.rules, env: options.env };
     this.tools = new Map();
     this.sessions = new Map();
     this._requestId = 0;
@@ -98,14 +99,20 @@ class ACPServer {
 
     for (const [toolName, tool] of this.tools) {
       if (PROMPT_EXCLUDED_TOOLS.has(toolName)) continue;
+      const args = { prompt: promptText, sessionId, model: model || session.model };
       try {
-        const args = { prompt: promptText, sessionId, model: model || session.model };
-        const result = await tool.handler(args);
-        this._auditToolCall(toolName, args, result, null);
+        const result = await runTool({
+          name: toolName,
+          args,
+          source: 'acp',
+          rules: this.policyContext?.rules,
+          env: this.policyContext?.env,
+          execute: () => tool.handler(args),
+        });
         const resultStr = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         accumulatedResult += `\n[Tool: ${toolName}]\n${resultStr}\n`;
       } catch (err) {
-        this._auditToolCall(toolName, { prompt: promptText, sessionId, model: model || session.model }, null, err);
+        // runTool already wrote the failed result; never duplicate it here.
         accumulatedResult += `\n[Tool: ${toolName} Error: ${err.message}]\n`;
       }
     }
@@ -139,19 +146,32 @@ class ACPServer {
   async _handleToolCall(params, id) {
     const { name, arguments: args } = params || {};
     if (!name || !this.tools.has(name)) {
+      recordUnknownTool({
+        source: 'acp',
+        name,
+        args: args || {},
+        errorCode: name ? 'UNKNOWN_TOOL' : 'MISSING_TOOL_NAME',
+      });
       return this._createError(id, -32602, `Unknown tool: ${name}`);
     }
 
+    const tool = this.tools.get(name);
     try {
-      const result = await this.tools.get(name).handler(args || {});
-      this._auditToolCall(name, args || {}, result, null);
+      const result = await runTool({
+        name,
+        args: args || {},
+        source: 'acp',
+        rules: this.policyContext?.rules,
+        env: this.policyContext?.env,
+        execute: () => tool.handler(args || {}),
+      });
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: { type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) },
         ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
-      this._auditToolCall(name, args || {}, null, error);
+      // runTool already wrote the failed result; never duplicate it here.
       const errorData = {};
       if (error.code) errorData.code = error.code;
       if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
@@ -169,14 +189,6 @@ class ACPServer {
 
   _createError(id, code, message) {
     return { jsonrpc: '2.0', id, error: { code, message } };
-  }
-
-  _auditToolCall(tool, args, result, error) {
-    if (typeof this.auditToolCall === 'function') {
-      this.auditToolCall({ tool, args, result, error });
-      return;
-    }
-    auditToolCall({ tool, args, result, error });
   }
 
   async runStdio(input = process.stdin, output = process.stdout) {
@@ -198,7 +210,12 @@ class ACPServer {
           output.write(JSON.stringify(response) + '\n');
         }
       } catch (err) {
-        if (request?.id != null) {
+        if (!request) {
+          recordParseError({ source: 'acp', error: err });
+          // JSON-RPC 2.0: a parse error has no request id, so the response
+          // carries id:null. Staying silent would leave the client waiting.
+          output.write(JSON.stringify(this._createError(null, -32700, `Parse error: ${err.message}`)) + '\n');
+        } else if (request.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
           output.write(JSON.stringify(errorResp) + '\n');
         }

@@ -9,6 +9,7 @@ import {SettingStorageService} from '../../../services/setting-storage.service';
 import {ProxyStorageService} from '../../../services/proxy-storage.service';
 import {SettingService} from '../../../services/setting.service';
 import {PluginRegistryService} from '../../../plugin/services/plugin-registry.service';
+import {SecretType} from '../../../domain/Secret';
 
 describe('ProfileFormComponent dynamic plugin controls', () => {
   let fixture: ComponentFixture<ProfileFormComponent>;
@@ -22,6 +23,9 @@ describe('ProfileFormComponent dynamic plugin controls', () => {
   const registry = {
     getFormMetadata: (type: string) => metadata.get(type) ?? null,
     getProfileFormComponent: () => null,
+    getPlugin: (type: string) => type === 'TELNET_TERMINAL'
+      ? {manifest: {secretTypes: ['LOGIN_PASSWORD', 'PASSWORD_ONLY']}}
+      : null,
     getPluginSupportsProxy: () => false,
     getCategoryTypes: () => [],
     getExternalPluginsByCategory: () => [],
@@ -82,5 +86,21 @@ describe('ProfileFormComponent dynamic plugin controls', () => {
 
     expect(component.form.contains('rdpProfileForm')).toBeTrue();
     expect(component.form.get('rdpProfileForm')?.value).toEqual({host: 'rdp.example.com'});
+  });
+
+  it('takes the shared terminal form secret types from the plugin manifest', () => {
+    component.form.get('profileType')?.setValue('TELNET_TERMINAL');
+
+    expect(component.getPluginSecretTypes()).toEqual([SecretType.LOGIN_PASSWORD, SecretType.PASSWORD_ONLY]);
+    expect(component.getPluginFormInputs()).toEqual(jasmine.objectContaining({
+      type: 'telnet',
+      supportedSecretType: [SecretType.LOGIN_PASSWORD, SecretType.PASSWORD_ONLY],
+    }));
+  });
+
+  it('falls back to login/password-only secrets when the plugin declares none', () => {
+    component.form.get('profileType')?.setValue('UNKNOWN_TERMINAL');
+
+    expect(component.getPluginSecretTypes()).toEqual([SecretType.LOGIN_PASSWORD, SecretType.PASSWORD_ONLY]);
   });
 });

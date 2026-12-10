@@ -1,5 +1,8 @@
 const { createBuiltinAiHandlers } = require('../../runtime/tools/builtin-ai');
 const { createSharedTools } = require('../../runtime/tools/shared');
+const { createPolicyEnv, sanitizeCommandRules } = require('../../runtime/policy');
+const { buildApprovalRules } = require('../../runtime/policy/approvalRules');
+const { runTool } = require('../../runtime/execution/toolRunner');
 
 /**
  * These four names also exist for MCP/ACP, so their schema is taken from the
@@ -26,6 +29,7 @@ function sharedBackedDefinitions() {
     getMasterKey: unused,
     createSshSession: unused,
     createScpExplorer: unused,
+    origin: { caller: 'ai', uiPresent: true },
   });
   return tools
     .filter((tool) => SHARED_BACKED_AI_NAMES.includes(tool.name))
@@ -553,29 +557,82 @@ function getToolDefinitions() {
   ];
 }
 
-const SENSITIVE_TOOLS = ['local_execute', 'session_send', 'session_attach'];
+/**
+ * Ask the shared approval queue. Rejection is a normal lifecycle outcome: the
+ * agent runner returns POLICY_DENIED, the handler never runs.
+ */
+function grantScopeFor(action, args = {}) {
+  if (args.profileId) return `profile:${args.profileId}#${action.verb}`;
+  if (String(action.verb || '').startsWith('session.')) {
+    const sessionId = args.sessionId || args.id;
+    if (sessionId) return `session:${sessionId}#${action.verb}`;
+  }
+  const filePath = args.localPath || args.path;
+  if (filePath) return `path:${filePath}`;
+  return null;
+}
 
-// P0-2: file-mutating tools always go through the approval gate (auto mode
-// prompts for them, see ApprovalManager._isDangerous). Read-only tools
-// (yaet_profiles, *_list_files, *_read_file, *_search_files, session_*) don't.
-const DESTRUCTIVE_FILE_TOOL_SUFFIX = /_(write_file|delete_files|rename_file|copy_files|move_files|create_folder|download_file)$/;
-
-function needsApproval(toolName) {
-  return SENSITIVE_TOOLS.includes(toolName) || DESTRUCTIVE_FILE_TOOL_SUFFIX.test(toolName || '');
+function approvalFor(runtime, sessionContext, args) {
+  return (action, verdict) => {
+    const queue = runtime?.approvalQueue;
+    if (!queue || typeof queue.request !== 'function') return false;
+    const grantScope = grantScopeFor(action, args);
+    const grantTtlMs = sessionContext.grantTtlMs
+      ?? runtime?.policyStore?.getDefaults?.().grantTtlMs
+      ?? 10 * 60 * 1000;
+    return queue.request({
+      action,
+      policyId: verdict.policyId,
+      uiPresent: sessionContext.uiPresent !== false,
+      foreground: sessionContext.foreground !== false,
+      signal: sessionContext.signal,
+      grantScope: grantScope || undefined,
+      grantTtlMs,
+      meta: {
+        kind: 'tool',
+        toolName: action.tool,
+        args: args || {},
+        grantScope,
+        grantTtlMs,
+      },
+    }).then((outcome) => !!outcome.approved);
+  };
 }
 
 async function executeTool(runtime, toolName, args, sessionContext = {}) {
-  if (needsApproval(toolName) && runtime?.approvalManager) {
-    const result = await runtime.approvalManager.request(toolName, args);
-    if (!result.approved) {
-      return { error: `Command rejected: ${result.reason}` };
-    }
-  }
-
+  const policyStore = runtime?.policyStore;
+  const policy = policyStore ? policyStore.get() : null;
+  const commandRules = policyStore
+    ? policyStore.getCommandRules()
+    : sanitizeCommandRules(sessionContext.safetyRules || null);
+  const policyEnv = createPolicyEnv({
+    downloadDir: sessionContext.downloadDir,
+    commandRules,
+    grants: runtime?.grantStore || null,
+    policyDefaults: policy ? policy.defaults : null,
+    policyAcknowledgedRisk: policy ? policy.acknowledgeRisk : false,
+  });
+  const rules = policyStore ? policyStore.getEffectiveRules() : buildApprovalRules(commandRules.mode);
   const handlers = createBuiltinAiHandlers({ runtime, sessionContext });
   const handler = handlers[toolName];
-  if (!handler) throw new Error(`Unknown tool: ${toolName}`);
-  return handler(args);
+
+  return runTool({
+    name: toolName,
+    args,
+    source: 'ai',
+    agent: 'ai',
+    env: policyEnv,
+    rules,
+    approval: approvalFor(runtime, sessionContext, args),
+    execute: async () => {
+      if (!handler) {
+        const error = new Error(`Unknown tool: ${toolName}`);
+        error.code = 'UNKNOWN_TOOL';
+        throw error;
+      }
+      return handler(args);
+    },
+  });
 }
 
 module.exports = { getToolDefinitions, executeTool };

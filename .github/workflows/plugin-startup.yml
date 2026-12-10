@@ -1,0 +1,86 @@
+name: Bundled Plugin Startup
+
+# Issue #318: actually fork all 10 real bundled plugin backends, assert ready +
+# route/connector registration on both entries (GUI PluginManager and headless
+# bootstrapPlugins), and record cold/hot startup + RSS/PSS numbers.
+#
+# The numbers are printed and uploaded, never compared to a threshold: a slower
+# runner must not fail the build. What *is* red is a plugin that never becomes
+# ready, or a declared route/connector that stops registering. The validator
+# self-test proves that check can fail before the real run.
+
+on:
+  workflow_dispatch:
+  # This repo works by pushing `master-2027` directly - pull requests are the
+  # exception, not the rule - so a `pull_request`-only trigger would never fire.
+  # (The paths are spelled out twice on purpose: YAML anchors are not something to
+  # bet a CI trigger on.)
+  push:
+    branches:
+      - master-2027
+      - master
+    paths:
+      - 'plugins/**'
+      - 'back/src/runtime/core/pluginHost.js'
+      - 'back/src/runtime/core/pluginRuntime/**'
+      - 'back/src/runtime/connectors/**'
+      - 'back/src/host/plugins/**'
+      - 'scripts/plugin-startup.js'
+      - 'package.json'
+      - '.github/workflows/plugin-startup.yml'
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - 'back/src/runtime/core/pluginHost.js'
+      - 'back/src/runtime/core/pluginRuntime/**'
+      - 'back/src/runtime/connectors/**'
+      - 'back/src/host/plugins/**'
+      - 'scripts/plugin-startup.js'
+      - 'package.json'
+      - '.github/workflows/plugin-startup.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Prime node-gyp headers
+        # Same tar-8/node-gyp workaround as the e2e and release jobs.
+        shell: bash
+        run: |
+          set -euo pipefail
+          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
+          echo "priming node headers with node-gyp@$NG_VERSION"
+          work="$(mktemp -d)"
+          cd "$work"
+          npx --yes "node-gyp@$NG_VERSION" install
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validator self-test
+        # Fails if the check ever stops rejecting a missing or unready plugin.
+        run: node scripts/plugin-startup.js --self-test
+
+      - name: Start all bundled plugins (GUI + headless)
+        run: npm run startup:plugins -- --json --out plugin-startup.json
+
+      - name: Upload measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-startup
+          path: plugin-startup.json
+          if-no-files-found: ignore
+          retention-days: 14

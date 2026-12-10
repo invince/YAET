@@ -55,42 +55,37 @@ YAET 是一款基于 Angular 和 Electron 构建的全能远程连接管理工�
 
 ### 🏗️ 架构
 
-YAET 采用**四层架构**，分离关注点并支持多协议访问：
+YAET 将协议适配器、执行生命周期、业务操作与连接器插件分开：
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    接口层 (适配器)                                │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
-│  │ Electron  │  │AI Chat   │  │MCP Server│  │ACP Server    │   │
-│  │ IPC 适配器│  │(36 工具) │  │(stdio)   │  │(stdin/stdout)│   │
-│  └─────┬─────┘  └─────┬────┘  └─────┬────┘  └──────┬───────┘   │
-│        └───────────────┴─────────────┴──────────────┘           │
-├─────────────────────────────────────────────────────────────────┤
-│                    运行时层 (逻辑)                               │
-│  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
-│  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
-│  │(门面)      │ │(AI 上下文)    │ │(命令审批)            │     │
-│  └─────┬──────┘ └───────────────┘ └──────────────────────┘     │
-├─────────────────────────────────────────────────────────────────┤
-│                    插件层 (连接器)                               │
-│  ┌──────┐┌──────┐┌──────┐┌──────┐┌─────┐┌─────┐┌─────┐       │
-│  │ SSH  ││Telnet││WinRM ││Serial││SCP  ││FTP  ││VNC  │ ...   │
-│  └──────┘└──────┘└──────┘└──────┘└─────┘└─────┘└─────┘       │
-├─────────────────────────────────────────────────────────────────┤
-│                    服务层 (基础设施)                              │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐  │
-│  │ConfigService│ │SecuritySvc │ │ProxyService│ │CloudService│  │
-│  │JSON 读写    │ │加密        │ │SOCKS/HTTP  │ │Git 同步    │  │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Adapters["适配器"]
+        Agent["MCP · ACP · 内置 AI Chat"]
+        Human["Electron IPC · CLI"]
+    end
+    subgraph Runtime["运行时"]
+        AE["AgentExecution<br/>策略 · 审批 · 审计"]
+        HE["HumanExecution<br/>审计，不走 Agent Policy"]
+        Tools["工具"]
+        Ops["Ops"]
+        Core["核心与服务<br/>会话 · 配置 · 凭据 · 代理 · Git 同步"]
+        AE --> Tools --> Ops
+        HE --> Ops
+        Ops --> Core
+    end
+    Plugins["连接器插件<br/>SSH · Telnet · WinRM · Serial<br/>SFTP · FTP · SMB · VNC · RDP"]
+    Agent --> AE
+    Human --> HE
+    Core --> Plugins
 ```
 
-> `AI Chat（36 工具）` 方框仅指 Electron 内置 AI Chat；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 21 个工具。
+> 内置 AI Chat 有自己的 36 个工具；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 21 个共享工具。所有 agent 入口走同一条生命周期 —— 见 `docs/execution-lifecycle.md`。
 
-- **运行时层**零 Electron 依赖 — 所有适配器共享
-- **插件层**使所有连接类型可互换和可扩展
-- **适配器层**是薄协议桥接 — 添加新接口只需添加新适配器
-- **凭据永不暴露给 AI** — 只有配置 ID 跨进程边界
+- **运行时层**零 Electron 依赖 — 所有适配器共享，且策略 / 审批 / 审计只在这里存在
+- **插件层**使所有连接类型可互换（`bootstrapPlugins()` 是组装根）
+- **适配器层**是薄协议桥接 — 添加新接口只需添加新适配器，不会多出一条策略路径
+- **凭据永不进入 agent** — agent 面只接受 `profileId`，手工 host/username/password 会被拒绝
+- **人侧入口只审计、不做策略门禁**；agent 入口两者都有，且无 UI 时 `ask` 一律降级为拒绝
 
 ### 🎨 其他特性
 - 多标签页界面，支持多个并发连接
@@ -111,9 +106,10 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **两种提供商模式**：
   - **Web 模式**：通过 URL 和 API Key 连接任意 OpenAI 兼容 API（OpenAI、本地 LLM 等）
 - **代理模式**：允许 AI 直接在终端中执行命令，实现自主问题解决
-- **内置 AI Chat（36 个工具）**：配置管理、终端执行、SCP/FTP/Samba 文件操作、会话管理、隧道控制
+- **内置 AI Chat（36 个工具）**：配置管理、本地执行、SCP/FTP/Samba 文件操作、PTY 会话
 - **上下文感知**：可就当前终端输出或特定会话上下文提问
 - **命令审批**：危险命令需要用户批准后才能执行
+- **执行策略 + 审计**：每次 agent 调用先过 verb/effect 策略，再落 `ingress → decision → result` 三行审计；人的操作（UI、CLI）也记录。详见 [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
 - **持久聊天记录**：管理多个聊天会话，支持持久存储、重命名和历史追踪
 - **可拖拽聊天面板**：可调整大小和位置的浮动聊天窗口
 
@@ -134,21 +130,13 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **执行结果信封**：`ssh_execute`、`ssh_sudo_execute`、`local_execute` 返回 `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}`；非零退出码是命令数据而不是协议错误，stdout/stderr 默认每流 64 KiB 截断，可用 `YAET_MCP_MAX_OUTPUT_BYTES` 调整
 - **远程文件分页**：`scp_list_files` 默认列 `/`，支持 `limit`/`offset`/`sort`；`scp_read_file` 支持按字节 `offset`/`limit`/`maxBytes` 分页，返回 `truncated` 与下一页提示，并把含 NUL 字节的文件标记为 `binary`
 - **MCP SCP 文件契约**：`scp_write_file` 只向绝对远端路径写入 UTF-8 文本，且只有在父目录已存在时才执行；目标已存在时，不传 `overwrite:true` 会原子地以 `FILE_EXISTS` 失败。`scp_delete_file` 删除文件路径，并返回规范化的 `deleted` 对象
-- **凭据解析**：优先传 YAET 配置 ID（`profileId`，来自 `yaet_profiles`）；`profileName` 仍作为便利别名。服务器自己从加密库里解析 host/port/username/password/key —— agent 全程不接触凭据。手动 `host/username/password` 对一次性主机仍保留；但明文 `password` 默认会被拒绝（`PLAINTEXT_PASSWORD_FORBIDDEN`），需设 `YAET_MCP_ALLOW_PLAINTEXT=1` 才放行，否则应改用 profile
+- **凭据解析**：MCP/ACP 的远程 SSH 操作必须使用 `profileId`（优先，从 `yaet_profiles` 获取）或 `profileName`。连接凭据由 YAET 进程内部解析。
 - **零凭据提示词**：可以把完整的 SSH/SCP/SFTP 能力交给 agent，而它永远拿不到地址、登录名和密码 —— 见下方 [凭据永不进入 agent 上下文](#-凭据永不进入-agent-上下文profileid)
 - **已验证**：Hermes agent ✅
 
 #### 🔐 凭据永不进入 agent 上下文（`profileId`）
 
 所有 `ssh_*` / `scp_*` 工具都优先用 `profileId` 代替 `host` + `username` + `password`；`profileName` 仍作为便利别名保留。MCP 服务器在 **YAET 进程内部**用主密钥解密 `~/.yaet/profiles.json` / `secrets.json`，解析出该配置，再把连接参数直接交给 SSH/SFTP 连接器。agent 看不到地址、看不到登录名、也看不到密码——它只会说出一个配置 ID/别名，而 `yaet_profiles` 输出里也只有这些身份。
-
-| | 手动传凭据 | `profileId` / 别名 |
-|---|---|---|
-| 模型需要提供什么 | host、username、password | 一个配置 ID（或别名） |
-| 聊天记录 / 工具调用记录里留下什么 | 全部，且永久 | 只有配置 ID/别名 |
-| agent 日志、MCP stderr、服务商请求日志里留下什么 | 密码 | 无任何机密 |
-| 轮换密码 | 改每一处 prompt、配置、脚本 | 在 YAET 里改一次，其它都不用动 |
-| 提示词注入或会话日志泄露的后果 | 攻击者拿到可用凭据 | 上下文里根本没有凭据可偷 |
 
 配置只需做一次，而且是在 agent 之外完成的：在 YAET 应用里把每台主机加成一条 SSH 配置（`yaet_profiles` 列出的就是这些配置）。任何 prompt、脚本、配置都不需要知道凭据。
 
@@ -202,8 +190,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 **几个边界**
 
 - `profileId` 是稳定选择器，传入时优先解析。`profileName` 仍作为便利别名保留；它先精确匹配名称，再唯一前缀匹配（`"DG"` → `"DGX"`）；前缀有歧义直接报错并列出候选（`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`），不会瞎猜。
-- 传入 `profileId` 或 `profileName` 后，`host` / `username` / `password` 一律忽略——配置优先。
-- 手动 `host/username/password` 仍可用于还没建配置的主机，但那样密码**确实**会进入 agent 上下文。安全做法是建一个配置。
+- Agent 工具拒绝手填 `host`、`port`、`username`、`password`、`privateKey`，即使同时指定有效 profile，也会返回 `MANUAL_CREDENTIALS_FORBIDDEN`。供人使用的 [`known-hosts` CLI](docs/headless-cli.md) 仍支持手填主机。
 - 脱敏止步于凭据边界：命令的**输出**依然会回到 agent，所以别用这些工具去 `cat` 密钥文件。
 - 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
 
@@ -212,7 +199,7 @@ YAET 采用**四层架构**，分离关注点并支持多协议访问：
 - **源码运行**：`npm run acp`（即 `node back/src/adapter/cli/index.js acp`），同一个服务器
 - **会话管理**：创建、提示、关闭会话
 - **工具（21 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`session_*`
-- **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`back/src/adapter/mcp/tools/*`、`back/src/runtime/exec/*`、`back/src/runtime/session/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
+- **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`back/src/runtime/tools/shared/*`、`back/src/runtime/exec/*`、`back/src/runtime/session/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
 - **共享 PTY 会话能力**：ACP 暴露与 MCP 相同的 `session_attach`、`session_send`、`session_read`、`session_close`、`session_list` 工具；ACP 协议自身的 `session/new`、`session/prompt`、`session/close` 与这些工具返回的 PTY `sessionId` 彼此独立
 
 主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都直接指向安装好的 YAET 二进制（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：
@@ -274,7 +261,7 @@ Environment=YAET_MASTER_KEY_FILE=/run/credentials/yaet.service/yaet_master_key
 LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 ```
 
-**无头 CLI（只读摆渡）**：无桌面机器上按 `masterkey set` → `cloud download` → `doctor` → `--mcp` 四步摆渡后开服（安装后二进制直接认裸子命令，`--cli …` 写法等价）。AppImage 需要 FUSE，服务器上优先用 .deb 或 `--appimage-extract`。完整流程与命令手册见 [docs/headless-cli.md](docs/headless-cli.md)。
+**无头 CLI（只读摆渡）**：无桌面机器上按 `doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download` → `doctor` → `--mcp` 摆渡后开服（安装后二进制直接认 `masterkey` / `cloud` / `doctor` / `upgrade` 裸子命令，`--cli …` 写法对包括 `known-hosts` 在内的所有子命令都等价）。AppImage 需要 FUSE，服务器上优先用 .deb。完整流程与命令手册见 [docs/headless-cli.md](docs/headless-cli.md)。
 
 **CLI 模式只负责同步 profile secret，不负责创建。** 无头模式没有 GUI 配置编辑器，请先在桌面版里创建或轮换连接及其凭据。典型场景：在 PC 上配置好所有连接 → 同步到自建 Gitea → 准备一台 Ubuntu Server → 安装 Hermes → 再安装 YAET headless CLI 并执行 `cloud setup` / `cloud download` 同步配置。之后 Hermes 就能通过 MCP 调用 `yaet_profiles`，访问这些预先配置好的远程连接，全程拿不到密码。
 
@@ -285,13 +272,13 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 - **自包含后端**：外部插件通过 `context.projectRequire()` 或自管理的 `package.json` 解析 npm 依赖
 - **动态前端加载**：外部插件的前端 bundle 在运行时通过 IPC 加载 — 无需重新构建
 - **共享 UI**：插件可以复用核心组件，如 `TerminalComponent`、`FileExplorerComponent` 和 `RemoteTerminalProfileFormComponent`
-- **4 个示例插件**：参见 [`ext-plugins-example/`](ext-plugins-example/) — WebDAV、SPICE、S3、Docker
+- **3 个示例插件**：参见 [`ext-plugins-example/`](ext-plugins-example/) — WebDAV、SPICE、S3
 - 详见 [docs/plugin-development.md](docs/plugin-development.md) 了解如何编写自己的插件
 
 ## 环境要求
 
-- **Node.js**：v20.19+ 或 v22.12+ 或 v24+
-- **Angular CLI**：20.3.x
+- **Node.js**：22.22.3 及以上（见 [`package.json`](package.json) 的 `engines`；CI 使用 Node 22）
+- **Angular CLI**：22.3.x
 - **Python 3.x**：原生模块编译所需
   - **注意**：如果使用 Python 3.13+，必须先安装 setuptools：`pip install setuptools`
 - **构建工具**（Windows）：
@@ -395,15 +382,46 @@ Electron 主进程模块（runtime、隧道、SOCKS 服务、MCP 服务器）使
 npm run test:main
 ```
 
+该脚本显式列出要跑的 spec 文件（`node --test <file> …`），没有 glob —— 新增的主进程 spec 必须加进这个列表，否则永远不会被执行。
+
+### 集成测试（Docker，手动）
+
+协议层测试跑在**容器里的真实服务器**上（OpenSSH、ProFTPD、Samba、telnetd、x11vnc、xrdp），而不是进程内 mock。它们**不**属于 `npm test`、`npm run test:main` 或任何构建/PR 流程：只能手动跑，以及在大重构前后跑。
+
+```bash
+npm run test:integration:docker   # 构建 + 等 sshd 就绪，然后跑 specs
+npm run test:integration:down     # 关掉容器和卷
+```
+
+**为什么用真服务器：** 同一个库的 `ssh2.Server` 配 `ssh2.Client` 只能证明 ssh2 跟自己一致 —— KEX、密码认证、PTY 行规程和 sftp 子系统只有在对面是 OpenSSH 时才可信（SMB/FTP 根本无法手写）。真服务器不擅长的边界情况（半开 socket、运行中换主机密钥、超时）反而用小型进程内 harness。
+
+**隔离：** 测试容器把仓库**只读**挂载（`.:/src:ro`），`/tmp` 用 tmpfs，`YAET_HOME=/tmp/yaet`，所以想写仓库的测试会以 `EROFS` 大声失败，真实的 `~/.yaet` 也碰不到。可以自己验证：
+
+```bash
+docker compose -f test/integration/docker-compose.yml run --rm test touch /src/x   # → Read-only file system
+```
+
+`test/` 下按契约分层：`test/e2e/`（Playwright + Electron）与 `test/integration/`（容器里的真服务器）。两层的编写规则（真实服务器、不刷绿漆、服务端断言、变异验证、串行执行）见 [`test/README.md`](test/README.md)；harness 细节与坑见 [`test/integration/README.md`](test/integration/README.md)。用例清单：[`test/Integration-TestPlan.md`](test/Integration-TestPlan.md)。
+
+**集成测试清单：** Docker 套件包含 5 个 spec，共 53 个用例。
+
+| 套件 | 真实服务 | 用例数 |
+|---|---|---:|
+| [SSH](test/integration/ssh/ssh.connector.integration.spec.js) | OpenSSH | 11 |
+| [Telnet](test/integration/telnet/telnet.connector.integration.spec.js) | telnetd + SOCKS5 | 8 |
+| [文件浏览器](test/integration/files/fileExplorer.integration.spec.js) | SFTP / ProFTPD / Samba | 31 |
+| [VNC](test/integration/vnc/vnc.desktop.integration.spec.js) | x11vnc | 1 |
+| [RDP](test/integration/rdp/rdp.proxy.integration.spec.js) | xrdp | 2 |
+
 ### E2E 测试
 
 E2E 测试使用 **Playwright + Electron**，在编译后的 Angular 构建上运行完整的 Electron 应用实例。测试验证 UI 交互、IPC 通信和 CRUD 流程。
 
 ```bash
-# 运行 E2E 测试（默认无头模式）
+# 运行 E2E 测试（CI 里由 xvfb 提供显示，不需要桌面）
 npm run test:e2e
 
-# 运行 E2E 测试（显示窗口，用于调试）
+# 同样的套件，附带 YAET_SHOW_WINDOW=1（窗口本来就可见）
 npm run test:e2e:headed
 
 # 运行单个测试文件
@@ -417,13 +435,14 @@ npx playwright test -g "add Password Only"
 - 先编译 Angular（`ng build`），然后 Electron 加载编译产物
 - 每个测试使用独立的临时目录启动全新 Electron 实例
 - 模拟密钥链（[`security.mock.js`](back/src/adapter/ipc/security.mock.js)）替代操作系统密钥链 —— 不接触系统凭据。仅在 e2e 测试中通过 [`electronMain.e2e.js`](back/src/host/electron/electronMain.e2e.js) 加载（在 `require.cache` 中拦截真实 `security.js`）；生产应用始终使用真实系统密钥链（keytar）。
-- 测试默认**无头**运行。设置 `YAET_SHOW_WINDOW=1` 可显示窗口
+- 测试在 CI 里**无头**运行：套件由 `xvfb-run` 包裹（`.github/workflows/build.yml`），不需要显示器。本地 Playwright 会拉起真实 Electron 窗口并在其中驱动 —— `npm run test:e2e:headed` 只是设置 `YAET_SHOW_WINDOW=1`，当前 harness 并不读取它
 - CI 在每次版本标签（`v*`）推送时先跑全量 E2E（绿了才发布，[`.github/workflows/build.yml`](.github/workflows/build.yml)）；该套件同样跑在沙盒渲染器下，覆盖生产安全姿态
 
-**当前覆盖（164 个 E2E 测试）：**
+**当前覆盖（173 个 E2E 用例，分布在 20 个 spec 文件，数据来自 `npx playwright test --list`；`_17_remote_desktop` 的 2 个用例需要容器栈，未设置 `YAET_E2E_DESKTOP_CONTAINERS=1` 时报告 `skipped`）：**
 
 | 模块 | 测试数 | 状态 |
 |---------|-------|--------|
+| 应用冒烟（preload、IPC） | 4 | ✅ |
 | 1. 应用启动 | 7 | ✅ |
 | 2. 主密钥与密钥管理 | 19 | ✅ |
 | 3. 设置菜单 | 29 | ✅ |
@@ -431,7 +450,7 @@ npx playwright test -g "add Password Only"
 | 4. 配置文件 | 11 | ✅ |
 | 5. 本地终端（UI + 真 PTY） | 4 | ✅ |
 | 5. 主密钥重加密（原子操作，主进程） | 1 | ✅ |
-| 6. UI/UX | 7 | ✅ |
+| 6. UI/UX | 10 | ✅ |
 | 7. 代理管理 | 4 | ✅ |
 | 8. 云端设置 | 4 | ✅ |
 | 9. 安全审查（P0） | 9 | ✅ |
@@ -440,8 +459,11 @@ npx playwright test -g "add Password Only"
 | 12. 命令面板与终端搜索 | 6 | ✅ |
 | 13. SSH 隧道 | 12 | ✅ |
 | 14. 已知主机（主机密钥审批） | 3 | ✅ |
+| 15. 配置表单重构 | 3 | ✅ |
+| 16. 插件终端（路由接线 + 失败路径） | 1 | ✅ |
+| 17. 远程桌面（容器里的 VNC/RDP） | 2 | ⏭️ 门控 |
 
-完整测试计划参见 [TestPlanE2E.md](./TestPlanE2E.md)。
+完整测试计划参见 [test/E2E-TestPlan.md](test/E2E-TestPlan.md)。
 
 ## 构建与发布
 
@@ -463,8 +485,8 @@ npm run build
 2.  **提交、打标签并推送**：
     ```bash
     git add package.json
-    git commit -m "chore: bump version to v7.x.x"
-    git tag v7.x.x
+    git commit -m "chore: bump version to v8.x.x"
+    git tag v8.x.x
     git push && git push --tags
     ```
 
@@ -490,10 +512,10 @@ npm run build
 
 ## 技术栈
 
-- **前端**：Angular 20、Angular Material
-- **桌面**：Electron 41
+- **前端**：Angular 22、Angular Material
+- **桌面**：Electron 42
 - **终端**：xterm.js
-- **文件传输**：ssh2 (SFTP)、basic-ftp (FTP)、v9u-smb2 (SMB)
+- **文件传输**：ssh2 (SFTP)、basic-ftp (FTP)、@winlinux/smb2 (SMB)
 - **远程桌面**：@novnc/novnc (VNC)
 - **AI 集成**：OpenAI 兼容 API、函数调用（36 工具）
 - **协议**：MCP (Model Context Protocol)、ACP (Agent Communication Protocol)

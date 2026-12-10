@@ -63,6 +63,7 @@ export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements
 
   private _profile!: Profile;
   private addedPluginControlName: string | null = null;
+  private _pluginFormInputs: { profileType: string; inputs: Record<string, unknown> } | null = null;
 
   @Input() buttons = ['close', 'delete', 'save', 'connect'];
   @Input() saving = false;
@@ -73,8 +74,6 @@ export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements
 
   CATEGORY_OPTIONS = ProfileCategory;
   SecretType = SecretType;
-  TELNET_SUPPORTED_SECRETS = [SecretType.PASSWORD_ONLY, SecretType.LOGIN_PASSWORD];
-  WINRM_SUPPORTED_SECRETS = [SecretType.LOGIN_PASSWORD];
 
   groupColor: string | undefined = '';
   readonly separatorKeysCodes = [ENTER, COMMA] as const;
@@ -365,6 +364,12 @@ export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements
     return ext?.profileFormElement || '';
   }
 
+  /** Plugin id for the iframe host (#289). */
+  getExternalPluginId(): string {
+    const profileType = this.form?.get('profileType')?.value;
+    return this.registry.getExternalPlugin(profileType)?.id || '';
+  }
+
   getExternalPluginAuthTypes(): string[] {
     const profileType = this.form?.get('profileType')?.value;
     const ext = this.registry.getExternalPlugin(profileType);
@@ -375,6 +380,36 @@ export class ProfileFormComponent extends IsAChildForm(MenuComponent) implements
     const profileType = this.form?.get('profileType')?.value;
     const ext = this.registry.getExternalPlugin(profileType);
     return ext?.secretTypes as SecretType[] || [SecretType.LOGIN_PASSWORD, SecretType.PASSWORD_ONLY];
+  }
+
+  /**
+   * Secret kinds a plugin accepts, from its manifest. The form is shared by
+   * every terminal plugin, so this is the single source of truth for the auth
+   * dropdown and the quick-create dialog (telnet takes PASSWORD_ONLY, SSH does
+   * not, etc.).
+   */
+  getPluginSecretTypes(): SecretType[] {
+    const profileType = this.form?.get('profileType')?.value;
+    const declared = this.registry.getPlugin(profileType)?.manifest?.secretTypes
+      ?? this.registry.getExternalPlugin(profileType)?.secretTypes;
+    return declared?.length
+      ? declared as SecretType[]
+      : [SecretType.LOGIN_PASSWORD, SecretType.PASSWORD_ONLY];
+  }
+
+  /** Inputs for the plugin form created by app-plugin-form-host. */
+  getPluginFormInputs(): Record<string, unknown> {
+    const profileType = this.form?.get('profileType')?.value || '';
+    if (this._pluginFormInputs?.profileType !== profileType) {
+      this._pluginFormInputs = {
+        profileType,
+        inputs: {
+          type: this.getExternalPluginType(),
+          supportedSecretType: this.getPluginSecretTypes(),
+        },
+      };
+    }
+    return this._pluginFormInputs!.inputs;
   }
 
   getExternalPluginHideLogin(): boolean {

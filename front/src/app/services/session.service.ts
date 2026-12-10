@@ -73,14 +73,23 @@ export class SessionService {
       if (externalPlugin.sessionElement) {
         return new Session(profile, profileType, this.tabService);
       }
-      return this.hookPluginSession(this.createPluginSession(profile, profileType, externalPlugin));
+      // External plugin: its backend is out of process, so every request has to
+      // carry the plugin id and go through `plugins.rpc`.
+      return this.hookPluginSession(
+        this.createPluginSession(profile, profileType, externalPlugin, externalPlugin.id),
+      );
     }
 
     // 4. Unknown type — fallback
     return new Session(profile, profileType, this.tabService);
   }
 
-  private createPluginSession(profile: Profile, profileType: string, plugin: any): PluginSession {
+  private createPluginSession(
+    profile: Profile,
+    profileType: string,
+    plugin: any,
+    externalPluginId: string | null = null,
+  ): PluginSession {
     const profileData = profile.getProfile(profileType) || {};
 
     // Resolve bastion/jumper host (SSH): look up the referenced SSH profile
@@ -103,6 +112,7 @@ export class SessionService {
       disconnect: ipcChannels.on?.[0] || `session.disconnect.terminal.${profileType.toLowerCase().replace(/_/g, '-')}`,
       errorCategory: profileType.toLowerCase().replace(/_/g, '-'),
       openIsInvoke,
+      pluginId: externalPluginId,
     };
 
     return new PluginSession(profile, profileType, this.tabService, channels, profileData, this.secretStorage);
@@ -139,6 +149,8 @@ export class SessionService {
     const jumperConfig: any = {
       host: jd.host,
       port: jd.port || 22,
+      profileId: found.id,
+      profileName: found.name,
       readyTimeout: 30000,
       keepaliveInterval: 15000,
       keepaliveCountMax: 5,

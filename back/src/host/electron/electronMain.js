@@ -1,6 +1,12 @@
 const path = require("path");
 const fs = require("fs");
 
+// e2e (and a second instance for debugging) may move the local API off the
+// default port: a running YAET already owns 13012, and a second app that cannot
+// bind would silently talk to the first one's token (403 everywhere). The
+// renderer gets this value through `additionalArguments` (see preload.js).
+const API_PORT = Number(process.env.YAET_API_PORT) || 13012;
+
 // ── CLI mode: headless commands without Electron GUI ───────────────────
 // Must run before any Electron/GUI requires: Windows --mcp/--acp/--cli never
 // needs them, and a missing optional dep must not block headless entry.
@@ -152,7 +158,7 @@ if (process.argv.includes('--acp') || process.argv.slice(1).includes('acp')) {
 }
 // ── End ACP mode ───────────────────────────────────────────────────────
 
-const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage } = require('electron');
+const { app, globalShortcut, BrowserWindow, Tray, ipcMain, dialog, nativeImage, utilityProcess } = require('electron');
 
 const { createMenu } = require('./ui/menu');
 const { ConfigService, APP_CONFIG_PATH, SETTINGS_JSON, PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON } = require("../../runtime/services/configService");
@@ -162,7 +168,7 @@ const { initConfigFilesIpcHandler } = require('../../adapter/ipc/configFiles');
 const { initTerminalIpcHandler } = require('../../adapter/ipc/terminal/terminalHandler');
 const { initCloudIpcHandler } = require('../../adapter/ipc/cloud');
 const { initSettingBackupIpcHandler } = require('../../adapter/ipc/settingBackup');
-const { initSecurityIpcHandler, decrypt } = require('../../adapter/ipc/security');
+const { initSecurityIpcHandler, decrypt, encrypt } = require('../../adapter/ipc/security');
 const { initClipboard } = require('../../adapter/ipc/clipboard');
 const { initCustomSessionHandler } = require("../../adapter/ipc/customSession");
 
@@ -170,8 +176,15 @@ const { initAutoUpdater } = require("../../adapter/ipc/autoUpdater");
 const { initBackend } = require("../../adapter/ipc/backend");
 const { initLocalFileHandler } = require("../../adapter/ipc/localFile");
 const { initTunnelsIpcHandler } = require("../../adapter/ipc/tunnels");
+const { initPolicyIpcHandler } = require("../../adapter/ipc/policy");
 const { initKnownHostsIpcHandler } = require("../../adapter/ipc/knownHosts");
 const { initPluginHandler } = require("../../adapter/ipc/pluginHandler");
+const { initPluginRpc } = require("../../adapter/ipc/pluginRpc");
+const { registerPluginScheme, initPluginProtocol } = require("../../adapter/protocol/pluginProtocol");
+
+// Privileged schemes must be declared before the app is ready, otherwise
+// protocol.handle() cannot serve them (and the frame silently fails to load).
+registerPluginScheme();
 
 let tray;
 let expressApp;
@@ -181,6 +194,23 @@ let terminalMap = new Map();
 
 let initialized = false;
 let lastSettings = null;
+/**
+ * Retained copy of the boot-time config failure. The `error` push below is sent
+ * once, at did-finish-load; a renderer whose IPC listener is registered later
+ * (Angular services are lazy) never sees it and the failure stays silent. The
+ * renderer pulls this instead (see `app.startup-error` in preload.js), so a slow
+ * boot still surfaces the error.
+ */
+let lastStartupError = null;
+/**
+ * Resolves once the boot-time settings load has settled (success or failure).
+ * A renderer that pulls `app.startup-error` before that point waits on this
+ * instead of getting a premature `null` — that race is why the one-shot `error`
+ * push alone was unreliable: push can arrive before the listener exists, and a
+ * pull can arrive before the error does.
+ */
+let settingsSettledResolve = () => {};
+const settingsSettled = new Promise(resolve => { settingsSettledResolve = resolve; });
 let allProxies = null;
 let allSecrets = null;
 let runtime = null;
@@ -191,14 +221,18 @@ let platform = null;
 const log = require("electron-log")
 const configService = new ConfigService(log);
 const { initCommonIpc } = require("../../adapter/ipc/commonIpc");
+const { installIpcAudit } = require("../../runtime/execution/entries/ipc");
 const { initAcpClientIpcHandler } = require("../../adapter/ipc/ai/acpClient");
 const { initAiIpcHandler, initAiChatIpcHandler, initAiToolsIpcHandler } = require("../../adapter/ipc/ai/aiChat");
 const { initLocalTerminalIpcHandler } = require("../../adapter/ipc/terminal/localHandler");
 
 const { RuntimeAPI } = require("../../runtime/core/runtimeAPI");
 const { SessionRegistry } = require("../../runtime/core/sessionRegistry");
-const { ApprovalManager } = require("../../runtime/core/approvalManager");
+const { ApprovalQueue } = require("../../runtime/policy/approvalQueue");
+const { GrantStore } = require("../../runtime/policy/grants");
+const { PolicyStore } = require("../../runtime/policy/policyConfig");
 const { getAppConfigPath, getKeytarIdentity } = require("../../runtime/services/envConfig");
+const { loadMigrated } = require("../../runtime/ops/config");
 const { createElectronPlatform } = require("./platform/electron");
 
 const logPath = path.join(app.getPath('userData'), 'logs/main.log');
@@ -244,6 +278,8 @@ app.on('ready', () => {
       enableRemoteModule: false,
       enableBlinkFeatures: 'Accelerated2dCanvas',
       preload: path.join(__dirname, 'preload.js'),
+      // The renderer builds the /api URLs itself, so it has to know the port.
+      additionalArguments: [`--yaet-api-port=${API_PORT}`],
     },
   });
 
@@ -288,18 +324,25 @@ app.on('ready', () => {
   }
 
   // ── Phase 1: Discover plugins and write merged manifest for preload.js ──
-  pluginManager = initPluginHandler(log, platform);
+  pluginManager = initPluginHandler(log, platform, {
+    utilityProcess,
+    getWebContents: () => mainWindow && mainWindow.webContents,
+  });
 
   runtime = new RuntimeAPI(log, { platform });
   runtime.setSecretRepo(() => allSecrets);
   runtime.setProxyRepo(() => allProxies);
+  // Declarative policy lives outside settings.json (the renderer rewrites it).
+  // Changes to policy.json take effect on restart.
+  runtime.policyStore = new PolicyStore({ configService, log });
+  runtime.policyStore.load().catch((err) => log.error(`Policy load failed: ${err.message}`));
 
   initHandlerBeforeSettingLoad();
 
   // ── Phase 2: Load plugin backends (after sessionRegistry is created) ────
   // Note: ipcMain is NOT passed directly — plugins get a restricted wrapper
   // that only allows registering handlers for declared channels (P0-S4 fix).
-  pluginManager.loadAll({
+  const loaded = pluginManager.loadAll({
     logger: log,
     platform,
     terminalMap,
@@ -314,9 +357,27 @@ app.on('ready', () => {
     expressApp: () => expressApp,
     settings: () => lastSettings,
   });
+  if (loaded && typeof loaded.then === 'function') {
+    loaded.then(() => log.info('[pluginRuntime] external plugins prepared (lazy)'))
+      .catch((err) => log.error(`[pluginRuntime] startup failed: ${err && err.message}`));
+  }
+
+  // External plugins reach main through this one gate, never through
+  // window.electronAPI (#289). Installed after the backends so the channels they
+  // registered are in the index, and after installIpcAudit so each forwarded call
+  // is recorded with caller: plugin:<id>.
+  initPluginRpc(ipcMain, { log });
+  // Plugin frontends are served from yaet-plugin://<id>/<token>/… — a real origin
+  // per plugin, because srcdoc inherits the app CSP and its inline scripts are
+  // blocked. Needs `frame-src 'self' yaet-plugin:` in index.html.
+  initPluginProtocol({ pluginManager, log, ipcMain });
 
   // Ensure `load` runs on every page reload
-  mainWindow.webContents.on('did-finish-load', () => {
+  mainWindow.webContents.on('did-finish-load', async () => {
+    // Upgrade on-disk schemas before anything reads them. Idempotent: a file
+    // already at CONFIG_SCHEMA_VERSION is left untouched.
+    await migrateConfigsOnStartup();
+
     configService.load(PROFILES_JSON, true)
       .then(r => { mainWindow.webContents.send("profiles.loaded", r); log.info(PROFILES_JSON + " loaded, event sent"); })
       .catch(log.error);
@@ -337,21 +398,46 @@ app.on('ready', () => {
       .then(settings => {
         mainWindow.webContents.send("settings.loaded", settings);
         lastSettings = settings;
+        lastStartupError = null;
         initHandlerAfterSettingLoad(settings);
+        settingsSettledResolve();
       })
-      .catch(log.error);
+      .catch(err => {
+        log.error('Error loading ' + SETTINGS_JSON, err);
+        lastSettings = undefined;
+        lastStartupError = {
+          category: 'settings',
+          error: `Failed to load settings: ${err.message || err}`,
+        };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("error", lastStartupError);
+          // Fall back to defaults so the app still boots.
+          mainWindow.webContents.send("settings.loaded", null);
+        }
+        initHandlerAfterSettingLoad(undefined);
+        settingsSettledResolve();
+      });
 
   });
 });
 
 function initHandlerBeforeSettingLoad() {
 
+  // Must run before the first handler is registered: it wraps the registration
+  // methods, so a handler registered above this line would go unaudited.
+  installIpcAudit({ ipcMain, log });
+
   initCommonIpc(log);
 
   expressApp = initBackend(log);
 
   initConfigFilesIpcHandler(log, mainWindow, reloadProxies, reloadSecrets,
-    (settings) => { lastSettings = settings; });
+    (settings) => {
+      lastSettings = settings;
+      // One-way migration of settings.ai.safetyRules into policy.json.
+      runtime.policyStore.load({ safetyRules: settings?.ai?.safetyRules })
+        .catch((err) => log.error(`Policy migration failed: ${err.message}`));
+    });
   initCloudIpcHandler(log, () => allProxies, () => allSecrets);
   initSettingBackupIpcHandler(log, mainWindow);
   initSecurityIpcHandler(log, platform);
@@ -368,25 +454,56 @@ function initHandlerBeforeSettingLoad() {
   sessionRegistry = new SessionRegistry({ maxBufferLines: 50 });
   runtime.sessionRegistry = sessionRegistry;
 
-  runtime.approvalManager = new ApprovalManager(log, () => lastSettings);
-  runtime.approvalManager.setBroadcast((requestId, toolName, args) => {
-    const preview = _getApprovalPreview(toolName, args);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('ai.command-pending', { requestId, toolName, args, preview });
+  // One queue for every approval (AI tools + public tunnel connections).
+  // Grants persist across restarts in policy.grants.json.
+  runtime.grantStore = new GrantStore({ configService, log });
+  runtime.grantStore.load().catch((err) => log.warn(`Grants load failed: ${err.message}`));
+  runtime.approvalQueue = new ApprovalQueue({ log, grantStore: runtime.grantStore });
+  const sendApproval = (channel, payload) => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    } catch (err) {
+      log.warn(`approval ${channel} send failed: ${err.message}`);
     }
+  };
+  runtime.approvalQueue.on('pending', (event) => {
+    const payload = event.kind === 'tool'
+      ? { ...event, preview: _getApprovalPreview(event.toolName, event.args) }
+      : event;
+    // ai.command-pending is a one-release compatibility alias.
+    if (event.kind === 'tool') sendApproval('ai.command-pending', payload);
+    sendApproval('policy.approval-pending', payload);
+  });
+  runtime.approvalQueue.on('approved', (event) => {
+    sendApproval('policy.approval-approved', event);
+    if (event.kind === 'tool') sendApproval('ai.command-approved', event);
+  });
+  runtime.approvalQueue.on('rejected', (event) => {
+    sendApproval('policy.approval-rejected', event);
+    if (event.kind === 'tool') sendApproval('ai.command-rejected', event);
   });
 
-  ipcMain.on('ai.command-approved', (_event, { requestId }) => {
-    runtime.approvalManager?.resolve(requestId, true);
+  ipcMain.on('policy.approval-approved', (_event, data = {}) => {
+    runtime.approvalQueue?.approve(data.requestId, { trustSource: !!data.trustSource });
   });
-
-  ipcMain.on('ai.command-rejected', (_event, { requestId }) => {
-    runtime.approvalManager?.resolve(requestId, false);
+  ipcMain.on('policy.approval-rejected', (_event, data = {}) => {
+    runtime.approvalQueue?.reject(data.requestId, data.reason);
+  });
+  // One-release aliases for renderers that still speak the old channels.
+  ipcMain.on('ai.command-approved', (_event, { requestId } = {}) => {
+    runtime.approvalQueue?.approve(requestId);
+  });
+  ipcMain.on('ai.command-rejected', (_event, { requestId } = {}) => {
+    runtime.approvalQueue?.reject(requestId);
   });
 
   initAiToolsIpcHandler(log, runtime, () => lastSettings);
 
   initTunnelsIpcHandler(log, runtime, mainWindow);
+
+  initPolicyIpcHandler(log, runtime);
 
   initKnownHostsIpcHandler(log, mainWindow);
 
@@ -395,13 +512,24 @@ function initHandlerBeforeSettingLoad() {
   // Allow renderer to check if settings were already loaded before its listener registered
   ipcMain.handle('settings.get', () => lastSettings);
 
+  // Same reason, for the failure side: the one-shot `error` push can land before
+  // the renderer has a listener, so it also pulls whatever the boot hit.
+  // Answers after the boot-time load has settled, so an early pull gets the
+  // real answer instead of a premature null (see settingsSettled).
+  ipcMain.handle('app.startup-error', async () => {
+    await settingsSettled;
+    return lastStartupError;
+  });
+
   // Start API — P0-S2: loopback only. LAN neighbors must never reach it
   // (middleware asserts this too, but don't even listen publicly).
   // Retry on EADDRINUSE: e2e (and dev restarts) relaunch the app in quick
   // succession; the predecessor's socket may still be draining. Without a
   // retry the new app would run serverless while the dying predecessor
   // still answers with its own per-launch token (flaky 403s).
-  const API_PORT = 13012;
+  // e2e (and a second instance for debugging) may move the local API off the
+  // default port: a running YAET already owns 13012, and a second app that
+  // cannot bind would silently talk to the first one's token (403 everywhere).
   const API_HOST = '127.0.0.1';
   function listenApi(attempt = 1) {
     apiServer = expressApp.listen(API_PORT, API_HOST, () => log.info(`API listening on ${API_HOST}:${API_PORT}`));
@@ -448,6 +576,13 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  // Plugin backends live in their own processes now (#310); they do not die with
+  // the app unless we stop them.
+  try {
+    if (pluginManager && typeof pluginManager.stopAll === 'function') {
+      pluginManager.stopAll().catch(() => {});
+    }
+  } catch { /* shutting down anyway */ }
   globalShortcut.unregisterAll(); // Clean up on app exit
   try {
     if (apiServer && typeof apiServer.close === 'function') apiServer.close();
@@ -469,6 +604,35 @@ process.on('uncaughtException', (error) => {
 
 
 
+
+/**
+ * Bring every config file up to the current schema version before the first
+ * read of this launch (§4). Plaintext stores migrate in place; encrypted ones
+ * are decrypted, migrated and re-encrypted through the same master key.
+ * Failures are logged and skipped — a broken file must not stop the app from
+ * booting, and a file that cannot be decrypted is left byte-for-byte alone.
+ */
+async function migrateConfigsOnStartup() {
+  try {
+    await loadMigrated(configService, SETTINGS_JSON, { log });
+  } catch (err) {
+    log.warn(`settings.json: schema migration skipped (${err.message})`);
+  }
+
+  const keyring = platform ? platform.keyring : undefined;
+  for (const file of [PROFILES_JSON, SECRETS_JSON, CLOUD_JSON, PROXIES_JSON, TUNNELS_JSON]) {
+    try {
+      await loadMigrated(configService, file, {
+        encrypted: true,
+        decrypt: (ciphertext) => decrypt(ciphertext, keyring),
+        encrypt: (plaintext) => encrypt(plaintext, keyring),
+        log,
+      });
+    } catch (err) {
+      log.warn(`${file}: schema migration skipped (${err.message})`);
+    }
+  }
+}
 
 function reloadSecrets() {
   return configService.load(SECRETS_JSON, true)

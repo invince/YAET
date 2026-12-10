@@ -1,63 +1,76 @@
-import {Component, ElementRef, Input, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
+import {
+  Component, ChangeDetectionStrategy, Input, ViewChild,
+} from '@angular/core';
 import {ControlValueAccessor, NG_VALUE_ACCESSOR} from '@angular/forms';
+import {ExternalPluginFrameComponent} from '../../remote-desktop/external-plugin-frame.component';
 
+/**
+ * Profile form contributed by an external plugin, hosted in a sandboxed iframe (#289).
+ *
+ * The plugin keeps its own contract (`setForm(value)` / `getForm()`); the value
+ * crosses the frame boundary as plain data over the RPC bridge instead of the
+ * host reaching into a custom element that shares the app document.
+ */
 @Component({
   selector: 'app-external-plugin-form',
+  standalone: true,
+  imports: [ExternalPluginFrameComponent],
   template: `
-    <div #formContainer></div>
+    <app-external-plugin-frame
+      #frame
+      [pluginId]="pluginId"
+      [element]="pluginFormElement"
+      mode="form"
+      [profileType]="profileType"
+      [formValue]="initialValue">
+    </app-external-plugin-frame>
   `,
   changeDetection: ChangeDetectionStrategy.Eager,
+  styles: [`
+    :host { display: block; }
+    app-external-plugin-frame { display: block; min-height: 180px; }
+  `],
   providers: [{
     provide: NG_VALUE_ACCESSOR,
     useExisting: ExternalPluginFormComponent,
     multi: true,
   }],
 })
-export class ExternalPluginFormComponent implements ControlValueAccessor, OnInit, OnDestroy {
+export class ExternalPluginFormComponent implements ControlValueAccessor {
+  @Input() pluginId = '';
   @Input() pluginFormElement = '';
   @Input() profileType = '';
-  @ViewChild('formContainer', {static: true}) formContainer!: ElementRef;
+  @ViewChild('frame', { static: true }) frame!: ExternalPluginFrameComponent;
 
-  private _el: HTMLElement | null = null;
-  private _onChange: any = () => {};
-  private _onTouched: any = () => {};
+  initialValue: unknown = null;
 
-  ngOnInit(): void {
-    if (!this.pluginFormElement) return;
-    const el = document.createElement(this.pluginFormElement);
-    el.setAttribute('data-profile-type', this.profileType);
-    el.addEventListener('change', () => this._onChange(this._getValue(el)));
-    this.formContainer.nativeElement.appendChild(el);
-    this._el = el;
-  }
+  private _onChange: (value: unknown) => void = () => {};
+  private _onTouched: () => void = () => {};
+  private changeBound = false;
 
   writeValue(obj: any): void {
-    if (this._el && typeof (this._el as any).setForm === 'function') {
-      (this._el as any).setForm(obj);
+    this.initialValue = obj ?? null;
+    // A later write (reset / edit) goes straight to the frame.
+    if (this.changeBound) this.frame?.setFormValue?.bind(this.frame)(this.initialValue);
+  }
+
+  registerOnChange(fn: (value: unknown) => void): void {
+    this._onChange = fn;
+    if (!this.changeBound) {
+      this.changeBound = true;
+      // The plugin reports `change`; pulling the value is an RPC round trip.
+      const pull = () => {
+        this.frame?.getFormValue?.().then((value) => this._onChange(value ?? {}));
+      };
+      queueMicrotask(() => this.frame?.onChange?.(pull));
     }
   }
 
-  registerOnChange(fn: any): void {
-    this._onChange = fn;
-  }
-
-  registerOnTouched(fn: any): void {
+  registerOnTouched(fn: () => void): void {
     this._onTouched = fn;
   }
 
-  setDisabledState(isDisabled: boolean): void {
-    if (this._el) {
-      (this._el as any).disabled = isDisabled;
-    }
-  }
-
-  private _getValue(el: HTMLElement): any {
-    return typeof (el as any).getForm === 'function' ? (el as any).getForm() : {};
-  }
-
-  ngOnDestroy(): void {
-    if (this._el && this._el.parentNode) {
-      this._el.parentNode.removeChild(this._el);
-    }
+  setDisabledState(_isDisabled: boolean): void {
+    // The frame owns its own inputs; disabling is not enforced across the boundary.
   }
 }

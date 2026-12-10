@@ -1,6 +1,8 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+Per-release detail only. For the major-version arc — what each `vN` made true and
+what it cost — see [MILESTONES.md](MILESTONES.md).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,6 +10,169 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
+
+Nothing yet.
+
+## [8.1.0] - 2026-12-10
+
+The first official v8 release.
+
+### Added
+
+- **Bundled plugin backends run out of process, one child per plugin.** Every
+  bundled backend (`ssh-terminal`, `sftp-`/`scp-`/`ftp-`/`samba-file-explorer`,
+  `vnc-`/`rdp-remote-desktop`, `telnet-`, `serial-`, `winrm-terminal`) is now a
+  forked node child with a restricted `require`, a frozen capability context and
+  per-call IPC. The in-process escape hatch and the packaged-build fallback are
+  gone — an adapter can no longer `require()` a plugin backend
+  (#289/#306/#310/#311).
+- **Plugin startup baseline check** (`scripts/plugin-startup.js`, wired into
+  `.github/workflows/plugin-startup.yml`): boots every bundled backend for real,
+  asserts that each channel declared under `ipc.invoke` is registered by the
+  *child* (a manifest-declared placeholder is not enough), refuses channels the
+  child was never granted, and fails if `loadAll()` forks anything. `--self-test`
+  covers the six bad shapes. `docs/plugin-startup-baseline.md` records what "all
+  plugins up" costs: 10 children at 612684 / 274175 KB RSS/PSS, main process
+  60536 / 24044 KB (#318).
+- **Plugin runtime benchmark with a gate** (`npm run bench:plugin-runtime`,
+  baseline + thresholds in `scripts/bench/plugin-runtime.baseline.json`):
+  subprocess p50/p95 for terminal throughput (MB/s), frame delivery and reconnect
+  respawn, the in-process comparison, and a gate that fails on a regression or a
+  throughput collapse (#312).
+- **`general.pluginIdleReapSeconds`** (default 300 s, `0` disables): a plugin
+  child that has been completely idle — no session, no in-flight call, no
+  terminal, no express/connector request, no live renderer subscription — is
+  stopped and forked again on the next need (#319).
+- **`manifest.expressPrefix`**: a plugin declares the `/api/...` subtree it
+  serves, so the app can mount a lazy entry for it (#320).
+- **Execution policy + audit trail.** Every agent tool call (MCP, ACP, built-in
+  AI) is checked against a verb/effect policy before it runs and recorded as
+  `ingress → decision → result` in `~/.yaet/audit-YYYY-MM-DD.log`. Human actions
+  (Electron IPC and the CLI) are recorded as `ingress → result` under
+  `caller: ipc | plugin | cli` — they are audited, not policy-gated.
+- Privilege actions refuse to run when their audit line cannot be written
+  (fail-closed), and credential channels never record their arguments.
+- Human actions and the agent work they trigger share one chain via
+  `parentRequestId`.
+- New reference: [`docs/execution-lifecycle.md`](docs/execution-lifecycle.md).
+- **Plugin runtime reference for plugin authors.** `docs/plugin-development.md`
+  now carries a per-key capability table (what `ipcMain`, `projectRequire`,
+  `secretService`, `knownHostsService`, `expressApp`, … really are inside the
+  child, including the two keys that are not implemented there yet), the
+  fork/timeout/SIGKILL/crash-cleanup lifecycle in
+  `docs/execution-lifecycle.md`, a hard rule in `AGENTS.md` naming the tests that
+  break if a backend is ever `require()`d in the app process, and a
+  troubleshooting section with three runnable diagnostics for undeclared modules,
+  denied paths and missing host objects (#313).
+
+### Changed
+
+- **Plugins start on first need, not at boot** (#317). `loadAll()` only installs
+  lazy forwarding placeholders, so a fresh window has zero plugin children; the
+  first real call forks the one owner (+83 ms to ready), concurrent first needs
+  share a single fork, and a failed start still reports
+  `PLUGIN_RUNTIME_START_FAILED` / `PLUGIN_RUNTIME_TIMEOUT` with no in-process
+  fallback. The headless/MCP path behaves identically.
+- **An idle plugin is reaped, never resumed in place** (#319): the reap reuses
+  the normal `stop()` (shutdown → 2 s grace → SIGKILL), leaves the lazy
+  placeholders installed so the plugin stays reachable, and re-arms the connector
+  proxy so the next call forks instead of talking to a dead child. No state is
+  replayed — old session ids and byte streams never come back.
+- Policy, approval and audit are no longer wired per adapter. `runtime/execution/`
+  owns one lifecycle; MCP, ACP and the built-in AI dispatch into
+  `agentExecution.run`, IPC and the CLI into `humanExecution.run`. Tool
+  collections are policy-free again.
+- Privilege classification is single-sourced in `runtime/policy/action.js`
+  (`TOOL_VERBS` + `ENTRY_VERBS`); trusting a host key is now `privilege`.
+- **Execution-policy UI** (Settings → Execution Policy): the effective rule table
+  with its source and matcher, the defaults (`headless` / `ui` / `grantTtlMs` /
+  `auditRetentionDays`), the active grants, one-click and by-prefix revocation,
+  and a permanent red banner while `headless: "allow"` is on. A `builtin` rule can
+  be retuned but not removed — that is refused in the backend, not just hidden.
+  The chat approval dialog gained "Remember N min", which turns one approval into
+  a grant for that scope (`profile:<id>#<verb>`).
+- `withPolicy` removed.
+- **One approval queue for every surface.** `runtime/policy/approvalQueue.js`
+  holds the only pending table, the only timeout and the only event model; the
+  AI chat's `ApprovalManager` pending map, `tunnelService`'s trusted-source
+  table and `adapter/ipc/tunnels`' local map are gone. `ask` with no UI, a
+  backgrounded window, a full queue or an aborted request denies immediately
+  (fail-closed) instead of waiting on a timer nobody can answer.
+- **BREAKING — the agent surface no longer accepts manual credentials.** The
+  shared MCP/ACP tools (`ssh_execute`, `ssh_sudo_execute`, `scp_*`,
+  `session_attach`, `yaet_known_hosts`) take `profileId` / `profileName` only;
+  `host`, `port`, `username`, `password`, `privateKey` are gone from their
+  schemas *and* rejected at runtime with `MANUAL_CREDENTIALS_FORBIDDEN`. An
+  external MCP client that still passes manual connection fields must be pointed
+  at a YAET profile instead. The human side (GUI, `known-hosts probe/pin`) keeps
+  its manual path — the rule is about who is calling, not about the fields.
+
+### Fixed
+
+- **An `ask` policy rule written with `command.basename` / `command.pattern`
+  was silently a deny.** `commandRulesFor()` folded every rule's command
+  matcher into the global dangerous-command list consulted by the builtin
+  `deny-exec-dangerous-command`, which sorts first, so the ask rule never fired
+  and the approval banner never appeared. Only `deny` rules feed that list now
+  (the per-rule matcher still handles `basename` / `pattern`), which also makes
+  rules migrated from the old `safetyRules.dangerousCommands` reachable for the
+  first time. An `ask` verdict reports "Requires approval." instead of "Allowed
+  by policy." (#327).
+- **Bundled plugin manifests were hashed over a key whitelist instead of their
+  content.** `JSON.stringify(manifest, Object.keys(manifest).sort())` treats the
+  array as a property whitelist at every depth, so nested fields (`backend.entry`,
+  `ipcChannels.invoke`, …) were invisible to the digest and nested key order was
+  never normalised — the tamper check could not see those edits. Manifests are
+  now serialised with recursive key sorting, and
+  `scripts/generate-plugin-hashes.js` (wired into `prebuild`) regenerates
+  `plugins/manifest-hashes.json` from the same module the runtime verifies with,
+  which ends the drift that made released builds log "possible tampering" about
+  their own binary (#328).
+- **A lazy-started plugin's HTTP routes existed ~700 ms too late.** The file
+  explorers fire their first list request concurrently with the register IPC, so
+  the request arrived while no route existed and the app answered 404 — the
+  explorer showed an empty list, and `_25`–`_28` failed whenever they ran as a
+  batch. A request under a declared `expressPrefix` whose owner is not running
+  now goes through the manager's single-flight start and is re-dispatched into
+  the forwarder the child just mounted; a failed start answers 503 with a code
+  instead of 404, and a path outside every declared prefix still 404s without
+  waking anything (#320).
+- **The file explorers' first `/api` request could go out without a token.** The
+  token interceptor swallowed a failed `electronAPI.invoke('get-api-token')` and
+  forwarded the request anyway, so the token gate answered 403 and the list
+  stayed empty. The token lookup is now single-flight, retried while the
+  preload/IPC is still coming up, and a request is never forwarded without the
+  header — after the retries it fails with `API_TOKEN_UNAVAILABLE`. The file list
+  is only created after the session register invoke resolved, and the four
+  explorer sessions await `connect()` before the tab is marked connected (#321).
+- **External plugin session frames render their element.** The `yaet-plugin://`
+  shell loaded the frame client before the plugin bundle, so the init message
+  could arrive before `customElements.define()`: the element was created as an
+  unknown `HTMLElement`, never upgraded, `setSession()` was skipped, and the frame
+  still reported ready — a blank tab with no error (#314). The bundle now loads
+  first, the client waits for `customElements.whenDefined()` and reports
+  `plugin:error` when the element never appears, and the frame CSP allows
+  `connect-src ws://localhost:* ws://127.0.0.1:*` so a plugin can reach its own
+  local bridge (without it every remote-desktop plugin died silently).
+- **Host-key failures no longer leak the address.** `SSH host key for
+  203.0.113.9 has changed` handed an agent the remote address it is otherwise
+  never told; both host-key errors now name the profile (with the hop number for
+  jumper legs). The fingerprint stays, `err.details` keeps host/port for the GUI
+  approval modal, and the manual `known-hosts` CLI path is unaffected.
+
+### Testing
+
+- `npm run test:main` **851/851**; front unit **309/309** (`ChromeHeadlessNoSandbox`).
+- e2e **189 passed / 0 failed / 4 env-gated skips** across 33 specs (7.8 min) on a
+  fresh `npm run build:angular`, including the four file explorers in one batch,
+  VNC/RDP against real containers, and the SSH/Telnet/Serial/WinRM tabs.
+- integration **87 passed** (docker: real sshd, telnetd, proftpd, samba, VNC bridge,
+  git-remote) and **14 passed** (host-mode SSH connector).
+- `node scripts/plugin-startup.js` green on both entries with `children at
+  prepare 0`, `--self-test` rejecting all six bad shapes;
+  `npm run bench:plugin-runtime` gate **PASS** (terminal p50 194.7 Mbps, frame p95
+  0.513 ms, reconnect p95 114 ms).
+
 
 ## [8.0.3] - 2026-12-04
 ### Fixed

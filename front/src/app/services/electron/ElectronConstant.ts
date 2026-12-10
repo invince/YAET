@@ -38,6 +38,7 @@ export const SESSION_OPEN_CUSTOM = 'session.open.custom';
 
 //#region "Settings"
 export const SETTINGS_GET = 'settings.get';
+export const APP_STARTUP_ERROR = 'app.startup-error';
 export const SETTINGS_RELOAD = 'settings.reload';
 export const SETTINGS_SAVE = 'settings.save';
 export const SETTINGS_LOADED = 'settings.loaded';
@@ -87,7 +88,11 @@ export const MASTER_KEY_CHANGED = 'masterkey-changed';
 export const CHECK_FOR_UPDATES = 'check-for-updates';
 export const GET_API_TOKEN = 'get-api-token';
 
-export const NODE_EXPRESS_API_ROOT = 'http://localhost:13012/api';
+// The port is injected by the preload (see back/src/host/electron/preload.js):
+// 13012 by default, `YAET_API_PORT` when a second instance or an e2e run needs
+// a free port. Falling back keeps unit tests and storybook happy.
+const API_PORT = (typeof window !== 'undefined' && (window as any).electronAPI?.apiPort) || 13012;
+export const NODE_EXPRESS_API_ROOT = `http://localhost:${API_PORT}/api`;
 
 export const ACP_SEND = 'acp.send';
 export const ACP_FETCH_MODELS = 'acp.fetch-models';
@@ -102,6 +107,15 @@ export const AI_TOOL_PROGRESS = 'ai.tool-progress';
 export const AI_COMMAND_PENDING = 'ai.command-pending';
 export const AI_COMMAND_APPROVED = 'ai.command-approved';
 export const AI_COMMAND_REJECTED = 'ai.command-rejected';
+export const POLICY_APPROVAL_PENDING = 'policy.approval-pending';
+export const POLICY_APPROVAL_APPROVED = 'policy.approval-approved';
+export const POLICY_APPROVAL_REJECTED = 'policy.approval-rejected';
+export const CIPHER_STATUS = 'cipher.status';
+export const CIPHER_UPGRADE = 'cipher.upgrade';
+export const POLICY_GET = 'policy.get';
+export const POLICY_SET_BUILTIN_DECISION = 'policy.set-builtin-decision';
+export const POLICY_REVOKE_GRANT = 'policy.revoke-grant';
+export const POLICY_REVOKE_GRANT_PREFIX = 'policy.revoke-grant-prefix';
 export const AI_CANCEL_CHAT = 'ai.cancel-chat';
 
 //#region "Tunnels"
@@ -113,8 +127,6 @@ export const TUNNELS_STATUS_CHANGED = 'tunnels.status-changed';
 export const TUNNELS_LOADED = 'tunnels.loaded';
 export const TUNNELS_SAVE = 'tunnels.save';
 export const TUNNELS_RELOAD = 'tunnels.reload';
-export const TUNNELS_APPROVAL_REQUEST = 'tunnels.approval-request';
-export const TUNNELS_APPROVAL_RESOLVE = 'tunnels.approval-resolve';
 //#endregion "Tunnels"
 
 //#region "KnownHosts (A3 host-key verification)"

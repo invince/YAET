@@ -2,7 +2,9 @@
  * Security ops — master-key lifecycle and re-encryption, shared by IPC and CLI.
  * The key never leaves this layer; callers only get boolean/structured results.
  */
-const CryptoJS = require('crypto-js');
+const {
+  encryptString, decryptString, rewrapString, cipherVersionOf, inspectEnvelope, CIPHER_VERSION,
+} = require('../services/cipherFormat');
 const {
   PROFILES_JSON,
   SECRETS_JSON,
@@ -76,18 +78,20 @@ function createSecurityOps({ log, securityService, configService }) {
       return { ok: false, reason: 'empty-new' };
     }
 
-    const plain = {};
+    // Pass 1: prove every file opens with the old key before touching any of
+    // them. A rotation that half-succeeds leaves the user with files nobody can
+    // read, so nothing is written until the whole set has been verified.
+    const ciphertexts = {};
     for (const file of ENCRYPTED_FILES) {
       try {
         const ct = await configService.load(file, true);
         if (ct === undefined) continue;
-        const bytes = CryptoJS.AES.decrypt(ct, oldKey);
-        const json = bytes.toString(CryptoJS.enc.Utf8);
+        const json = decryptString(ct, oldKey);
         if (!json) {
           log.error(`masterkey.change: ${file} failed to decrypt with old key; aborting.`);
           return { ok: false, reason: 'decrypt-failed', file };
         }
-        plain[file] = json;
+        ciphertexts[file] = ct;
       } catch (err) {
         log.error(`masterkey.change: reading/decrypting ${file} failed: ${err.message}`);
         return { ok: false, reason: 'decrypt-failed', file };
@@ -95,15 +99,97 @@ function createSecurityOps({ log, securityService, configService }) {
     }
 
     await securityService.save(newPassword);
+
+    // Pass 2: v2 envelopes keep the payload and only re-wrap its data key, so
+    // rotation costs two KDF runs per file regardless of file size. Legacy v0/v1
+    // envelopes have no data key, so they are upgraded to v2 in the same pass.
     for (const file of ENCRYPTED_FILES) {
-      const json = plain[file];
-      if (json === undefined) continue;
-      const reEncrypted = CryptoJS.AES.encrypt(json, newPassword).toString();
-      await configService.save(file, reEncrypted, true);
+      const ct = ciphertexts[file];
+      if (ct === undefined) continue;
+      const rewrapped = rewrapString(ct, oldKey, newPassword);
+      // Read-back check: a rotation that cannot be decrypted with the new key
+      // must not be committed to disk.
+      try {
+        decryptString(rewrapped, newPassword);
+      } catch (err) {
+        log.error(`masterkey.change: ${file} failed its read-back check: ${err.message}`);
+        return { ok: false, reason: 'rewrap-failed', file };
+      }
+      await configService.save(file, rewrapped, true);
     }
 
-    log.info('master key changed + all encrypted settings re-encrypted in main process');
+    log.info('master key changed + all encrypted settings re-wrapped in main process');
     return { ok: true };
+  }
+
+  /**
+   * Which envelope each encrypted store is in. The renderer uses this to decide
+   * whether to offer an upgrade; `doctor` and the CLI use the same numbers.
+   */
+  async function cipherStatus() {
+    const files = [];
+    for (const file of ENCRYPTED_FILES) {
+      let ct;
+      try {
+        ct = await configService.load(file, true);
+      } catch {
+        continue;
+      }
+      if (typeof ct !== 'string') continue;
+      const { version, valid, error } = inspectEnvelope(ct);
+      files.push({ file, version, valid, ...(valid ? {} : { error }) });
+    }
+    // Anything not in the current, structurally valid envelope is worth offering
+    // to rewrite — a malformed v2 file shows up here instead of passing as fine.
+    const legacy = files.filter((f) => f.version !== CIPHER_VERSION || f.valid === false);
+    return { current: CIPHER_VERSION, files, legacy };
+  }
+
+  /**
+   * Rewrite every legacy store in the current envelope, keeping the master key.
+   *
+   * Reading v0/v1 already works, so this is about authentication, not access:
+   * until a file is rewritten it is CBC without a MAC. Each file is decrypted,
+   * re-wrapped, read back, and only then replaced — a failure leaves the original
+   * file untouched and is reported per file rather than aborting the batch.
+   */
+  async function upgradeEnvelopes({ dryRun = false } = {}) {
+    const key = await securityService.get();
+    if (!key) return { ok: false, reason: 'no-key', current: CIPHER_VERSION, results: [] };
+
+    const results = [];
+    for (const file of ENCRYPTED_FILES) {
+      let ct;
+      try {
+        ct = await configService.load(file, true);
+      } catch (err) {
+        results.push({ file, status: 'unreadable', error: err.message });
+        continue;
+      }
+      if (ct === undefined) continue;
+      const version = cipherVersionOf(ct);
+      if (version === CIPHER_VERSION && inspectEnvelope(ct).valid) {
+        results.push({ file, status: 'current', version });
+        continue;
+      }
+      if (version === CIPHER_VERSION) {
+        // Correct version, broken structure: rewriting it would need the key and
+        // would still fail. Report and leave it for a human.
+        results.push({ file, status: 'unreadable', error: inspectEnvelope(ct).error });
+        continue;
+      }
+      try {
+        const rewrapped = rewrapString(ct, key, key);
+        decryptString(rewrapped, key); // read-back: never trade a readable file for a broken one
+        if (!dryRun) await configService.save(file, rewrapped, true);
+        results.push({ file, status: dryRun ? 'upgradable' : 'upgraded', from: version, to: CIPHER_VERSION });
+      } catch (err) {
+        results.push({ file, status: 'failed', error: err.code || err.message });
+      }
+    }
+    const ok = results.every((r) => r.status !== 'failed' && r.status !== 'unreadable');
+    if (!dryRun && ok) log.info(`cipher upgrade: ${results.filter((r) => r.status === 'upgraded').length} store(s) rewritten as v${CIPHER_VERSION}`);
+    return { ok, current: CIPHER_VERSION, results };
   }
 
   async function encrypt(plaintext) {
@@ -112,17 +198,16 @@ function createSecurityOps({ log, securityService, configService }) {
     const json = typeof plaintext === 'string'
       ? plaintext
       : JSON.stringify(serializeForEncrypt(plaintext), null, 2);
-    return CryptoJS.AES.encrypt(json, key).toString();
+    return encryptString(json, key);
   }
 
   async function decrypt(ciphertext) {
     const key = await securityService.get();
     if (!key) throw new Error('Master key not set');
-    const bytes = CryptoJS.AES.decrypt(ciphertext, key);
-    return bytes.toString(CryptoJS.enc.Utf8);
+    return decryptString(ciphertext, key);
   }
 
-  return { save, exists, remove, match, change, encrypt, decrypt };
+  return { save, exists, remove, match, change, encrypt, decrypt, cipherStatus, upgradeEnvelopes };
 }
 
-module.exports = { createSecurityOps, timingSafeEqual, serializeForEncrypt };
+module.exports = { createSecurityOps, timingSafeEqual, serializeForEncrypt, ENCRYPTED_FILES };

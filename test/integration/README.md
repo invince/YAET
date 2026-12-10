@@ -15,16 +15,24 @@ green suite mean nothing.
 
 | File | Role |
 | --- | --- |
-| `test/integration/docker-compose.yml` | base stack: `sshd`, `ftp`, `samba`, `telnetd`, `test`; named volumes `ssh-keys`, `ssh-authkeys`, `fe-data` |
+| `test/integration/docker-compose.yml` | base stack: `sshd`, `ftp`, `samba`, `telnetd`, `vnc`, `rdp`, `test`; named volumes `ssh-keys`, `ssh-authkeys`, `fe-data` |
+| `test/integration/docker-compose.e2e.yml` | overlay for the manual desktop e2e: publishes `vnc` 15900, `rdp` 13389 and `sshd` 2222 on loopback |
 | `test/integration/docker-compose.host.yml` | overlay for `test:integration:host`: publishes `127.0.0.1:2222:22` and swaps the two SSH volumes for bind mounts |
+| `test/integration/docker-compose.cloud.yml` | overlay for the settings-sync suite: adds a disposable Git remote (`git-remote`, smart HTTP + Basic auth) and its test env |
 | `test/integration/docker/sshd.Dockerfile` | `alpine:3.20` + `openssh` (OpenSSH 9.7p1). One user: `tester`, uid 1000 |
 | `test/integration/docker/sshd-entrypoint.sh` | generates the ed25519 host key once into `/keys`, writes `sshd_config.integration` at start-up, then `exec /usr/sbin/sshd -D -e` |
-| `test/integration/docker/test.Dockerfile` | `node:22-slim` + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs all three integration specs (`ssh/`, `telnet/`, `files/`) |
+| `test/integration/docker/test.Dockerfile` | `node:22-slim` + git + `ssh2@1.17.0` installed in `/deps`, `NODE_PATH=/deps/node_modules`; CMD runs every integration spec (`ssh/`, `telnet/`, `files/`, `vnc/`, `rdp/`, `cloud/`, `protocol/`) |
+| `test/integration/docker/git.Dockerfile`, `git-entrypoint.sh`, `git-http-server.js` | the disposable Git remote: a bare repo served by `git-http-backend` behind a Basic-auth CGI front end |
 | `test/integration/docker/{ftp,samba}.Dockerfile`, `*-entrypoint.sh` | the file-explorer side of the same stack (SFTP/FTP/SMB) |
-| `plugins/ssh-terminal/backend/ssh.connector.integration.spec.js` | the SSH suite — 11 cases, 729 lines |
-| `back/src/runtime/tools/fileExplorer.integration.spec.js` | the file-explorer suite on the same stack |
+| `test/integration/vnc/vnc.desktop.integration.spec.js` | VNC suite: a full RFB handshake through the shipped WebSocket bridge to real x11vnc |
+| `test/integration/rdp/rdp.proxy.integration.spec.js` | RDP suite: destination whitelist is enforced before TCP, TLS uses the profile host as SNI |
+| `test/integration/ssh/ssh.connector.integration.spec.js` | the SSH suite — 14 cases |
+| `test/integration/telnet/telnet.connector.integration.spec.js` | the telnet suite — 8 cases (real telnetd + real SOCKS5) |
+| `test/integration/files/fileExplorer.integration.spec.js` | the file-explorer suite — 50 cases (per-protocol matrices over sftp/ftp/smb + standalone) |
+| `test/integration/cloud/cloudSync.integration.spec.js` | settings-sync suite: upload from one `YAET_HOME`, download into a clean one, inspect the remote commit, wrong-password case |
+| `test/integration/protocol/agentStdio.integration.spec.js` | MCP/ACP over real stdio subprocesses — 11 cases: schema, allowed/denied/unknown tools, malformed line, and ACP `session/prompt`, each asserting the stdout response **and** the audit lines |
 
-Everything under `docker/` plus both compose files is intentionally *not* part of
+Everything under `docker/` plus the compose files is intentionally *not* part of
 the shipped image; the harness must not change what a user installs.
 
 ## How the pieces touch each other
@@ -46,18 +54,31 @@ the shipped image; the harness must not change what a user installs.
 ## Run it
 
 ```bash
-npm run test:integration:docker   # build + --wait, then both specs inside the test container
+npm run test:integration:docker   # build + --wait, then every spec inside the test container
+npm run test:integration:cloud    # only the settings-sync suite + its disposable Git remote
 npm run test:integration:host     # sshd published on 127.0.0.1:2222, ssh suite run by the host's node
 npm run test:integration:down     # down -v (named volumes only)
+
+# manual desktop e2e (Electron on the host, containers on loopback):
+npm run test:e2e:desktop:up       # vnc (x11vnc) + rdp (xrdp, real PAM login)
+npm run test:e2e -- test/e2e/_17_remote_desktop.spec.ts
+npm run test:e2e:desktop:down
+
+# SSH tab e2e (real sshd on 127.0.0.1:2222, tester/tester):
+npm run test:e2e:ssh:up
+YAET_E2E_SSH_CONTAINER=1 xvfb-run npx playwright test test/e2e/_18_ssh_tab.spec.ts
+npm run test:e2e:ssh:down
 ```
 
 Expected, from the last verified runs on this machine (arm64, Docker 29.6.2,
 Compose 5.2.0, node 22.23.1):
 
-- `test:integration:docker` — `tests 42 / pass 42 / fail 0`, `duration_ms 26369`
+- Historical run: `test:integration:docker` — `tests 42 / pass 42 / fail 0`, `duration_ms 26369`. This predates the current six-spec container suite; see [Integration Test Plan](../Integration-TestPlan.md) for the current inventory.
   (ssh suite + file-explorer suite in one `node --test` process), ~33 s wall from
   a cold stack because `--build --wait sshd ftp samba` has to bring up three
   services first.
+- `test:integration:cloud` — `tests 1 / pass 1 / fail 0`, `duration_ms 884` on a warm stack
+  (upload, remote-commit inspection, download into a clean `YAET_HOME`, wrong-password case).
 - `test:integration:host` — `tests 11 / pass 11 / fail 0`. Verified cold (named
   volumes deleted, so the entrypoint regenerates the host key; `/tmp` dirs
   recreated by the script): `real 0m9.766s`, most of it sshd start-up. With the

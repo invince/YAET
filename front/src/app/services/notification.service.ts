@@ -44,6 +44,19 @@ export class NotificationService implements OnDestroy {
    this.queue(message, btnLabel, { duration: 3000},  onAction);
   }
 
+  /**
+   * Warning with an action button and a long dwell time: used for "you can
+   * improve this" prompts that must not disappear before they are read.
+   */
+  public warn(
+    message: string,
+    btnLabel: string = 'OK',
+    onAction: () => void = () => {},
+    durationMs: number = 15000
+  ): void {
+    this.queue(message, btnLabel, { duration: durationMs, panelClass: [ 'warn-snackbar' ] }, onAction);
+  }
+
   public success(
     message: string,
     btnLabel: string = 'OK',
@@ -52,12 +65,18 @@ export class NotificationService implements OnDestroy {
    this.queue(message, btnLabel, { duration: 3000, panelClass: [ 'success-snackbar' ] },  onAction);
   }
 
+  /**
+   * `durationMs` exists because a 3 s error is unreadable when it is the only
+   * signal that something serious happened (see the startup fallback in
+   * config-store.service, which keeps its message up for 15 s).
+   */
   public error(
     message: string,
     btnLabel: string = 'OK',
-    onAction: () => void = () => {}
+    onAction: () => void = () => {},
+    durationMs: number = 3000
   ): void {
-    this.queue(message, btnLabel, { duration: 3000, panelClass: [ 'error-snackbar' ] },  onAction);
+    this.queue(message, btnLabel, { duration: durationMs, panelClass: [ 'error-snackbar' ] },  onAction);
   }
 
   /**

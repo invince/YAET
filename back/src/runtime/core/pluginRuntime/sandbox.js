@@ -1,0 +1,138 @@
+/**
+ * Node permission model for plugin child processes (#306 D2).
+ *
+ * The child is started with `--permission` and a small allowlist: it may read
+ * its own plugin directory, the project's `node_modules`, the plugin runtime
+ * itself and its own temp directory; it may write only that temp directory.
+ * `child_process` is denied by the permission model.
+ *
+ * This narrows the file and process-creation surface. It is **not** a sandbox:
+ * Node's permission model does not cover network access (`net`, `http`, …),
+ * so a plugin can still open sockets.
+ *
+ * The child performs its own check at bootstrap and reports the result; when
+ * the flags are missing or ignored it reports `sandboxed: false` and the host
+ * logs an error instead of pretending the plugin is isolated.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+/**
+ * The node_modules directory the plugin runtime itself resolves from.
+ *
+ * `expressShim` requires `express` from the runtime's own location, and the
+ * module loader checks the *real* path of every resolved file. In a normal
+ * install this is the same directory as `<projectRoot>/node_modules`; when a
+ * host points projectRoot somewhere else (tests use a temp dir) it is not,
+ * and the child would fail to boot with ERR_ACCESS_DENIED before any plugin
+ * code runs. Walk up from this file instead of guessing an offset.
+ */
+function runtimeModulesRoot() {
+  let dir = __dirname;
+  for (;;) {
+    const candidate = path.join(dir, 'node_modules');
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/**
+ * Compute the execArgv for a plugin child process and prepare its temp dir.
+ *
+ * The temp dir is created here, in the main process, because the child cannot
+ * create directories once the permission model is active.
+ *
+ * @param {object} opts
+ * @param {string} opts.pluginId
+ * @param {string} opts.pluginDir - the plugin's own directory (code + its deps)
+ * @param {string} opts.projectRoot - the project root (its node_modules)
+ * @param {string} [opts.tmpRoot] - base for the per-plugin temp dir
+ * @returns {{execArgv: string[], tmpDir: string, supported: boolean}}
+ */
+function planSandbox({
+  pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [], allowAddons = false,
+}) {
+  const tmpDir = path.join(tmpRoot, 'yaet-plugins', pluginId);
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  const projectModules = path.join(path.resolve(projectRoot), 'node_modules');
+  const execArgv = [
+    '--permission',
+    `--allow-fs-read=${path.resolve(pluginDir)}`,
+    `--allow-fs-read=${projectModules}`,
+    `--allow-fs-read=${__dirname}`,
+    `--allow-fs-read=${tmpDir}`,
+    `--allow-fs-write=${tmpDir}`,
+  ];
+
+  const runtimeModules = runtimeModulesRoot();
+  if (runtimeModules && runtimeModules !== projectModules) {
+    execArgv.push(`--allow-fs-read=${runtimeModules}`);
+  }
+
+  // Native addons are disabled outright under the permission model
+  // (`ERR_DLOPEN_DISABLED`). A plugin that declares a native dependency
+  // (`manifest.nativeDependencies`) gets `--allow-addons`; the host decides, the
+  // planner only encodes the decision. Node warns that this flag can undercut
+  // the model, which is why it is per-plugin and declared, never global.
+  if (allowAddons) execArgv.push('--allow-addons');
+
+  // `node-gyp-build` (used by serialport and every prebuild-based package) calls
+  // `fs.existsSync('/etc/alpine-release')` while resolving its binary. The
+  // permission model denies the read even when the file does not exist, so a
+  // native plugin dies inside its own loader with ERR_ACCESS_DENIED unless the
+  // probe path is readable. These two files are read-only distro markers.
+  for (const probe of ['/etc/alpine-release', '/etc/os-release']) {
+    execArgv.push(`--allow-fs-read=${probe}`);
+  }
+
+  // The host-key comparison rules are plain string matching on entries the child
+  // fetches over a capability. The child requires this one file (it is runtime
+  // code, not plugin code), so it must stay readable for every plugin.
+  const knownHostsMatch = path.join(__dirname, '..', '..', 'services', 'knownHostsMatch.js');
+  if (fs.existsSync(knownHostsMatch)) execArgv.push(`--allow-fs-read=${knownHostsMatch}`);
+
+  // Bundled plugins are app code and import the app's own modules
+  // (`back/src/runtime/interfaces/...`), which live outside both the plugin
+  // directory and node_modules. The host passes those roots in explicitly - it is
+  // a declared capability, not a blanket "bundled is trusted" branch here.
+  for (const extra of extraRead || []) {
+    const resolved = path.resolve(extra);
+    if (!execArgv.includes(`--allow-fs-read=${resolved}`)) {
+      execArgv.push(`--allow-fs-read=${resolved}`);
+    }
+  }
+
+  return { execArgv, tmpDir, supported: true };
+}
+
+/**
+ * Check that `execArgv` really denies reading outside the allowlist.
+ *
+ * Starts a minimal `node -e` that reads `/etc/hostname`. Used by the tests and
+ * available for a startup check; a failed probe is a warning, never a reason
+ * to skip plugin startup (the child's own report is the source of truth).
+ *
+ * @param {string[]} execArgv
+ * @returns {{denied: boolean, status: number|null, stderr: string}}
+ */
+function probe(execArgv = []) {
+  const { spawnSync } = require('child_process');
+  const result = spawnSync(
+    process.execPath,
+    [...execArgv, '-e', "require('fs').readFileSync('/etc/hostname')"],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  const stderr = result.stderr || '';
+  return {
+    denied: result.status !== 0 && stderr.includes('ERR_ACCESS_DENIED'),
+    status: result.status,
+    stderr,
+  };
+}
+
+module.exports = { planSandbox, probe };

@@ -51,7 +51,10 @@
             </button>
         }
         @if (!isEditingPath) {<div class="path-breadcrumb" (click)="enablePathEdit()" title="Click to edit path">{{
-            path }}</div>}
+            path }}</div>
+        <button mat-icon-button class="copy-path-button" (click)="copyCurrentPath()" title="Copy current path">
+            <mat-icon>content_copy</mat-icon>
+        </button>}
 
         @if (isEditingPath) {<div class="path-input-container">
             <button mat-icon-button class="favorite-button" (click)="toggleFavorite()"
@@ -196,7 +199,13 @@
                 (drop)="onFolderDrop($event, row)" (dblclick)="navigate(row)"></tr>
         </table>
 
-        @if (dataSource.data.length === 0 && !isLoading) {
+        @if (loadError) {
+        <div class="error-state">
+            <mat-icon>error_outline</mat-icon>
+            <span>{{ loadError }}</span>
+            <button mat-button (click)="refresh()">Retry</button>
+        </div>
+        } @else if (dataSource.data.length === 0 && !isLoading) {
         <div class="empty-state">
             No files found.
         </div>

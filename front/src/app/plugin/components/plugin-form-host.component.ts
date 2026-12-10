@@ -1,6 +1,7 @@
 import {
   AfterViewInit,
   Component,
+  ComponentRef,
   EventEmitter,
   inject,
   Injector,
@@ -53,10 +54,18 @@ import isEqual from 'lodash/isEqual';
 })
 export class PluginFormHostComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor, Validator {
   @Input() componentType!: Type<any>;
+  /**
+   * Inputs forwarded to the dynamically created plugin form component.
+   * A plugin form that needs configuration (e.g. the shared remote terminal
+   * form: `type`, `supportedSecretType`) gets it from its manifest through here
+   * instead of hard-coding one profile type's defaults in the form itself.
+   */
+  @Input() componentInputs: Record<string, unknown> = {};
   @ViewChild('host', { read: ViewContainerRef }) host!: ViewContainerRef;
 
   @Output() dirtyStateChange = new EventEmitter<boolean>();
 
+  private innerRef: ComponentRef<any> | null = null;
   private innerComponent: any;
   private pendingValue: any;
   private dirtySubscription?: Subscription;
@@ -79,6 +88,8 @@ export class PluginFormHostComponent implements AfterViewInit, OnChanges, OnDest
     if (changes['componentType'] && !changes['componentType'].firstChange && this.host) {
       this.destroyInnerComponent();
       this.createComponent();
+    } else if (changes['componentInputs'] && !changes['componentInputs'].firstChange) {
+      this.applyInputs();
     }
   }
 
@@ -87,8 +98,10 @@ export class PluginFormHostComponent implements AfterViewInit, OnChanges, OnDest
     if (!type || !this.host) return;
 
     const ref = this.host.createComponent(type);
-    ref.changeDetectorRef.detectChanges();
+    this.innerRef = ref;
     this.innerComponent = ref.instance;
+    this.applyInputs();
+    ref.changeDetectorRef.detectChanges();
 
     if (this.innerComponent.registerOnChange) {
       this.innerComponent.registerOnChange((value: any) => {
@@ -119,10 +132,22 @@ export class PluginFormHostComponent implements AfterViewInit, OnChanges, OnDest
     queueMicrotask(() => this.parentNgControl?.control?.updateValueAndValidity({emitEvent: false}));
   }
 
+  private applyInputs() {
+    if (!this.innerRef) return;
+    for (const [name, value] of Object.entries(this.componentInputs || {})) {
+      // Only forward to real inputs: the host is shared by every plugin form,
+      // and setInput() on a component that does not declare the input throws.
+      if (name in this.innerRef.instance) {
+        this.innerRef.setInput(name, value);
+      }
+    }
+  }
+
   private destroyInnerComponent() {
     this.dirtySubscription?.unsubscribe();
     this.dirtySubscription = undefined;
     this.innerComponent = null;
+    this.innerRef = null;
     if (this.host) {
       this.host.clear();
     }

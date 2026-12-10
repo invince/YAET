@@ -57,12 +57,13 @@ function readMergedManifest() {
   }
 }
 
-function initPluginHandler(log, platform) {
+function initPluginHandler(log, platform, options = {}) {
   if (initialized) return pluginManager;
   initialized = true;
 
   const { ipcMain } = require('electron');
   pluginManager = new PluginManager(path.resolve(__dirname, '../../..'), log, { ipc: ipcMain });
+  Object.assign(pluginManager, { utilityProcess: options.utilityProcess || null, shell: require('electron').shell, getWebContents: options.getWebContents || (() => null) });
   pluginManager.platform = platform || null;
   pluginManager.discover();
   pluginManager.writeMergedManifest();
@@ -71,15 +72,29 @@ function initPluginHandler(log, platform) {
 
   ipcMain.handle('plugins.getMergedManifest', () => readMergedManifest());
 
+  // The sandboxed preload has no fs, so it asks synchronously, before the first
+  // navigation, which channels the *bundled* plugins need in the app document.
+  //
+  // Bundled only, on purpose: external plugin code never runs in the app
+  // document any more (#289 step 2) — it runs in a `yaet-plugin://` frame and
+  // reaches main through `plugins.rpc`. Handing their channels to the app
+  // document would re-open the hole that refactor closed. Bundled plugins are
+  // app-shipped code, so their channels are app channels.
+  //
+  // Removing the union *entirely* (also in #289 step 2) silently cut the legs
+  // off every bundled plugin UI: `session.open.terminal.ssh` was no longer
+  // sendable, so the SSH tab opened, mounted xterm, and stayed black (#284).
+  ipcMain.on('plugins.getMergedManifestSync', (event) => {
+    event.returnValue = pluginManager
+      ? pluginManager.bundledIpcChannels()
+      : { send: [], invoke: [], on: [] };
+  });
+
   // P0-S3: sandboxed preload has no fs, so it fetches the plugin channel
   // allowlist synchronously at load time. initPluginHandler always runs (and
   // writeMergedManifest completes) before any renderer navigation commits,
   // so the file is fresh here; read from disk on every call to stay correct
   // across enable/disable hot-reloads.
-  ipcMain.on('plugins.getMergedManifestSync', (event) => {
-    const merged = readMergedManifest();
-    event.returnValue = (merged && merged.ipc) || { send: [], invoke: [], on: [] };
-  });
 
   ipcMain.handle('plugins.reloadExternal', () => {
     pluginManager.reloadExternal();
@@ -112,6 +127,16 @@ function initPluginHandler(log, platform) {
     }
     const manifestForHash = { ...plugin.manifest, enabled: true };
     pluginManager.enablePlugin(id, manifestForHash);
+    // Pin the frontend code at the moment trust is granted: enabling a plugin is
+    // what lets its code run in the renderer with the app's IPC bridge.
+    const codePath = path.join(getAppConfigPath(), 'plugins', id, 'frontend', 'index.js');
+    if (fs.existsSync(codePath)) {
+      const hash = PluginManager.hashCode(fs.readFileSync(codePath, 'utf-8'));
+      pluginManager.setCodeHash(id, hash);
+      log.info(`[PluginHandler] Pinned frontend code for "${id}": ${hash.slice(0, 12)}…`);
+    } else {
+      log.warn(`[PluginHandler] Enabled "${id}" but found no frontend code to pin`);
+    }
     pluginManager.reloadExternal();
     log.info(`[PluginHandler] Enabled external plugin: ${id}`);
     return { ok: true };
@@ -196,7 +221,21 @@ function initPluginHandler(log, platform) {
       return null;
     }
     if (!fs.existsSync(filePath)) return null;
-    return fs.readFileSync(filePath, 'utf-8');
+    const code = fs.readFileSync(filePath, 'utf-8');
+    const verdict = pluginManager.verifyFrontendCode(id, code);
+    if (verdict.ok) return code;
+    if (verdict.reason === 'mismatch') {
+      log.error(
+        `[PluginHandler] Refused to serve tampered frontend for "${id}" `
+        + `(pinned ${String(verdict.expected).slice(0, 12)}…, on disk ${String(verdict.actual).slice(0, 12)}…). `
+        + 'Disable and re-enable the plugin to accept the current code.',
+      );
+      return null;
+    }
+    // Enabled before hashes were pinned: trust on first read, then hold the line.
+    pluginManager.setCodeHash(id, PluginManager.hashCode(code));
+    log.warn(`[PluginHandler] No pinned hash for "${id}" — pinned on first read (unverified).`);
+    return code;
   });
 
   return pluginManager;

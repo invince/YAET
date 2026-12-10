@@ -1,11 +1,23 @@
+// A connector may be a proxy whose probes are async (out-of-process runtime,
+// lazy connector). This check is synchronous, so an unsettled probe counts as
+// "alive" (same as the stateless fallback below) - but its rejection must be
+// handled, not left as an unhandledRejection.
+function settleProbe(value) {
+  if (value && typeof value.then === 'function') {
+    value.catch(() => {});
+    return true;
+  }
+  return !!value;
+}
+
 // P1-4: single liveness probe for all connector kinds. Method probes first
 // (overridable per connector), then the conventional _connected flag, then
 // true — stateless connectors (file explorers) are always usable.
 function isSessionAlive(session) {
   if (!session) return false;
   try {
-    if (typeof session.isAlive === 'function') return !!session.isAlive();
-    if (typeof session.isConnected === 'function') return !!session.isConnected();
+    if (typeof session.isAlive === 'function') return settleProbe(session.isAlive());
+    if (typeof session.isConnected === 'function') return settleProbe(session.isConnected());
   } catch (_) {
     return false;
   }
@@ -45,17 +57,24 @@ class SessionRegistry {
     if (!entry.session || typeof entry.session.on !== 'function') return;
     entry._lineTracked = true;
 
-    entry.session.on('output', ({ data } = {}) => {
+    // A proxy connector's `on` may reject asynchronously (the backend does not
+    // implement events). Attaching failed is harmless; an unhandled rejection
+    // is not.
+    const attach = (ret) => {
+      if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+    };
+
+    attach(entry.session.on('output', ({ data } = {}) => {
       entry.buffer.push({ ts: Date.now(), data });
       if (entry.buffer.length > this._maxBufferLines) {
         entry.buffer.splice(0, entry.buffer.length - this._maxBufferLines);
       }
-    });
+    }));
 
     if (unregisterOnDisconnect) {
-      entry.session.on('disconnect', () => {
+      attach(entry.session.on('disconnect', () => {
         this.unregister(id);
-      });
+      }));
     }
   }
 

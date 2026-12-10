@@ -8,15 +8,30 @@
   "defaultPort": 5900,
   "icon": "desktop_windows",
   "enabled": true,
-  "secretTypes": ["PASSWORD_ONLY"],
-  "supportedAuthTypes": ["login", "secret"],
+  "secretTypes": [
+    "PASSWORD_ONLY"
+  ],
+  "supportedAuthTypes": [
+    "login",
+    "secret"
+  ],
   "backend": "./backend/index.js",
   "frontend": {
     "entry": "./frontend/vnc.plugin.ts"
   },
   "ipc": {
     "send": [],
-    "invoke": ["session.open.rd.vnc"],
-    "on": ["session.connect.rd.vnc", "session.disconnect.rd.vnc"]
-  }
+    "invoke": [
+      "session.open.rd.vnc"
+    ],
+    "on": [
+      "session.connect.rd.vnc",
+      "session.disconnect.rd.vnc"
+    ]
+  },
+  "dependencies": [
+    "net",
+    "find-free-ports",
+    "ws"
+  ]
 }

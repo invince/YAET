@@ -149,7 +149,7 @@ class SshConnectionPool {
     if (existing && !existing.closed
       && existing.uses < this.maxReuses
       && (existing.active > 0 || now - existing.lastUsed <= this.ttlMs)
-      && existing.session.isConnected()) {
+      && await existing.session.isConnected()) {
       existing.uses += 1;
       existing.active += 1;
       this._disarmTimer(existing);

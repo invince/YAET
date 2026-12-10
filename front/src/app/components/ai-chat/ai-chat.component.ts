@@ -101,7 +101,8 @@ export class AiChatComponent implements OnInit, AfterViewInit {
     this.aiChatService.setRunning(v);
   }
   toolProgress: ToolProgressEntry[] = [];
-  pendingCommand: { requestId: string; toolName: string; args: any; preview: string } | null = null;
+  pendingCommand: { requestId: string; toolName: string; args: any; preview: string; grantScope?: string | null; grantTtlMs?: number } | null = null;
+  rememberApproval = false;
   private currentSubscription: Subscription | null = null;
   private _requestGeneration = 0;
   // P1-5: last ACP (command, args, model) triple — a change means the old
@@ -888,6 +889,7 @@ export class AiChatComponent implements OnInit, AfterViewInit {
     this.electronService.onCommandPending((data: any) => {
       console.log('[AI Chat] Command pending received:', data);
       this.pendingCommand = data;
+      this.rememberApproval = false;
       this.cdr.detectChanges();
     });
     this.electronService.onToolProgress((data: ToolProgressEntry) => {
@@ -1203,8 +1205,9 @@ export class AiChatComponent implements OnInit, AfterViewInit {
 
   approveCommand() {
     if (this.pendingCommand) {
-      this.electronService.approveCommand(this.pendingCommand.requestId);
+      this.electronService.approveCommand(this.pendingCommand.requestId, this.rememberApproval);
       this.pendingCommand = null;
+      this.rememberApproval = false;
       this.cdr.detectChanges();
     }
   }
@@ -1213,6 +1216,7 @@ export class AiChatComponent implements OnInit, AfterViewInit {
     if (this.pendingCommand) {
       this.electronService.rejectCommand(this.pendingCommand.requestId);
       this.pendingCommand = null;
+      this.rememberApproval = false;
       this.cdr.detectChanges();
     }
   }

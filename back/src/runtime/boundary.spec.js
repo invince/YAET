@@ -91,6 +91,43 @@ describe('layer guards', () => {
     assert.equal(hits, '', `adapter transport must go through ops:\n${hits}`);
   });
 
+  it('runtime/ops never depends on execution, policy or audit', () => {
+    // Auditing must live at the dispatch point (runtime/execution). If ops
+    // starts recording ingress/decisions itself, the lifecycle has leaked down
+    // into the operation layer again.
+    const OPS_DEP = /require\(\s*['"][^'"]*\/(?:execution|policy|audit)(?:[/'"])/;
+    const hits = grep("require\\(['\"][^'\"]*/(execution|policy|audit)([/'\"])", 'back/src/runtime/ops');
+    assert.equal(hits, '', `runtime/ops must stay below the execution lifecycle:\n${hits}`);
+    assert.ok(OPS_DEP.test("require('../execution')"), 'guard must catch a forbidden ops dependency');
+  });
+
+  it('adapter never touches the audit layer', () => {
+    // Adapters dispatch into the lifecycle; they must not hand-write audit
+    // lines, and there is no exception any more: the IPC/CLI entry wrappers
+    // live in runtime/execution/entries/ and hand over through
+    // humanExecution.run().
+    const hits = grep("require\\(['\"][^'\"]*runtime/audit/", 'back/src/adapter');
+    assert.equal(hits, '', `adapter must not import the audit layer:\n${hits}`);
+  });
+
+  it('the human entry wrappers live in the execution layer', () => {
+    // If these drift back under runtime/audit/, the layer is lying about who
+    // owns the lifecycle — and the adapters start importing audit again.
+    const fs = require('node:fs');
+    const path = require('node:path');
+    for (const name of ['ipc.js', 'cli.js']) {
+      assert.ok(
+        fs.existsSync(path.join('back/src/runtime/execution/entries', name)),
+        `runtime/execution/entries/${name} is missing`,
+      );
+    }
+    assert.deepEqual(
+      fs.readdirSync('back/src/runtime/audit').filter((f) => /Audit\.js$/.test(f) && f !== 'auditLog.js'),
+      [],
+      'runtime/audit must contain writers only',
+    );
+  });
+
   it('plugins only depend on the public runtime contract (interfaces/)', () => {
     // Allowed: runtime/interfaces/* (the declared plugin contract).
     // Everything else under runtime/** is internal implementation.

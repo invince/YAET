@@ -19,7 +19,6 @@ declare const window: any;
 @Injectable({providedIn: 'root'})
 export class PluginLoaderService {
   private loadedPlugins = new Set<string>();
-  private blobUrls: string[] = [];
 
   constructor(
     private registry: PluginRegistryService,
@@ -37,22 +36,17 @@ export class PluginLoaderService {
       if (this.loadedPlugins.has(id)) continue;
 
       if (plugin.source === 'external') {
+        // #289: the plugin bundle is NOT executed here any more. It runs inside a
+        // sandboxed iframe (see PluginFrameBridgeService), which is what keeps it
+        // away from this document's window.electronAPI. All the host needs is the
+        // metadata — the element names and the declared channels — and the merged
+        // manifest already carries it.
         try {
-          const code = await window.electronAPI.invoke('plugins.readFrontend', id);
-          if (!code) {
-            console.warn(`[PluginLoader] No frontend code for plugin ${id}`);
-            continue;
-          }
-          // Execute the plugin code and WAIT until the <script> actually runs
-          // (its onload fires after the module sets window.__<ID>_PLUGIN__).
-          // Without awaiting, registerPluginFromWindow runs too early and the
-          // global isn't set yet -> plugin is silently never registered.
-          await this.executePluginCode(id, code);
-          this.registerPluginFromWindow(id, plugin);
+          this.registerExternalFromManifest(id, plugin);
           this.loadedPlugins.add(id);
-          console.log(`[PluginLoader] Loaded external plugin: ${id}`);
+          console.log(`[PluginLoader] Registered external plugin (sandboxed): ${id}`);
         } catch (err) {
-          console.error(`[PluginLoader] Failed to load plugin ${id}:`, err);
+          console.error(`[PluginLoader] Failed to register plugin ${id}:`, err);
         }
       } else if (plugin.source === 'bundled' && plugin.ipcChannels) {
         if (plugin.category === 'TERMINAL' || plugin.category === 'REMOTE_DESKTOP' || plugin.category === 'FILE_EXPLORER') {
@@ -81,7 +75,6 @@ export class PluginLoaderService {
    */
   async reloadExternalPlugins(): Promise<void> {
     await window.electronAPI.invoke('plugins.reloadExternal');
-    this.revokeBlobUrls();
     this.loadedPlugins.clear();
     await this.loadExternalPlugins();
   }
@@ -95,65 +88,33 @@ export class PluginLoaderService {
   }
 
   /**
-   * Execute plugin frontend code via blob URL (CSP-safe).
-   * Avoids the need for 'unsafe-inline' in script-src.
-   * Returns a Promise that resolves once the <script> has actually loaded and
-   * executed (so callers can then read window.__<ID>_PLUGIN__ safely).
+   * Register an external plugin from its manifest entry.
+   *
+   * Its code is not evaluated here — the iframe loads it — so the manifest is the
+   * only source of truth for the element names. A plugin without a form element
+   * and without a session element is unusable and is skipped loudly rather than
+   * silently rendering nothing.
    */
-  private executePluginCode(pluginId: string, code: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const blob = new Blob([code], {type: 'application/javascript'});
-      const blobUrl = URL.createObjectURL(blob);
-      this.blobUrls.push(blobUrl);
+  private registerExternalFromManifest(pluginId: string, entry: any): void {
+    const frontend = entry?.frontend || {};
+    const profileFormElement = frontend.profileFormElement || '';
+    const sessionElement = frontend.sessionElement || '';
 
-      const script = document.createElement('script');
-      script.src = blobUrl;
-      script.onload = () => {
-        script.remove();
-        resolve();
-      };
-      script.onerror = () => {
-        console.error(`[PluginLoader] Failed to execute plugin ${pluginId}`);
-        script.remove();
-        reject(new Error(`Failed to execute plugin ${pluginId}`));
-      };
-      document.head.appendChild(script);
-    });
-  }
-
-  /**
-   * Revoke all blob URLs to free memory.
-   */
-  private revokeBlobUrls(): void {
-    for (const url of this.blobUrls) {
-      try { URL.revokeObjectURL(url); } catch {}
-    }
-    this.blobUrls = [];
-  }
-
-  /**
-   * After loading the bundle, read the metadata from window.__<ID>_PLUGIN__
-   * and register it with the PluginRegistryService.
-   */
-  private registerPluginFromWindow(pluginId: string, manifestEntry: any): void {
-    const globalKey = `__${pluginId.toUpperCase().replace(/-/g, '_')}_PLUGIN__`;
-    const pluginMeta = (window as any)[globalKey];
-
-    if (!pluginMeta) {
-      console.warn(`[PluginLoader] Plugin ${pluginId} did not expose metadata at window.${globalKey}`);
+    if (!profileFormElement && !sessionElement) {
+      console.warn(`[PluginLoader] Plugin ${pluginId} declares no frontend elements; skipped`);
       return;
     }
 
     this.registry.registerExternalPlugin({
       id: pluginId,
-      name: pluginMeta.manifest.name,
-      category: pluginMeta.manifest.category,
-      profileType: pluginMeta.manifest.profileType,
-      profileFormElement: pluginMeta.profileFormElement,
-      sessionElement: pluginMeta.sessionElement,
-      ipcChannels: manifestEntry.ipcChannels,
-      supportedAuthTypes: pluginMeta.manifest.supportedAuthTypes,
-      secretTypes: pluginMeta.manifest.secretTypes,
+      name: entry.name || pluginId,
+      category: entry.category,
+      profileType: entry.profileType,
+      profileFormElement,
+      sessionElement,
+      ipcChannels: entry.ipcChannels || entry.ipc,
+      supportedAuthTypes: entry.supportedAuthTypes,
+      secretTypes: entry.secretTypes,
     });
   }
 }

@@ -1,11 +1,14 @@
 const readline = require('readline');
-const { auditToolCall } = require('../../runtime/audit/auditLog');
+const { runTool, recordUnknownTool, recordParseError } = require('../../runtime/execution/toolRunner');
 
 const LATEST_PROTOCOL_VERSION = '2024-11-05';
 
 class MCPServer {
-  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }) {
+  constructor(serverInfo = { name: 'yaet', version: '5.0.0' }, options = {}) {
     this.serverInfo = serverInfo;
+    // Policy inputs come from whoever built the tool set (adapter/mcp/setup.js);
+    // undefined means "use the policy defaults".
+    this.policyContext = { rules: options.rules, env: options.env };
     this.tools = new Map();
     this.resources = new Map();
     this.prompts = new Map();
@@ -94,17 +97,27 @@ class MCPServer {
     const args = params?.arguments || {};
 
     if (!toolName) {
+      recordUnknownTool({ source: 'mcp', name: toolName, args, errorCode: 'MISSING_TOOL_NAME' });
       return this._createError(id, -32602, 'Missing tool name');
     }
 
     const tool = this.tools.get(toolName);
     if (!tool) {
+      recordUnknownTool({ source: 'mcp', name: toolName, args, errorCode: 'UNKNOWN_TOOL' });
       return this._createError(id, -32602, `Unknown tool: ${toolName}`);
     }
 
     try {
-      const result = await tool.handler(args);
-      this._auditToolCall(toolName, args, result, null);
+      // The lifecycle is here, at the dispatch point: tool.handler is plain and
+      // can only be reached through runTool().
+      const result = await runTool({
+        name: toolName,
+        args,
+        source: 'mcp',
+        rules: this.policyContext?.rules,
+        env: this.policyContext?.env,
+        execute: () => tool.handler(args),
+      });
       const isError = !!(result && typeof result === 'object' && result.ok === false);
       return this._createResult(id, {
         content: [
@@ -116,7 +129,7 @@ class MCPServer {
         ...(isError ? { isError: true } : {}),
       });
     } catch (error) {
-      this._auditToolCall(toolName, args, null, error);
+      // runTool already wrote the failed result; never duplicate it here.
       const errorData = {};
       if (error.code) errorData.code = error.code;
       if (Array.isArray(error.candidates)) errorData.candidates = error.candidates;
@@ -198,14 +211,6 @@ class MCPServer {
     return { jsonrpc: '2.0', id, error: { code, message } };
   }
 
-  _auditToolCall(tool, args, result, error) {
-    if (typeof this.auditToolCall === 'function') {
-      this.auditToolCall({ tool, args, result, error });
-      return;
-    }
-    auditToolCall({ tool, args, result, error });
-  }
-
   // ---- Transport: stdio ----
   async runStdio() {
     const rl = readline.createInterface({ input: process.stdin });
@@ -224,7 +229,12 @@ class MCPServer {
           process.stdout.write(JSON.stringify(response) + '\n');
         }
       } catch (err) {
-        if (request?.id != null) {
+        if (!request) {
+          recordParseError({ source: 'mcp', error: err });
+          // JSON-RPC 2.0: a parse error has no request id, so the response
+          // carries id:null. Staying silent would leave the client waiting.
+          process.stdout.write(JSON.stringify(this._createError(null, -32700, `Parse error: ${err.message}`)) + '\n');
+        } else if (request.id != null) {
           const errorResp = this._createError(request.id, -32700, `Parse error: ${err.message}`);
           process.stdout.write(JSON.stringify(errorResp) + '\n');
         }

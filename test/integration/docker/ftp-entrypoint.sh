@@ -6,6 +6,8 @@
 set -eu
 
 DATA_DIR="${YAET_IT_FTP_DATA:-/data/ftp}"
+PASSIVE_MIN="${YAET_IT_FTP_PASSIVE_MIN:-30000}"
+PASSIVE_MAX="${YAET_IT_FTP_PASSIVE_MAX:-30010}"
 
 mkdir -p "$DATA_DIR" /run/proftpd /var/log/proftpd
 
@@ -15,7 +17,7 @@ if ! id tester >/dev/null 2>&1; then
 fi
 chown -R tester:tester "$DATA_DIR"
 
-cat > /etc/proftpd/proftpd.conf <<'CONF'
+cat > /etc/proftpd/proftpd.conf <<CONF
 ServerName "YAET integration"
 ServerType standalone
 DefaultServer on
@@ -23,7 +25,7 @@ Port 21
 UseIPv6 off
 RequireValidShell off
 DefaultRoot ~
-PassivePorts 30000 30010
+PassivePorts ${PASSIVE_MIN} ${PASSIVE_MAX}
 AuthOrder mod_auth_unix.c
 User proftpd
 Group nogroup

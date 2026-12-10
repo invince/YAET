@@ -14,6 +14,10 @@ const { createPrompts } = require('./prompts');
 
 function registerAll(server, getMasterKey, log, createSession, options = {}) {
   const say = (m) => { if (log) log.info(m); };
+  // The tool set is policy-free now: the server's dispatch point runs the
+  // execution lifecycle and needs the policy inputs that used to be baked into
+  // the tool collection.
+  server.policyContext = { rules: options.policyRules, env: options.policyEnv };
   const createSshSession = createSession || ((config) => createConnector('SSH_TERMINAL', log, config));
 
   for (const tool of createSharedTools({
@@ -22,6 +26,9 @@ function registerAll(server, getMasterKey, log, createSession, options = {}) {
     createSshSession,
     createScpExplorer: (log, config) => createConnector('SCP_FILE_EXPLORER', log, config),
     sessionOptions: { createLocalSession: options.localTerminalSessionFactory || undefined },
+    origin: options.origin || { caller: 'mcp', uiPresent: false },
+    policyEnv: options.policyEnv,
+    policyRules: options.policyRules,
   })) {
     server.registerTool(tool.name, tool.description, tool.inputSchema, tool.handler);
     say(`Registered tool: ${tool.name}`);

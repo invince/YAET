@@ -9,11 +9,21 @@
   "defaultPort": 22,
   "icon": "terminal",
   "enabled": true,
-  "dependencies": [],
+  "dependencies": [
+    "ssh2"
+  ],
   "ipc": {
-    "send": ["session.open.terminal.ssh", "session.close.terminal.ssh"],
-    "invoke": ["session.metrics.ssh"],
-    "on": ["session.disconnect.terminal.ssh", "ssh.hostkey.prompt"]
+    "send": [
+      "session.open.terminal.ssh",
+      "session.close.terminal.ssh"
+    ],
+    "invoke": [
+      "session.metrics.ssh"
+    ],
+    "on": [
+      "session.disconnect.terminal.ssh",
+      "ssh.hostkey.prompt"
+    ]
   },
   "backend": "./backend/index.js",
   "frontend": {
@@ -21,6 +31,13 @@
     "sessionView": "./frontend/main/ssh-session.component",
     "plugin": "./frontend/ssh.plugin"
   },
-  "secretTypes": ["LOGIN_PASSWORD", "SSH_KEY"],
-  "supportedAuthTypes": ["N/A", "login", "secret"]
+  "secretTypes": [
+    "LOGIN_PASSWORD",
+    "SSH_KEY"
+  ],
+  "supportedAuthTypes": [
+    "N/A",
+    "login",
+    "secret"
+  ]
 }

@@ -5,16 +5,16 @@ The headless machine has no `cloud upload` on purpose — edit in the GUI,
 upload there, re-download here. `cloud setup` only writes the local sync
 config (`cloud.json`, encrypted); pushing still happens in the GUI.
 
-The packaged app does **not** unpack: `src-protocol/` ships inside the asar
-and the installed binary dispatches CLI commands itself.
-From source, the equivalent entry point is `node src-protocol/cli.js`.
+The packaged app does **not** unpack: `back/src/adapter/cli/` ships inside the
+asar and the installed binary dispatches CLI commands itself.
+From source, the equivalent entry point is `node back/src/adapter/cli/index.js`.
 
 ```bash
 # installed (.deb): full path is /opt/YetAnotherElectronTerm/yet-another-electron-term
 /opt/YetAnotherElectronTerm/yet-another-electron-term doctor
 /opt/YetAnotherElectronTerm/yet-another-electron-term cloud download
 # from source
-node src-protocol/cli.js doctor
+node back/src/adapter/cli/index.js doctor
 ```
 
 Below, `yaet` is a small shim. It forwards CLI commands to the installed
@@ -38,10 +38,20 @@ sudo /opt/YetAnotherElectronTerm/yet-another-electron-term doctor --fix-shim
 `--disable-gpu --disable-logging` silence the GPU-process and Chromium
 stderr spam. The remaining `dbus` ERROR lines are harmless noise on
 servers without a session bus. CLI commands (`doctor`, `masterkey`,
-`cloud`, `known-hosts`) exit promptly with code 0/1 — the CLI calls `process.exit`
-instead of letting Electron tear down windowing code that doesn't exist
-headless. The long-running servers (`mcp`, `acp`) of course stay alive
-until their transport closes.
+`cloud`, `known-hosts`, `upgrade`) exit promptly instead of letting
+Electron tear down windowing code that doesn't exist headless — the CLI
+calls `process.exit` itself. Exit codes are the documented ones: **0**
+success, **1** error, `known-hosts` **2** unknown key / **3** changed key,
+`upgrade` **2** update available but a manual step is required, and
+**78** when a privileged command cannot write its audit line. The
+long-running servers (`mcp`, `acp`) of course stay alive until their
+transport closes.
+
+> Only `masterkey`, `cloud`, `doctor` and `upgrade` are dispatched as bare
+> subcommands by the packaged binary (and `--mcp` / `--acp` as mode flags).
+> Everything else — `known-hosts` in particular — must go through `--cli`
+> (`yaet --cli known-hosts list`); a bare `known-hosts` starts the GUI and
+> then dies without a display.
 
 ## 0. Install on a server (no FUSE)
 
@@ -153,23 +163,26 @@ Headless counterpart of the GUI host-key approval modal (A3). The SSH
 connector is fail-closed: MCP/ACP `ssh_*` calls reject any host key not
 pinned in `<configDir>/known_hosts`. On a fresh headless machine nothing
 is pinned, so every connection fails with
-`Unknown SSH host key for <host> (not in known_hosts); … sha256=SHA256:…`.
+`Unknown SSH host key for profile <name> (not in known_hosts); … sha256=SHA256:…`
+(the message names the profile, never the remote host; a jumper connection is
+labelled by hop, e.g. `profile bastion (hop 1)`).
 The error message (and the MCP client's log) carries the fingerprint; agents
 should relay it to the human, who confirms it out of band, then pins it
 with `pin --fingerprint`:
 
 ```bash
 # connect once and show what the server presented (nothing is stored)
-yaet known-hosts probe <profileName>
+# (`known-hosts` is not on the bare-subcommand path — always go through --cli)
+yaet --cli known-hosts probe <profileName>
 # or with manual credentials
-yaet known-hosts probe --host 10.0.0.5 --username root
+yaet --cli known-hosts probe --host 10.0.0.5 --username root
 
 # pin ONLY the exact fingerprint you confirmed
-yaet known-hosts pin <profileName> --fingerprint SHA256:xxxx
+yaet --cli known-hosts pin <profileName> --fingerprint SHA256:xxxx
 
 # bulk path: import your OpenSSH trust (hashed |1|… lines are skipped)
-yaet known-hosts import            # defaults to ~/.ssh/known_hosts
-yaet known-hosts list
+yaet --cli known-hosts import            # defaults to ~/.ssh/known_hosts
+yaet --cli known-hosts list
 ```
 
 `pin` stores the key only when the fingerprint passed on the command
@@ -241,11 +254,36 @@ as root, otherwise `~/.local/bin/yaet` (you may need to add
 Explicit `--master-key` → `YAET_MASTER_KEY` →
 `YAET_MASTER_KEY_FILE` (single trailing newline stripped) →
 OS keyring via keytar (desktop only). MCP/ACP servers and all
-commands above use this same order (`src-protocol/common/masterKey.js`).
+commands above use this same order (`back/src/runtime/credentials/masterKey.js`).
 
 Keep the key file at `0600`, owned by the user running the server.
 Back it up together with `~/.yaet` — losing it means the encrypted
 JSONs cannot be decrypted.
+
+## Policy and audit on the headless path
+
+Everything a headless agent (or a headless human running a CLI subcommand) does
+goes through the same lifecycle as the GUI — see
+[`execution-lifecycle.md`](execution-lifecycle.md).
+
+- **MCP / ACP tool calls** are audited as `ingress → decision → result` in
+  `~/.yaet/audit-YYYY-MM-DD.log`. A dangerous command is refused and leaves
+  **two** lines (no `result`) — that asymmetry is the evidence that the call was
+  denied rather than crashed.
+- **`ask` never waits on a headless caller.** There is no UI to approve an
+  interactive prompt, so a rule that would ask the user is resolved as a denial
+  immediately instead of blocking until a timeout.
+- **CLI subcommands** (`masterkey`, `known-hosts`, `cloud`, `doctor`, `upgrade`)
+  are audited as `caller: "cli"`, `tool: "cli:<name>"`. `masterkey` and
+  `known-hosts` are privilege actions: if the audit line cannot be written, the
+  command refuses to run (`AUDIT_UNAVAILABLE`, exit code 78).
+- Credentials never reach the log: `masterkey.*` channels record their arguments
+  as `[REDACTED]`.
+
+```bash
+# see what the server did, and under which rule
+tail -n 20 ~/.yaet/audit-$(date +%F).log | grep -E '"phase":"decision"'
+```
 
 ## 4. Troubleshooting
 
@@ -258,8 +296,8 @@ JSONs cannot be decrypted.
 | `dlopen(): error loading libfuse.so.2` | AppImage needs FUSE — use the .deb release instead (see §0) |
 | `Missing X server or $DISPLAY` | Chromium headless flags missing — call through the `yaet` shim, not the raw binary |
 | `Unknown command/subcommand` | bare form needs the full words, e.g. `masterkey set` — not `masterkey se` |
-| `Unknown SSH host key for <host> …` | host not pinned yet — `yaet known-hosts probe` then `pin --fingerprint` (or `import ~/.ssh/known_hosts`); MCP clients can use `yaet_known_hosts` with `action:"probe"` → `action:"pin"` |
-| `SSH host key for <host> has changed` | server was replaced/reinstalled or MITM — verify out of band, then `pin --fingerprint <new>` |
+| `Unknown SSH host key for profile <name> …` | host not pinned yet — `yaet --cli known-hosts probe` then `pin --fingerprint` (or `import ~/.ssh/known_hosts`); MCP clients can use `yaet_known_hosts` with `action:"probe"` → `action:"pin"` |
+| `SSH host key for profile <name> has changed` | server was replaced/reinstalled or MITM — verify out of band, then `pin --fingerprint <new>` |
 
 ## 5. Detached exec runtime notes
 
@@ -269,11 +307,16 @@ per-connection approval flow.
 
 `exec_detach`, `exec_read`, and `exec_kill` are available on both MCP and
 ACP. Detached commands
-write stdout/stderr into per-pid output files under the MCP output directory
-(override with `YAET_MCP_OUTPUT_DIR`; default `/tmp/yaet-mcp-output`), and
+write stdout/stderr into per-pid output files under a per-job temp directory
+(`/tmp/yaet-mcp-exec-*`, created with `mkdtemp` — there is no override), and
 the server tracks spawned pids in memory (default caps: 200 jobs, 60-minute
 retention). `exec_kill` refuses pids that were not spawned by the same MCP
 server.
+
+Full-output spills (`capture:"disk"`) use `/tmp/yaet-mcp-output-*` and are
+bounded by `YAET_MCP_SPILL_MAX_BYTES` (256 MiB per output),
+`YAET_MCP_SPILL_MAX_TOTAL_BYTES` (1 GiB shared), `YAET_MCP_SPILL_MAX_ENTRIES`
+(20) and `YAET_MCP_SPILL_RETENTION_MS` (60 min).
 
 ## 6. PTY session tools runtime notes
 

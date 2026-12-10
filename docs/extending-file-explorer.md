@@ -4,8 +4,11 @@ This guide explains how to add new remote file system protocol support (e.g., We
 
 > **Plugin contract (2027 structure):** a backend declares its capability at module level —
 > `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
-> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
-> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> and keeps IPC in `createRoutes(ctx)`. The headless host (`back/src/host/plugins/loader.js`) registers
+> those factories into `runtime/connectors/registry`; the Electron host (`back/src/runtime/core/pluginHost.js`)
+> invokes `createRoutes(ctx)` instead, which re-publishes the same factory through
+> `ctx.runtimeAPI.registerConnector(...)` so `runtime.getConnector(profileId)` can build sessions.
+> `register(ctx)` is only a legacy alias for `createRoutes(ctx)`.
 > Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
 > `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
 
@@ -23,7 +26,7 @@ plugins/<plugin-id>/
 ```
 
 - **Connector**: Handles file operations (list, read, write, delete, rename) and emits events.
-- **Backend entry**: Registers IPC handlers plus Express REST endpoints for file upload/download, and registers the connector with `RuntimeAPI` for AI tool integration.
+- **Backend entry**: Exports `id`/`profileTypes`/`createConnector(ctx)` for the registry, and `createRoutes(ctx)` registers the IPC handlers plus Express REST endpoints for file upload/download and re-publishes the factory through `RuntimeAPI` for profile-based (AI tool) lookups.
 - **Manifest**: Declares plugin metadata, IPC channels, and frontend entry points.
 
 ## 2. Creating a New File Explorer Plugin
@@ -123,6 +126,12 @@ const sessions = new Map();
 function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, runtimeAPI, expressApp } = context;
 
+  // Re-publish the module-level factory through the runtime so
+  // runtime.getConnector(profileId) can build WEBDAV_FILE_EXPLORER sessions (AI tools).
+  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
+  if (api && typeof api.registerConnector === 'function') {
+    api.registerConnector('WEBDAV_FILE_EXPLORER', (log, config) => new WebDavFileExplorer(log, config));
+  }
 
   // --- Express REST endpoints for file upload/download ---
 
@@ -189,12 +198,12 @@ function createRoutes(context) {
 
 /** Capability: module-level, registered by host/plugins/loader.js. */
 function createConnector(ctx) {
-  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+  return (log, config) => new WebDavFileExplorer(log, config);
 }
 
 module.exports = {
-  id: '<plugin-id>',
-  profileTypes: ['<PROFILE_TYPE>'],
+  id: 'webdav-file-explorer',
+  profileTypes: ['WEBDAV_FILE_EXPLORER'],
   createConnector,   // shells/file explorers; use createDesktop for remote desktops
   createRoutes,
 };
@@ -214,18 +223,20 @@ See `plugins/scp-file-explorer/` or `plugins/ftp-file-explorer/` for working exa
 
 ## 4. Context API
 
-The `context` object passed to `register()` provides:
+The `context` object passed to `createRoutes()` (and to `createConnector(ctx)`) provides:
 
 | Property | Type | Description |
 |---|---|---|
 | `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the plugin manifest's `ipc` section**; anything else is rejected |
 | `logger` | `Logger` | Electron-log instance |
+| `platform` | object | Platform services (`keyring`, …) |
 | `sessionRegistry` | `() => SessionRegistry` | Register/list/unregister sessions |
-| `runtimeAPI` | `() => RuntimeAPI` | Register connectors for AI tools |
-| `expressApp` | `Express` | Shared Express app for REST endpoints |
-| `projectRequire` | `Function` | `require()` rooted at project's `node_modules` |
-| `proxyService` | `() => ProxyConfig` | Resolve proxy configurations |
-| `secretService` | `() => SecretsConfig` | Resolve secret credentials |
+| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector(type, factory)` / `registerConfigResolver(type, resolver)` — only for the manifest's declared `profileType` |
+| `expressApp` | `() => Express` | Shared Express app for REST endpoints |
+| `projectRequire` | `Function` | `require()` restricted to Node builtins + manifest `dependencies` |
+| `proxyService` | `() => {proxies: [...]}` | Proxy repository getter (config entries) |
+| `secretService` | `() => {secrets, findSecretById, findSecretByName}` | Secrets filtered to the manifest's declared `secretTypes` |
+| `settings` | `() => Settings` | App settings (lazy-loaded) |
 
 ## 5. Frontend Integration
 
@@ -236,10 +247,10 @@ For a custom frontend, create an Angular component and register it in the bundle
 ## 6. AI Tool Integration
 
 Declaring `profileTypes: ['WEBDAV_FILE_EXPLORER']` + `createConnector(ctx)` makes the explorer resolvable through
-`runtime.createConnector('WEBDAV_FILE_EXPLORER', log, config)` (and `RuntimeAPI.getConnector()` for profile-based
-access), which is what `session_attach` and the file tools use. The MCP/ACP `scp_*` tools are protocol-specific and are
-built from `runtime/tools/shared/scp.js`; the built-in AI file tools currently cover the bundled protocols only
-(`scp_*`, `ftp_*`, `samba_*` in `runtime/tools/builtin-ai/files.js`) — a custom file protocol needs its own tool
+`runtime.createConnector('WEBDAV_FILE_EXPLORER', log, config)` (and `RuntimeAPI.getConnector(profileId)` for
+profile-based access), which is what `session_attach` and the file tools use. The MCP/ACP `scp_*` tools are protocol-specific and are
+built from `back/src/runtime/tools/shared/scp.js`; the built-in AI file tools currently cover the bundled protocols only
+(`scp_*`, `ftp_*`, `samba_*` in `back/src/runtime/tools/builtin-ai/files.js`) — a custom file protocol needs its own tool
 definitions there; it is not picked up automatically.
 
 ## 7. Plugin Locations

@@ -54,6 +54,9 @@
     "REMOTE_DESKTOP_SETTINGS": "Remote Desktop",
     "APPLICATION": "Application",
     "SECURITY": "Security",
+    "PLUGINS": "Plugins",
+    "PLUGIN_IDLE_REAP_SECONDS": "Idle reap (seconds)",
+    "PLUGIN_IDLE_REAP_HINT": "Stop a plugin backend after it has been completely idle this long. 0 disables. It is forked again on the next use.",
     "APP_VERSION": "App Version",
     "AUTO_UPDATE": "Auto update application",
     "CHECK_FOR_UPDATES": "Check for Updates",
@@ -113,7 +116,15 @@
     "PLUGIN_TOGGLE_FAIL": "Failed to update plugin state.",
     "PLUGIN_BUNDLED_CANNOT": "Bundled plugins cannot be disabled.",
     "PLUGIN_UNKNOWN": "Unknown plugin.",
-    "PLUGIN_OP_FAIL": "Operation failed."
+    "PLUGIN_OP_FAIL": "Operation failed.",
+    "PLUGIN_TRUST_WARNING": "Every plugin backend runs in its own process, not inside the app: it can read only its own plugin directory, the app's node_modules, the runtime and a temp directory, and it cannot start processes. Network access is not restricted, and the plugin still runs as you. Plugin frontend code is isolated in a sandboxed iframe. Only install plugins you trust.",
+    "PLUGIN_STATUS_RUNNING": "Running",
+    "PLUGIN_STATUS_LAZY": "On demand",
+    "PLUGIN_LAZY_HINT": "Backend not started yet. It is forked only on first use and stopped again after being idle for a while — normal, not an error.",
+    "PLUGIN_STATUS_DISABLED": "Disabled",
+    "PLUGIN_DISABLED_HINT": "This plugin is disabled: its backend never starts and it cannot be used as a profile type. Press Enable to trust and load it.",
+    "PLUGIN_RUNNING_HINT": "Backend is running. It is stopped again after being idle for a while and re-started on the next use.",
+    "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
     "EN": "English",

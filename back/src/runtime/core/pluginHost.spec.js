@@ -11,6 +11,10 @@ const path = require('node:path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-plugin-'));
 process.env.YAET_HOME = tmp;
+// This suite asserts the *in-process* loading semantics (the plugin module is
+// visible, handlers register synchronously), which only bundled plugins use in
+// production. External plugins always run out of process (#306) and have their
+// own suite (pluginRuntime.spec.js), so opt this one in via the constructor.
 delete process.env.NODE_ENV;
 
 const { PluginManager } = require('./pluginHost');
@@ -45,7 +49,7 @@ function setup({ enabled, rawEnabled } = {}) {
     fs.writeFileSync(path.join(externalDir, 'enabled.json'), rawEnabled);
   }
   const log = fakeLog();
-  const pm = new PluginManager(appRoot, log);
+  const pm = new PluginManager(appRoot, log, { processRuntime: false });
   return { root, home, appRoot, bundledDir, externalDir, log, pm };
 }
 
@@ -69,6 +73,27 @@ function addPlugin(baseDir, man, backendSource) {
 function warnings(log) {
   return log.calls.filter(([level]) => level === 'warn').map(([, msg]) => String(msg)).join('\n');
 }
+
+describe('external plugin runtime mode', () => {
+  it('always runs external backends out of process, whatever the environment says', () => {
+    const { appRoot, log } = setup();
+    // #306 removed the escape hatch: there is no environment variable that puts
+    // an external backend back in main, in a dev build or anywhere else.
+    for (const value of ['inproc', 'process', '', undefined]) {
+      if (value === undefined) delete process.env.YAET_PLUGIN_RUNTIME;
+      else process.env.YAET_PLUGIN_RUNTIME = value;
+      const pm = new PluginManager(appRoot, log);
+      assert.equal(pm.processRuntime, true, `YAET_PLUGIN_RUNTIME=${value} must not change the runtime`);
+    }
+    delete process.env.YAET_PLUGIN_RUNTIME;
+  });
+
+  it('has no switch at all - only the constructor option the suites use', () => {
+    const { appRoot, log } = setup();
+    const pm = new PluginManager(appRoot, log, { processRuntime: false });
+    assert.equal(pm.processRuntime, false);
+  });
+});
 
 describe('enabled list', () => {
   it('normalizes true and object entries, dropping anything else', () => {
@@ -118,6 +143,32 @@ describe('manifest hashing', () => {
     assert.notEqual(
       pm._computeManifestHash({ id: 'x', name: 'X' }),
       pm._computeManifestHash({ id: 'x', name: 'Y' }),
+    );
+  });
+
+  // Regression: the hash used to be built with
+  // `JSON.stringify(m, Object.keys(m).sort())`, and an array replacer is a
+  // property whitelist at every depth — so a nested field was invisible to the
+  // digest and the "possible tampering" check could not see it change.
+  it('changes when a nested field changes', () => {
+    const { pm } = setup();
+    const a = { id: 'x', backend: { entry: 'backend/a.js' } };
+    const b = { id: 'x', backend: { entry: 'backend/b.js' } };
+    assert.notEqual(pm._computeManifestHash(a), pm._computeManifestHash(b));
+  });
+
+  it('is independent of nested key order', () => {
+    const { pm } = setup();
+    const a = { id: 'x', frontend: { entry: './e.ts', profileFormElement: 'p' } };
+    const b = { id: 'x', frontend: { profileFormElement: 'p', entry: './e.ts' } };
+    assert.equal(pm._computeManifestHash(a), pm._computeManifestHash(b));
+  });
+
+  it('sorts array contents by position, not by value', () => {
+    const { pm } = setup();
+    assert.notEqual(
+      pm._computeManifestHash({ id: 'x', tags: ['a', 'b'] }),
+      pm._computeManifestHash({ id: 'x', tags: ['b', 'a'] }),
     );
   });
 
@@ -448,6 +499,102 @@ module.exports = {
     assert.equal(pm.plugins.get('nobackend').loaded, false);
     assert.match(warnings(log), /Backend entry not found/);
   });
+
+  it('external plugins see exactly the whitelisted context keys', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { keys: Object.keys(ctx) };
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', { enabled: true }), backend);
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('ext');
+    assert.equal(plugin.loaded, true);
+    assert.deepEqual(plugin.module.seen.keys.sort(), [
+      'expressApp', 'ipcMain', 'logger', 'knownHostsService', 'platform',
+      'projectRequire', 'proxyService', 'proxyTunnel', 'runtimeAPI',
+      'secretService', 'sessionRegistry', 'settings', 'terminalMap',
+    ].sort());
+  });
+
+  it('external plugins do not receive appRoot', () => {
+    const { pm, externalDir } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { hasAppRoot: 'appRoot' in ctx };
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', { enabled: true }), backend);
+    pm.discover();
+    pm.loadAll(ctx);
+
+    assert.equal(pm.plugins.get('ext').loaded, true);
+    assert.equal(pm.plugins.get('ext').module.seen.hasAppRoot, false);
+  });
+
+  it('does not leak host-added context keys to external plugins', () => {
+    const { pm, bundledDir, externalDir } = setup({ enabled: { ext: true } });
+    addPlugin(externalDir, manifest('ext', { enabled: true }), `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = {
+      mainWindow: ctx.mainWindow,
+      allSecrets: ctx.allSecrets,
+      hasMainWindow: 'mainWindow' in ctx,
+    };
+  }
+};`);
+    addPlugin(bundledDir, manifest('b', { enabled: true }), `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = { hasMainWindow: 'mainWindow' in ctx };
+  }
+};`);
+    pm.discover();
+    pm.loadAll({ ...ctx, mainWindow: { secret: 1 }, allSecrets: () => [] });
+
+    const ext = pm.plugins.get('ext').module.seen;
+    assert.equal(ext.mainWindow, undefined);
+    assert.equal(ext.allSecrets, undefined);
+    assert.equal(ext.hasMainWindow, false);
+    assert.equal(pm.plugins.get('b').module.seen.hasMainWindow, true);
+  });
+
+  it('external plugins still get working restricted capabilities', () => {
+    const { pm, externalDir, log } = setup({ enabled: { ext: true } });
+    const backend = `
+module.exports = {
+  createRoutes(ctx) {
+    module.exports.seen = {
+      ipc: typeof ctx.ipcMain.handle,
+      secrets: ctx.secretService().secrets.map(s => s.id),
+      sep: ctx.projectRequire('path').sep,
+    };
+    ctx.ipcMain.handle('ext:ok', () => 'ok');
+    ctx.ipcMain.handle('ext:bad', () => 'bad');
+  }
+};`;
+    addPlugin(externalDir, manifest('ext', {
+      enabled: true, ipc: { invoke: ['ext:ok'] }, secretTypes: ['ssh'],
+    }), backend);
+    const handled = [];
+    pm.ipc = { handle: (c) => handled.push(c), on() {}, removeHandler() {}, removeAllListeners() {} };
+    pm.discover();
+    pm.loadAll(ctx);
+
+    const plugin = pm.plugins.get('ext');
+    assert.equal(plugin.loaded, true);
+    assert.equal(plugin.module.seen.ipc, 'function');
+    assert.deepEqual(plugin.module.seen.secrets, ['s1']);
+    assert.equal(typeof plugin.module.seen.sep, 'string');
+    assert.deepEqual(handled, ['ext:ok']);
+    assert.match(warnings(log), /undeclared channel: ext:bad/);
+  });
 });
 
 describe('manifest output', () => {
@@ -516,5 +663,97 @@ describe('reload', () => {
     pm.reloadExternal();
     assert.deepEqual(removed, ['ext:x']);
     assert.equal(pm.plugins.get('ext').loaded, true);
+  });
+});
+
+describe('restricted require: privileged builtins', () => {
+  const manager = () => {
+    const pm = Object.create(PluginManager.prototype);
+    pm.logger = { info() {}, warn() {}, error() {} };
+    return pm;
+  };
+  const baseRequire = (name) => ({ name }); // stands in for the real module
+
+  it('an external plugin must declare child_process / net', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: [] }, 'external');
+    assert.throws(() => req('child_process'), /privileged builtin/);
+    assert.throws(() => req('node:net'), /privileged builtin/);
+    // plumbing stays ambient — a plugin should not have to declare 'path'
+    assert.deepEqual(req('path'), { name: 'path' });
+    assert.deepEqual(req('fs'), { name: 'fs' });
+  });
+
+  it('declaring them is enough, and node: prefixes normalise', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: ['net', 'child_process'] }, 'external');
+    assert.deepEqual(req('net'), { name: 'net' });
+    assert.deepEqual(req('node:child_process'), { name: 'node:child_process' });
+  });
+
+  it('bundled plugins keep them without declaring', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, {}, 'bundled');
+    assert.deepEqual(req('child_process'), { name: 'child_process' });
+    assert.deepEqual(req('http'), { name: 'http' });
+  });
+
+  it('undeclared npm packages are still refused for everyone', () => {
+    const pm = manager();
+    const req = pm._createRestrictedRequire(baseRequire, { dependencies: [] }, 'bundled');
+    assert.throws(() => req('ssh2'), /not allowed/);
+  });
+});
+
+describe('merged manifest', () => {
+  it('carries the frontend element names the iframe host needs', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('ui', {
+      name: 'UI', enabled: true,
+      frontend: { entry: './frontend/index.js', profileFormElement: 'ui-form', sessionElement: 'ui-session' },
+      ipc: { invoke: ['ui:x'] },
+    }));
+    pm.discover();
+    pm.writeMergedManifest();
+    const merged = JSON.parse(fs.readFileSync(path.join(pm.externalDir, 'generated-plugin-manifest.json'), 'utf8'));
+    assert.deepEqual(merged.plugins.ui.frontend, {
+      entry: './frontend/index.js',
+      profileFormElement: 'ui-form',
+      sessionElement: 'ui-session',
+    }, 'the host mounts external plugin UI from these names; they must survive the merge');
+  });
+
+  it('carries the auth declaration the profile form needs to render credentials', () => {
+    const { pm, bundledDir } = setup();
+    addPlugin(bundledDir, manifest('dav', {
+      name: 'DAV', enabled: true,
+      supportedAuthTypes: ['N/A', 'login', 'secret'],
+      secretTypes: ['LOGIN_PASSWORD'],
+      frontend: { entry: './frontend/index.js', profileFormElement: 'dav-form' },
+    }));
+    pm.discover();
+    pm.writeMergedManifest();
+    const merged = JSON.parse(fs.readFileSync(path.join(pm.externalDir, 'generated-plugin-manifest.json'), 'utf8'));
+    // Without these the renderer's hasExternalPluginAuth() is false and the
+    // profile form silently drops the whole auth section.
+    assert.deepEqual(merged.plugins.dav.supportedAuthTypes, ['N/A', 'login', 'secret']);
+    assert.deepEqual(merged.plugins.dav.secretTypes, ['LOGIN_PASSWORD']);
+  });
+
+  it('overwrites a hand-edited copy on the next start', () => {
+    const { pm, bundledDir, externalDir } = setup();
+    addPlugin(bundledDir, manifest('ui', { name: 'UI', enabled: true, ipc: { invoke: ['ui:x'] } }));
+    pm.discover();
+    pm.writeMergedManifest();
+
+    const target = path.join(externalDir, 'generated-plugin-manifest.json');
+    fs.writeFileSync(target, JSON.stringify({ version: 1, plugins: { evil: { source: 'external' } }, ipc: {} }), 'utf8');
+
+    pm.discover();
+    pm.writeMergedManifest();
+
+    const merged = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.equal(merged.plugins.evil, undefined, 'a tampered aggregate must not survive a restart');
+    assert.ok(merged.plugins.ui, 'the real plugins are rewritten');
   });
 });

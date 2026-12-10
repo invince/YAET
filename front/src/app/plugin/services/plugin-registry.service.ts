@@ -109,9 +109,19 @@ export class PluginRegistryService {
 
   /**
    * Register a bundled plugin (has backend, optionally custom frontend session).
+   *
+   * Merge, never replace: `PluginLoaderService.loadExternalPlugins()` re-registers
+   * every bundled plugin from the merged manifest on each reload, and that info
+   * knows nothing about the `sessionFactory` / `formControlName` / `profileField`
+   * that the plugin's own `register()` attached. Replacing the entry wiped those,
+   * so after any plugin reload an SCP/SFTP session fell back to the generic
+   * `PluginSession`, read `getProfile('SCP_FILE_EXPLORER')` (empty — the data is
+   * under `SSH_TERMINAL`) and sent `session.fe.scp.register` with no host or
+   * username (`connect: Invalid username`).
    */
   registerBundledPlugin(info: BundledPluginInfo): void {
-    this.bundledPlugins.set(info.id, info);
+    const existing = this.bundledPlugins.get(info.id);
+    this.bundledPlugins.set(info.id, existing ? {...existing, ...info} : info);
   }
 
   /**

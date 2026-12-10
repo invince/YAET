@@ -54,6 +54,9 @@
     "REMOTE_DESKTOP_SETTINGS": "Bureau à distance",
     "APPLICATION": "Application",
     "SECURITY": "Sécurité",
+    "PLUGINS": "Extensions",
+    "PLUGIN_IDLE_REAP_SECONDS": "Libération après inactivité (secondes)",
+    "PLUGIN_IDLE_REAP_HINT": "Arrête un backend d’extension après une inactivité complète de cette durée. 0 désactive. Il est relancé à la prochaine utilisation.",
     "APP_VERSION": "Version de l'application",
     "AUTO_UPDATE": "Mise à jour automatique",
     "CHECK_FOR_UPDATES": "Vérifier les mises à jour",
@@ -113,7 +116,15 @@
     "PLUGIN_TOGGLE_FAIL": "Échec de la mise à jour de l'état du plugin.",
     "PLUGIN_BUNDLED_CANNOT": "Les plugins intégrés ne peuvent pas être désactivés.",
     "PLUGIN_UNKNOWN": "Plugin inconnu.",
-    "PLUGIN_OP_FAIL": "Opération échouée."
+    "PLUGIN_OP_FAIL": "Opération échouée.",
+    "PLUGIN_TRUST_WARNING": "Every plugin backend runs in its own process, not inside the app: it can read only its own plugin directory, the app's node_modules, the runtime and a temp directory, and it cannot start processes. Network access is not restricted, and the plugin still runs as you. Plugin frontend code is isolated in a sandboxed iframe. Only install plugins you trust.",
+    "PLUGIN_STATUS_RUNNING": "En cours",
+    "PLUGIN_STATUS_LAZY": "À la demande",
+    "PLUGIN_LAZY_HINT": "Le backend n’est pas encore démarré : il est lancé dans son propre processus au premier usage, puis arrêté après une période d’inactivité. C’est normal, pas une erreur.",
+    "PLUGIN_STATUS_DISABLED": "Désactivé",
+    "PLUGIN_DISABLED_HINT": "Cette extension est désactivée : son backend ne démarre jamais et elle n’apparaît pas comme type de profil. Cliquez sur Activer pour lui faire confiance et le charger.",
+    "PLUGIN_RUNNING_HINT": "Le backend est en cours d’exécution. Il est arrêté après une période d’inactivité puis relancé à l’usage suivant.",
+    "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
     "EN": "English",

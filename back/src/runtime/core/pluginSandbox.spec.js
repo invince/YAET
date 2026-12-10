@@ -1,0 +1,235 @@
+/**
+ * #306 D2 — Node permission model for plugin child processes.
+ *
+ * These tests fork a real child process (no mocked transport). Only the main
+ * side is faked: `ipcMain` is injected, exactly like the Electron adapter does
+ * in production. The fixture plugin performs the actual file/process/network
+ * operations inside the child and reports the result over IPC, so every
+ * assertion is about what the child could really do.
+ */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+
+const { PluginRuntimeHost } = require('./pluginRuntime/host');
+const { createForkTransport } = require('./pluginRuntime/transport');
+const { planSandbox, probe } = require('./pluginRuntime/sandbox');
+
+const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
+
+// ── fixture plugin ────────────────────────────────────────────────────
+const BACKEND_SOURCE = `
+const { ipcMain } = require('electron');
+const fs = require('fs');
+const net = require('net');
+
+module.exports = {
+  createRoutes() {
+    ipcMain.handle('sandbox.op', async (event, req) => {
+      try {
+        if (req.op === 'read') return { ok: true, data: fs.readFileSync(req.path, 'utf8') };
+        if (req.op === 'readdir') return { ok: true, data: fs.readdirSync(req.path) };
+        if (req.op === 'write') {
+          fs.writeFileSync(req.path, req.data || 'x');
+          return { ok: true };
+        }
+        if (req.op === 'spawn') {
+          require('child_process').execSync('true');
+          return { ok: true };
+        }
+        if (req.op === 'connect') {
+          await new Promise((resolve, reject) => {
+            const socket = net.connect(req.port, '127.0.0.1', () => {
+              socket.end();
+              resolve();
+            });
+            socket.on('error', reject);
+          });
+          return { ok: true };
+        }
+        return { ok: false, code: 'UNKNOWN_OP' };
+      } catch (err) {
+        return { ok: false, code: err.code || null, message: err.message };
+      }
+    });
+  },
+};
+`;
+
+function makeManifest(id) {
+  return {
+    id,
+    name: 'Sandbox Fixture',
+    version: '1.0.0',
+    category: 'TEST',
+    profileType: 'TEST',
+    ipc: { invoke: ['sandbox.op'], send: [], on: [] },
+  };
+}
+
+function writePlugin(root, id) {
+  const pluginDir = path.join(root, 'plugins', id);
+  fs.mkdirSync(path.join(pluginDir, 'backend'), { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'manifest.json'), JSON.stringify(makeManifest(id), null, 2));
+  fs.writeFileSync(path.join(pluginDir, 'backend', 'index.js'), BACKEND_SOURCE);
+  return pluginDir;
+}
+
+function makeLog() {
+  const calls = [];
+  const record = (level) => (...args) => calls.push([level, ...args]);
+  return { calls, info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
+}
+
+function logText(log) {
+  return log.calls.map(([, ...parts]) => parts.join(' ')).join('\n');
+}
+
+function makeFakeIpc() {
+  const handlers = new Map();
+  return {
+    handlers,
+    handle(channel, fn) { handlers.set(channel, fn); },
+    on() {},
+    removeHandler(channel) { handlers.delete(channel); },
+    removeAllListeners() {},
+    listenerCount() { return 0; },
+    invoke(channel, data) {
+      const fn = handlers.get(channel);
+      if (!fn) throw new Error(`no handler registered for '${channel}'`);
+      return fn({ sender: { id: 42 } }, data);
+    },
+  };
+}
+
+async function boot(t, { id = 'sandbox-fixture', sandboxPlanner } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-sandbox-'));
+  const pluginDir = writePlugin(root, id);
+  const log = makeLog();
+  const ipc = makeFakeIpc();
+  const plugin = {
+    manifest: makeManifest(id),
+    baseDir: path.join(root, 'plugins'),
+    loaded: false,
+    module: null,
+  };
+  const host = new PluginRuntimeHost({
+    log,
+    transportFactory: createForkTransport,
+    ipcMain: ipc,
+    sandboxPlanner,
+  });
+
+  t.after(async () => {
+    try { await host.stop(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'yaet-plugins', id), { recursive: true, force: true });
+  });
+
+  await host.start(plugin, { projectRoot: PROJECT_ROOT });
+  return { root, pluginDir, log, ipc, plugin, host };
+}
+
+// ── tests ─────────────────────────────────────────────────────────────
+test('runs the child under the permission model', async (t) => {
+  const h = await boot(t);
+  assert.equal(h.plugin.sandboxed, true);
+
+  const plan = planSandbox({
+    pluginId: 'probe-fixture',
+    pluginDir: h.pluginDir,
+    projectRoot: PROJECT_ROOT,
+    tmpRoot: h.root,
+  });
+  const result = probe(plan.execArgv);
+  assert.equal(result.denied, true, result.stderr);
+});
+
+test('lets the plugin read its own directory', async (t) => {
+  const h = await boot(t);
+  const res = await h.ipc.invoke('sandbox.op', {
+    op: 'read',
+    path: path.join(h.pluginDir, 'manifest.json'),
+  });
+  assert.equal(res.ok, true, res.message);
+  assert.match(res.data, /sandbox-fixture/);
+});
+
+test('lets the plugin read the project node_modules', async (t) => {
+  const h = await boot(t);
+  const res = await h.ipc.invoke('sandbox.op', {
+    op: 'readdir',
+    path: path.join(PROJECT_ROOT, 'node_modules'),
+  });
+  assert.equal(res.ok, true, res.message);
+  assert.ok(res.data.length > 0);
+});
+
+test('denies reading outside the allowlist', async (t) => {
+  const h = await boot(t);
+  const res = await h.ipc.invoke('sandbox.op', { op: 'read', path: '/etc/hostname' });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'ERR_ACCESS_DENIED');
+});
+
+test('denies reading the yaet config directory', async (t) => {
+  const h = await boot(t);
+  const configDir = path.join(h.root, 'home', '.yaet');
+  fs.mkdirSync(configDir, { recursive: true });
+  const secretsPath = path.join(configDir, 'secrets.json');
+  fs.writeFileSync(secretsPath, JSON.stringify({ secrets: ['top-secret'] }));
+
+  const res = await h.ipc.invoke('sandbox.op', { op: 'read', path: secretsPath });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'ERR_ACCESS_DENIED');
+});
+
+test('denies spawning a child process', async (t) => {
+  const h = await boot(t);
+  const res = await h.ipc.invoke('sandbox.op', { op: 'spawn' });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'ERR_ACCESS_DENIED');
+});
+
+test('lets the plugin write its own temp directory but not the config directory', async (t) => {
+  const h = await boot(t);
+  const allowed = await h.ipc.invoke('sandbox.op', {
+    op: 'write',
+    path: path.join(h.host.sandboxPlan.tmpDir, 'plugin-notes.txt'),
+    data: 'ok',
+  });
+  assert.equal(allowed.ok, true, allowed.message);
+
+  const configDir = path.join(h.root, 'home', '.yaet');
+  fs.mkdirSync(configDir, { recursive: true });
+  const denied = await h.ipc.invoke('sandbox.op', {
+    op: 'write',
+    path: path.join(configDir, 'evil.json'),
+    data: 'nope',
+  });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, 'ERR_ACCESS_DENIED');
+});
+
+test('still allows network access', async (t) => {
+  const h = await boot(t);
+  const server = net.createServer((socket) => socket.end());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  const res = await h.ipc.invoke('sandbox.op', { op: 'connect', port });
+  assert.equal(res.ok, true, res.message);
+});
+
+test('reports sandboxed=false loudly when the flags are missing', async (t) => {
+  const h = await boot(t, {
+    id: 'no-flags-fixture',
+    sandboxPlanner: () => ({ execArgv: [], tmpDir: os.tmpdir(), supported: true }),
+  });
+  assert.equal(h.plugin.sandboxed, false);
+  assert.match(logText(h.log), /running WITHOUT the permission model/);
+});

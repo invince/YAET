@@ -1,0 +1,59 @@
+name: Plugin Runtime Performance
+
+# Issue #312: baseline and gate for the out-of-process plugin runtime.
+#
+# Separate from Build/E2E/Integration on purpose. A runner that is simply slower
+# than the reference host must not hold up a release, so this workflow is
+# `continue-on-error`; the gate still fails *inside* the job and prints the
+# baseline-vs-current table. The self-test step proves the gate can go red
+# before the real measurement runs.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'back/src/runtime/core/pluginRuntime/**'
+      - 'back/src/runtime/core/pluginHost.js'
+      - 'scripts/bench/**'
+      - 'package.json'
+      - '.github/workflows/bench.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        # The plugin child bootstraps its express shim from the project tree; the
+        # benchmark needs nothing else. Skip native builds (node-pty etc.).
+        run: npm ci --ignore-scripts
+
+      - name: Gate self-test
+        # Fails if the threshold logic ever stops distinguishing a regression
+        # from a healthy run.
+        run: node scripts/bench/plugin-runtime.js --self-test-gate
+
+      - name: Run benchmark and compare to baseline
+        id: bench
+        run: npm run bench:plugin-runtime -- --out bench-results.json
+
+      - name: Upload measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-runtime-bench
+          path: bench-results.json
+          if-no-files-found: ignore
+          retention-days: 14

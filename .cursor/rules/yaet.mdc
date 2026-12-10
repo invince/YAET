@@ -1,0 +1,11 @@
+---
+description: YAET project rules — execution lifecycle, approval queue, credential-blind agent surface
+globs: ["**/*.js", "**/*.ts"]
+alwaysApply: true
+---
+
+Read [AGENTS.md](../../AGENTS.md) first. It lists the five invariants that have
+tests behind them (execution owns the lifecycle, one approval queue, agent
+surface takes profiles not credentials, deny is a floor, fail closed) plus the
+layout, commands and known traps. Keep this file a pointer: one copy of the
+rules, in AGENTS.md.

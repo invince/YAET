@@ -18,12 +18,31 @@ const path = require('node:path');
 
 const MAX = 64 * 1024;
 
+/** Wire-format SSH public-key blob presented by the fake server. */
+function presentedKey(keyType = 'ssh-ed25519', key = Buffer.alloc(32, 7)) {
+  const head = Buffer.from(keyType, 'utf8');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(head.length, 0);
+  const klen = Buffer.alloc(4);
+  klen.writeUInt32BE(key.length, 0);
+  return Buffer.concat([len, head, klen, key]);
+}
+
 /** Every Client() the connector creates hands out this controllable stream. */
 const streams = [];
 
 class FakeClient extends EventEmitter {
-  connect() {
-    setImmediate(() => this.emit('ready'));
+  connect(config) {
+    setImmediate(() => {
+      // Drive the connector's fail-closed host-key verifier exactly like ssh2
+      // does during a handshake. A refused key aborts the connection.
+      if (config && typeof config.hostVerifier === 'function' && !config.hostVerifier(presentedKey())) {
+        this.emit('error', new Error('handshake failed'));
+        this.emit('close', true);
+        return;
+      }
+      this.emit('ready');
+    });
   }
 
   exec(_command, callback) {
@@ -183,5 +202,64 @@ describe('SSH exec bounded capture', () => {
     assert.equal(page.truncated, false);
 
     store._private.cleanupDir(meta.dir);
+  });
+});
+
+describe('SSH host-key failures never leak the remote address', () => {
+  const HOST = '203.0.113.9';
+
+  function sessionWith(config, store) {
+    return new SshTerminalSession(
+      silentLog,
+      { host: HOST, port: 22, username: 'tester', password: 'x', ...config },
+      { knownHostsService: store },
+    );
+  }
+
+  it('names the profile (not the IP) in the message, keeps host/port in details', async () => {
+    const session = sessionWith({ profileName: 'prod-db' }, { verify: () => 'UNKNOWN' });
+    await assert.rejects(
+      () => session.connect(),
+      (err) => {
+        assert.equal(err.code, 'HOST_KEY_UNKNOWN');
+        assert.match(err.message, /prod-db/);
+        assert.doesNotMatch(err.message, new RegExp(HOST.replace(/\./g, '\\.')));
+        assert.equal(err.details.host, HOST);
+        assert.equal(err.details.port, 22);
+        assert.match(err.details.sha256, /^SHA256:/);
+        assert.equal(err.details.keyType, 'ssh-ed25519');
+        return true;
+      },
+    );
+  });
+
+  it('falls back to a generic label when no profile name is available', async () => {
+    const session = sessionWith({}, { verify: () => 'UNKNOWN' });
+    await assert.rejects(
+      () => session.connect(),
+      (err) => {
+        assert.match(err.message, /the selected profile/);
+        assert.doesNotMatch(err.message, new RegExp(HOST.replace(/\./g, '\\.')));
+        return true;
+      },
+    );
+  });
+
+  it('labels the jumper leg as hop 1 with its own profile name', async () => {
+    const session = sessionWith(
+      { profileName: 'final-target', jumper: { host: '198.51.100.4', port: 22, username: 'j', password: 'p', profileName: 'bastion' } },
+      { verify: () => 'UNKNOWN' },
+    );
+    await assert.rejects(
+      () => session.connect(),
+      (err) => {
+        assert.equal(err.code, 'HOST_KEY_UNKNOWN');
+        assert.match(err.message, /bastion \(hop 1\)/);
+        assert.doesNotMatch(err.message, /198\.51\.100\.4/);
+        assert.equal(err.details.host, '198.51.100.4');
+        assert.equal(err.details.leg, 'jumper');
+        return true;
+      },
+    );
   });
 });

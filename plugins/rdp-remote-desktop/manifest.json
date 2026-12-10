@@ -13,8 +13,20 @@
     "entry": "./frontend/rdp.plugin.ts"
   },
   "ipc": {
-    "send": ["session.open.rd.rdp", "session.disconnect.rd.rdp"],
-    "invoke": ["session.open.rd.rdp.wasm"],
+    "send": [
+      "session.open.rd.rdp",
+      "session.disconnect.rd.rdp"
+    ],
+    "invoke": [
+      "session.open.rd.rdp.wasm"
+    ],
     "on": []
-  }
+  },
+  "dependencies": [
+    "child_process",
+    "net",
+    "tls",
+    "find-free-ports",
+    "ws"
+  ]
 }

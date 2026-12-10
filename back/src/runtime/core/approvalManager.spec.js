@@ -1,9 +1,10 @@
 /**
- * ApprovalManager: mode handling, dangerous-command analysis, rule sanitizing,
- * pending-request lifecycle and timeout.
+ * ApprovalManager is now only the settings-facing command-rule bridge. The
+ * pending table / timeout / IPC live in runtime/policy/approvalQueue.js; the
+ * matching itself lives in runtime/policy/matcher.js.
  * Run: node --test back/src/runtime/core/approvalManager.spec.js
  */
-const { describe, it, mock } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { ApprovalManager } = require('./approvalManager');
@@ -28,63 +29,32 @@ function dangerous(rules, tool, args) {
 }
 
 describe('ApprovalManager modes', () => {
-  it('off approves everything without broadcasting', async () => {
+  it('off disables approval entirely', () => {
     const am = manager({ mode: 'off' });
-    let broadcast = 0;
-    am.setBroadcast(() => { broadcast++; });
-    assert.deepEqual(await am.request('ssh_execute', { command: 'rm -rf /' }), { approved: true });
-    assert.equal(broadcast, 0);
-    assert.equal(am.getPendingCount(), 0);
+    assert.equal(am.isDangerous('ssh_execute', { command: 'rm -rf /' }), false);
   });
 
-  it('auto approves a safe command immediately', async () => {
+  it('auto approves a safe command', () => {
     const am = manager({ mode: 'auto' });
-    assert.deepEqual(await am.request('ssh_execute', { command: 'ls -la' }), { approved: true });
+    assert.equal(am.isDangerous('ssh_execute', { command: 'ls -la' }), false);
   });
 
-  it('auto gates a dangerous command and resolves it', async () => {
+  it('auto asks for a dangerous command', () => {
     const am = manager({ mode: 'auto', dangerousCommands: ['rm'], dangerousPatterns: [] });
-    let captured;
-    am.setBroadcast((id, tool, args) => { captured = { id, tool, args }; });
-
-    const p = am.request('ssh_execute', { command: 'rm -rf /' });
-    assert.equal(am.getPendingCount(), 1);
-    assert.equal(captured.tool, 'ssh_execute');
-    assert.equal(captured.args.command, 'rm -rf /');
-
-    am.resolve(captured.id, false);
-    assert.deepEqual(await p, { approved: false, reason: 'Rejected by user' });
-    assert.equal(am.getPendingCount(), 0);
+    assert.equal(am.isDangerous('ssh_execute', { command: 'rm -rf /' }), true);
   });
 
-  it('always gates even safe commands', async () => {
+  it('always asks even for safe commands', () => {
     const am = manager({ mode: 'always' });
-    let captured;
-    am.setBroadcast((id) => { captured = id; });
-    const p = am.request('ssh_execute', { command: 'ls' });
-    assert.equal(am.getPendingCount(), 1);
-    am.resolve(captured, true);
-    assert.deepEqual(await p, { approved: true, reason: null });
+    assert.equal(am.isDangerous('ssh_execute', { command: 'ls' }), true);
   });
 
-  it('times out after 60s', async () => {
-    mock.timers.enable({ apis: ['setTimeout'] });
-    try {
-      const am = manager({ mode: 'auto', dangerousCommands: ['rm'], dangerousPatterns: [] });
-      am.setBroadcast(() => {});
-      const p = am.request('ssh_execute', { command: 'rm x' });
-      assert.equal(am.getPendingCount(), 1);
-      mock.timers.tick(60000);
-      assert.deepEqual(await p, { approved: false, reason: 'Approval timeout (60s)' });
-      assert.equal(am.getPendingCount(), 0);
-    } finally {
-      mock.timers.reset();
-    }
-  });
-
-  it('ignores resolving an unknown request', () => {
+  it('has no pending/timer/broadcast surface left', () => {
     const am = manager({ mode: 'auto' });
-    assert.doesNotThrow(() => am.resolve('req_missing', true));
+    assert.equal(typeof am.request, 'undefined');
+    assert.equal(typeof am.resolve, 'undefined');
+    assert.equal(typeof am.setBroadcast, 'undefined');
+    assert.equal('_pending' in am, false);
   });
 });
 
@@ -122,10 +92,10 @@ describe('ApprovalManager dangerous detection', () => {
     assert.equal(dangerous(rules, 'ssh_execute', { command: 'rm\u3000-rf /' }), true);
   });
 
-  it('gates file-mutating tools even without a command string', () => {
+  it('asks for file-mutating and session tools even without a command string', () => {
     const rules = { mode: 'auto', dangerousCommands: [], dangerousPatterns: [] };
     assert.equal(dangerous(rules, 'session_attach', {}), true);
-    assert.equal(dangerous(rules, 'session_send', {}), false, 'session_send is gated by its input, not the name');
+    assert.equal(dangerous(rules, 'session_send', {}), true);
     assert.equal(dangerous(rules, 'scp_delete_files', {}), true);
     assert.equal(dangerous(rules, 'scp_write_file', {}), true);
     assert.equal(dangerous(rules, 'ssh_execute', {}), false);

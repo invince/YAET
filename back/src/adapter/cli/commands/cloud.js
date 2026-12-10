@@ -18,17 +18,18 @@
  */
 const fs = require('fs');
 const path = require('path');
-const CryptoJS = require('crypto-js');
 const { getAppConfigPath } = require('../../../runtime/services/envConfig');
+const { encryptString, decryptString } = require('../../../runtime/services/cipherFormat');
 const { CloudService } = require('../../../runtime/services/cloudService');
 const { Logger } = require('../../../runtime/platform/logger');
 const { resolveMasterKeyWithSource } = require('../../../runtime/credentials/masterKey');
+const { stampSchemaVersion } = require('../../../runtime/ops/config');
 
 const log = new Logger('yaet-cloud');
 
 function decryptJson(filename, key) {
   const raw = fs.readFileSync(path.join(getAppConfigPath(), filename), 'utf8');
-  const dec = CryptoJS.AES.decrypt(raw, key).toString(CryptoJS.enc.Utf8);
+  const dec = decryptString(raw, key);
   if (!dec) throw new Error(`${filename}: decrypt failed (wrong master key?)`);
   return JSON.parse(dec);
 }
@@ -49,14 +50,13 @@ function maskUrl(url) {
 function encryptJson(obj, key) {
   // Not a password hash: `obj` is *encrypted* (reversible by design — the git
   // credential must be replayable to authenticate), and `key` is the YAET
-  // master key from the OS keyring / 0600 file, not a user password. The
-  // OpenSSL-compatible CryptoJS envelope is kept as-is because cloud.json /
-  // secrets.json are synced and must stay readable by already-deployed builds;
-  // switching to PBKDF2 + WordArray keys would change the on-disk format.
+  // master key from the OS keyring / 0600 file, not a user password.
+  // cipherFormat writes the versioned `v1:` envelope; unprefixed legacy data
+  // still decrypts (see runtime/services/cipherFormat.js).
   // The suppression must sit directly above the call (CodeQL only honours the
   // comment on the reported line or the line immediately before it).
   // codeql[js/insufficient-password-hash] lgtm[js/insufficient-password-hash]
-  return CryptoJS.AES.encrypt(JSON.stringify(obj), key).toString();
+  return encryptString(JSON.stringify(stampSchemaVersion(obj)), key);
 }
 
 /** All syncable items — setup always syncs everything, no --items flag. */

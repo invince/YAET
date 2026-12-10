@@ -1,5 +1,5 @@
 const { Logger } = require('../../platform/logger');
-const { resolveConfig, listSSHProfiles } = require('../../credentials/credentialResolver');
+const { resolveAgentProfileConfig, listSSHProfiles } = require('../../credentials/credentialResolver');
 const { execSsh, execSshSudo } = require('../../ops/exec');
 const { createSshPool, runWithPool } = require('../../session/sshPool');
 
@@ -26,7 +26,7 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = miss
       inputSchema: {
         type: 'object',
         properties: {
-          profileId: { type: 'string', description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName and manual creds.' },
+          profileId: { type: 'string', description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName.' },
           profileName: { type: 'string', description: 'YAET profile name (e.g. "0 PVE Nuc"). Resolves host/username/password from encrypted YAET store. Ignored if profileId is given.' },
           command: { type: 'string', description: 'Command to execute on the remote server' },
           timeoutSeconds: { type: 'number', description: 'Seconds to wait before timing out (default: 30). Raise for long-running commands.', default: 30 },
@@ -37,7 +37,7 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = miss
       handler: async (args) => {
         const { command, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
-        const sshConfig = await resolveConfig(args, getMasterKey);
+        const sshConfig = await resolveAgentProfileConfig(args, getMasterKey);
         return runWithPool(sshPool, sshConfig, (session) => (
           execSsh(session, command, { timeoutSeconds, capture })
         ));
@@ -49,7 +49,7 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = miss
       inputSchema: {
         type: 'object',
         properties: {
-          profileId: { type: 'string', description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName and manual creds.' },
+          profileId: { type: 'string', description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName.' },
           profileName: { type: 'string', description: 'YAET profile name. Resolves host/username/password from encrypted store. The profile password is reused for sudo. Ignored if profileId is given.' },
           command: { type: 'string', description: 'Sudo command to execute (e.g. "apt update", "systemctl restart nginx")' },
           timeoutSeconds: { type: 'number', description: 'Seconds to wait before timing out (default: 30). Raise for long-running commands.', default: 30 },
@@ -60,7 +60,7 @@ function createSSHTools(getMasterKey = defaultGetMasterKey, createSession = miss
       handler: async (args) => {
         const { command, timeoutSeconds, capture } = args;
         if (!command) throw new Error('Missing command');
-        const sshConfig = await resolveConfig(args, getMasterKey);
+        const sshConfig = await resolveAgentProfileConfig(args, getMasterKey);
         const requested = args.profileId || args.profileName;
         const resolved = sshConfig.profileName || sshConfig.profileId;
         const profileLabel = requested && resolved && requested !== resolved

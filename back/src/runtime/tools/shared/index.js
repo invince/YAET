@@ -19,6 +19,9 @@ const { createSessionAttachTools } = require('./session');
  * @param {function} [options.createScpExplorer] (log, config) => SCP explorer
  * @param {object}   [options.sshPool]
  * @param {object}   [options.sessionOptions] extra createSessionAttachTools options
+ * @param {object}   options.origin           policy origin {caller, uiPresent, chatSessionId}
+ * @param {object}   [options.policyEnv]      extra policy env (downloadDir, commandRules…)
+ * @param {array}    [options.policyRules]    override the default rule set
  */
 function createSharedTools(options = {}) {
   const {
@@ -29,9 +32,12 @@ function createSharedTools(options = {}) {
     sshPool,
     sessionOptions = {},
     listProfiles,
+    origin,
+    policyEnv,
+    policyRules,
   } = options;
 
-  return [
+  const tools = [
     ...createSSHTools(getMasterKey, createSshSession, sshPool, { listProfiles }),
     ...createSCPTools(getMasterKey, createScpExplorer),
     ...createLocalTools(),
@@ -44,6 +50,12 @@ function createSharedTools(options = {}) {
       createSshSession,
     }),
   ];
+
+  // No policy/audit here: the lifecycle belongs to the dispatch point that
+  // consumes these tools (adapter/mcp, adapter/acp, adapter/ai's executeTool),
+  // which calls execution/toolRunner.runTool(). Tools stay schema + handler.
+  void origin; void policyRules; void policyEnv;
+  return tools;
 }
 
 module.exports = { createSharedTools };

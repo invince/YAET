@@ -54,6 +54,9 @@
     "REMOTE_DESKTOP_SETTINGS": "Escritorio remoto",
     "APPLICATION": "Aplicación",
     "SECURITY": "Seguridad",
+    "PLUGINS": "Complementos",
+    "PLUGIN_IDLE_REAP_SECONDS": "Liberación por inactividad (segundos)",
+    "PLUGIN_IDLE_REAP_HINT": "Detiene un backend de complemento tras estar completamente inactivo este tiempo. 0 lo desactiva. Se vuelve a iniciar en el próximo uso.",
     "APP_VERSION": "Versión de la aplicación",
     "AUTO_UPDATE": "Actualización automática",
     "CHECK_FOR_UPDATES": "Buscar actualizaciones",
@@ -113,7 +116,15 @@
     "PLUGIN_TOGGLE_FAIL": "No se pudo actualizar el estado del plugin.",
     "PLUGIN_BUNDLED_CANNOT": "Los plugins integrados no se pueden deshabilitar.",
     "PLUGIN_UNKNOWN": "Plugin desconocido.",
-    "PLUGIN_OP_FAIL": "Operación fallida."
+    "PLUGIN_OP_FAIL": "Operación fallida.",
+    "PLUGIN_TRUST_WARNING": "Every plugin backend runs in its own process, not inside the app: it can read only its own plugin directory, the app's node_modules, the runtime and a temp directory, and it cannot start processes. Network access is not restricted, and the plugin still runs as you. Plugin frontend code is isolated in a sandboxed iframe. Only install plugins you trust.",
+    "PLUGIN_STATUS_RUNNING": "En ejecución",
+    "PLUGIN_STATUS_LAZY": "Bajo demanda",
+    "PLUGIN_LAZY_HINT": "El backend aún no se ha iniciado. Se lanza en su propio proceso solo al primer uso y se detiene tras un periodo de inactividad; es normal, no es un error.",
+    "PLUGIN_STATUS_DISABLED": "Desactivado",
+    "PLUGIN_DISABLED_HINT": "Este plugin está desactivado: su backend nunca se inicia y no aparece como tipo de perfil. Pulsa Activar para confiar en él y cargarlo.",
+    "PLUGIN_RUNNING_HINT": "El backend está en ejecución. Se detiene tras un periodo de inactividad y se relanza en el siguiente uso.",
+    "PLUGIN_ENABLED_TRUST": "{name} enabled — its backend now runs with the app's privileges."
   },
   "LANGUAGES": {
     "EN": "English",

@@ -1,5 +1,5 @@
 const { Logger } = require('../../platform/logger');
-const { resolveConfig } = require('../../credentials/credentialResolver');
+const { resolveAgentProfileConfig } = require('../../credentials/credentialResolver');
 const { maxOutputBytes } = require('../../exec/toolResult');
 const {
   normalizeRemotePath,
@@ -188,7 +188,7 @@ async function resolveExplorer(getMasterKey, createExplorer, options, args) {
     const injected = await options.getExplorer(args);
     if (injected) return injected;
   }
-  const config = await resolveConfig(args, getMasterKey);
+  const config = await resolveAgentProfileConfig(args, getMasterKey);
   return makeExplorer(createExplorer, log, config);
 }
 
@@ -202,7 +202,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
   return [
     {
       name: 'scp_list_files',
-      description: 'List files in a remote directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually.',
+      description: 'List files in a remote directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -266,7 +266,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_read_file',
-      description: 'Read a remote file content via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually.',
+      description: 'Read a remote file content via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -351,7 +351,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_write_file',
-      description: 'Write content to a remote file via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually. Existing files fail atomically with FILE_EXISTS unless overwrite:true is passed.',
+      description: 'Write content to a remote file via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName. Existing files fail atomically with FILE_EXISTS unless overwrite:true is passed.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -448,7 +448,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_delete_file',
-      description: 'Delete a remote file via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually.',
+      description: 'Delete a remote file via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -514,7 +514,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_stat',
-      description: 'Read remote file or directory metadata via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually.',
+      description: 'Read remote file or directory metadata via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -539,7 +539,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_rename',
-      description: 'Rename or move a remote file/directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually. Provide absolute target OR newName in the same directory.',
+      description: 'Rename or move a remote file/directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName. Provide absolute target OR newName in the same directory.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -633,7 +633,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_mkdir',
-      description: 'Create a remote directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually. Idempotent when recursive and directory already exists.',
+      description: 'Create a remote directory via SFTP/SCP. Prefer profileId from yaet_profiles, or use profileName. Idempotent when recursive and directory already exists.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -685,7 +685,7 @@ function createSCPTools(getMasterKey = defaultGetMasterKey, createExplorer = mis
     },
     {
       name: 'scp_chmod',
-      description: 'Set remote file or directory permissions via SFTP/SCP using a safe mode whitelist. Prefer profileId from yaet_profiles, or use profileName, OR pass host/username/password manually.',
+      description: 'Set remote file or directory permissions via SFTP/SCP using a safe mode whitelist. Prefer profileId from yaet_profiles, or use profileName.',
       inputSchema: {
         type: 'object',
         properties: {

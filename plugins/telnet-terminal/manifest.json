@@ -9,9 +9,14 @@
   "defaultPort": 23,
   "icon": "terminal",
   "enabled": true,
-  "dependencies": [],
+  "dependencies": [
+    "telnet-client"
+  ],
   "ipc": {
-    "send": ["session.open.terminal.telnet", "session.close.terminal.telnet"],
+    "send": [
+      "session.open.terminal.telnet",
+      "session.close.terminal.telnet"
+    ],
     "invoke": [],
     "on": []
   },
@@ -19,6 +24,13 @@
   "frontend": {
     "plugin": "./frontend/telnet.plugin.ts"
   },
-  "secretTypes": ["LOGIN_PASSWORD"],
-  "supportedAuthTypes": ["N/A", "login", "secret"]
+  "secretTypes": [
+    "LOGIN_PASSWORD",
+    "PASSWORD_ONLY"
+  ],
+  "supportedAuthTypes": [
+    "N/A",
+    "login",
+    "secret"
+  ]
 }

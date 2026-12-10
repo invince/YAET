@@ -222,15 +222,28 @@ async function connectExec(svc = PINNED) {
   return session;
 }
 
-/** PTY shell session + rolling output buffer + shellClose capture. */
-async function connectShell(svc = PINNED) {
+/**
+ * PTY shell session + rolling output buffer + shellClose capture.
+ * `options` are merged into the connect call (initPath/initCmd/rows/cols…), so a
+ * case drives the real session startup path instead of typing the command later.
+ */
+async function connectShell(svc = PINNED, options = {}) {
   const session = newSession(svc);
   const buf = { text: '', close: null, errors: [] };
   session.on('output', ({ data }) => { buf.text += data; });
   session.on('error', (err) => buf.errors.push(err));
   session.once('shellClose', (info) => { buf.close = info; });
-  await session.connect(PTY);
+  await session.connect({ ...PTY, ...options });
   return { session, buf };
+}
+
+/** The remote kernel's view of the PTY: `stty size` is "rows cols". */
+async function ptySize(shell) {
+  const { exit, output } = await runCmd(shell, 'stty size');
+  assert.equal(exit, 0, `stty size exited ${exit}: ${JSON.stringify(output)}`);
+  const m = ptyToText(output).match(/(\d+)\s+(\d+)/);
+  assert.ok(m, `no rows/cols in stty size output: ${JSON.stringify(output)}`);
+  return `${m[1]} ${m[2]}`;
 }
 
 /**
@@ -729,5 +742,59 @@ describe('ssh connector integration (real OpenSSH in docker)', () => {
     );
     assert.equal(execSession.isConnected(), false);
     await execSession.close();
+  });
+
+  it('12. initPath (`cd` on connect) lands the shell in that directory', async () => {
+    const initPath = `${IT_DIR}/listdir`;
+    // Passed through connect(), i.e. the same startup path a profile uses,
+    // not typed into the shell afterwards.
+    const shell = await connectShell(PINNED, { initPath });
+    try {
+      const { exit, output } = await runCmd(shell, 'pwd');
+      assert.equal(exit, 0, `pwd exited ${exit}: ${JSON.stringify(output)}`);
+      const lines = ptyToText(output).split('\n').map((l) => l.trim()).filter(Boolean);
+      // If initPath were omitted the shell would sit in the login directory,
+      // so this exact match is what fails when `cd` is not sent.
+      assert.ok(lines.includes(initPath), `expected pwd to report ${initPath}, got: ${JSON.stringify(output)}`);
+    } finally {
+      await shell.session.close();
+    }
+  });
+
+  it('13. initCmd runs on connect and its server-side marker exists', async () => {
+    const marker = `${IT_DIR}/init-cmd-marker.txt`;
+    const initCmd = `printf '%s' init-ran > ${marker}`;
+    const shell = await connectShell(PINNED, { initCmd });
+    try {
+      // Same input stream, so the shell has finished initCmd by the time this
+      // sync command's output comes back.
+      const sync = await runCmd(shell, 'echo INIT_SYNC');
+      assert.equal(sync.exit, 0);
+      const check = await serverExec(probe, `cat ${marker} 2>&1 || true`);
+      // An omitted initCmd leaves no file, and `cat` would have said so.
+      assert.equal(check.stdout, 'init-ran', `initCmd did not write ${marker}: ${check.stdout}${check.stderr}`);
+    } finally {
+      await shell.session.close();
+    }
+  });
+
+  it('14. a live PTY resize reaches the remote side (`stty size`)', async () => {
+    const shell = await connectShell();
+    try {
+      assert.equal(await ptySize(shell), `${PTY.rows} ${PTY.cols}`, 'the initial PTY size must be what connect() requested');
+      const next = { rows: 50, cols: 120 };
+      await shell.session.resize(next.cols, next.rows);
+      // The window-change is a channel request, so give sshd a moment to apply
+      // it; if it were never sent the value would stay 24 200 and fail below.
+      const deadline = Date.now() + 3000;
+      let size = await ptySize(shell);
+      while (size !== `${next.rows} ${next.cols}` && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+        size = await ptySize(shell);
+      }
+      assert.equal(size, `${next.rows} ${next.cols}`, 'resize() did not propagate to the remote PTY');
+    } finally {
+      await shell.session.close();
+    }
   });
 });

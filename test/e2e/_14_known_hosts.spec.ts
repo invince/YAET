@@ -7,8 +7,9 @@ test.describe('14. Known Hosts (A3 host-key verification)', () => {
     const app = new AppPage(mainWindow);
     await app.guardedButton('Settings').click();
     await expect(app.settingsContainer).toBeVisible({ timeout: 5000 });
-    // Known Hosts is the last sidebar entry.
-    await mainWindow.locator('.settings-sidebar .sidebar-item').last().click();
+    // New settings tabs are appended after Known Hosts, so "last" is not stable.
+    await mainWindow.locator('.settings-sidebar .sidebar-item')
+      .filter({ hasText: /Known Hosts|已知主机/i }).first().click();
     await mainWindow.waitForTimeout(300);
   });
 

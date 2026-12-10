@@ -7,22 +7,27 @@ Case inventories: [`Integration-TestPlan.md`](Integration-TestPlan.md) · [`E2E-
 | Layer | Where | Runner | Runs when | Talks to |
 |---|---|---|---|---|
 | **Unit** | next to the code (`*.spec.js`) | `npm run test:main` (node:test) + `npm test` (Karma) | every build / PR | fakes are allowed |
-| **Integration** | `test/integration/` | `npm run test:integration:docker` / `:host` | **manual only** — by hand, and around a large refactor | **real servers in containers** |
-| **E2E** | `test/e2e/` | `npm run test:e2e` (Playwright + Electron) | release tags / manual; never part of `test:main` | the real app, an isolated `userData` |
+| **Integration** | `test/integration/` | `npm run test:integration:docker` / `:host` | **manual trigger** (the cases themselves are automated) — by hand, and around a large refactor | **real servers in containers** |
+| **E2E** | `test/e2e/` | `npm run test:e2e` (Playwright + Electron) | **every push / PR to `master`**, plus `workflow_dispatch`; never part of `test:main` | the real app, an isolated `userData` |
 
 ```
 test/
 ├── E2E-TestPlan.md             case inventory (e2e)
 ├── Integration-TestPlan.md     case inventory (integration)
 ├── e2e/                        Playwright + Electron (UI, IPC, real PTY smoke)
+│                               `_17_remote_desktop` needs the container stack →
+│                               skipped unless YAET_E2E_DESKTOP_CONTAINERS=1
 └── integration/
     ├── README.md               this file's companion: the harness internals + pitfalls
-    ├── docker-compose.yml      sshd · ftp · samba · telnetd · test
+    ├── docker-compose.yml      sshd · ftp · samba · telnetd · vnc · rdp · test
     ├── docker-compose.host.yml overlay for host-mode runs (publishes 127.0.0.1:2222)
-    ├── docker/                 service images (sshd, ftp, samba, telnetd) + test runner image
+    ├── docker-compose.e2e.yml  overlay publishing vnc 15900 / rdp 13389 for the e2e suite
+    ├── docker/                 service images (sshd, ftp, samba, telnetd, x11vnc, xrdp) + runner
     ├── ssh/                    ssh connector: PTY, known_hosts, paste, paging, auth
     ├── telnet/                 telnet connector: PTY, disconnect classes, SOCKS5 path
-    └── files/                  SFTP / FTP / SMB behind the scp_* and built-in tools
+    ├── files/                  SFTP / FTP / SMB behind the scp_* and built-in tools
+    ├── vnc/                    VNC bridge: full RFB handshake against real x11vnc
+    └── rdp/                    RDP proxy: pre-connect whitelist, TLS SNI, cert chain
 ```
 
 ---
@@ -31,7 +36,7 @@ test/
 
 ### 1. The other side must be real
 
-Run against **a real server in a container** — OpenSSH, vsftpd, Samba, telnetd, x11vnc, xrdp. Never hand-write the protocol server: the same library's `ssh2.Server` and `ssh2.Client` only prove that *ssh2 agrees with itself*, and SMB/FTP cannot be hand-written at all.
+Run against **a real server in a container** — OpenSSH, ProFTPD, Samba, telnetd, x11vnc, xrdp. Never hand-write the protocol server: the same library's `ssh2.Server` and `ssh2.Client` only prove that *ssh2 agrees with itself*, and SMB/FTP cannot be hand-written at all.
 
 An in-process harness is allowed **only** for what a real server is bad at: half-open sockets, host-key rotation mid-run, timeouts, huge outputs. Never as a substitute for interop.
 
@@ -76,7 +81,7 @@ Never touch `~/.yaet`. If a test needs state, it writes under `/tmp` only.
 
 Any listener the code under test opens must be pinned to `127.0.0.1`. `new WebSocket.Server({ port })` binds `0.0.0.0` and hands the LAN an unauthenticated pipe (that is exactly the VNC bug this suite now guards: `vnc.connector.binding.spec.js`). Assert the bound address, not the intent.
 
-### 7. Manual only — and serial
+### 7. Manual *trigger*, automated cases — and serial
 
 - Integration tests are **not** part of `npm test`, `npm run test:main`, or any build/PR workflow. They need Docker and minutes, not seconds.
 - All suites share one compose project (`yaet-integration`) and the `fe-data` volume. **Run one at a time.** Two concurrent runs corrupt each other (`READ_FAILED ... Unexpected end event`, or a service rebuilt without its published port).
@@ -132,7 +137,7 @@ Fixed throw-away accounts live in the compose file (`tester`/`tester`) and in th
 
 - `test/integration/<protocol-or-area>/<subject>.integration.spec.js`
 - One `describe` per protocol, one `it` per behaviour; case names say **what is being proven**, not which function is called.
-- Known protocol quirks (FTP passive ports, SMB path separators, `v9u-smb2`'s 64 KiB read limit) belong in a comment at the top of the spec, so the next reader does not "fix" them.
+- Known protocol quirks (FTP passive ports, SMB path separators and share-relative paths) belong in a comment at the top of the spec, so the next reader does not "fix" them.
 
 ---
 
@@ -151,7 +156,16 @@ docker compose -f test/integration/docker-compose.yml run --rm --build test \
   node --test test/integration/ssh/ssh.connector.integration.spec.js
 ```
 
-CI: manual `workflow_dispatch` only (#286). Nothing here runs on a PR.
+> **Never run `node --test` with no arguments inside this repo.** Default discovery walks
+> `test/**`, picks up the Playwright specs (`test/e2e/*.spec.ts`) and dies with
+> `ERR_MODULE_NOT_FOUND ... '/src/test/e2e/fixtures'` — a red that has nothing to do with the
+> integration layer. Always name the spec, or use the image CMD (it carries the explicit list).
+
+CI: manual `workflow_dispatch` only (#286) — nothing here runs on a PR. The job only appears
+on refs that carry `.github/workflows/integration.yml`, which today is `master-2027` and **not**
+the default branch: dispatching against `master` answers `404 Not Found` (not a token problem).
+Cherry-pick just the workflow file to the default branch and dispatch with `ref=<feature branch>`
+— the same arrangement `e2e.yml` already uses.
 
 ---
 
@@ -160,7 +174,17 @@ CI: manual `workflow_dispatch` only (#286). Nothing here runs on a PR.
 - Every test gets a fresh `userData` (`YAET_HOME=<tmp>`) and a mocked keychain (`electronMain.e2e.js`) — no real credentials, no real `~/.yaet`.
 - Prefer observable UI state over screenshots; screenshot diffing is flaky in Electron.
 - A failure path is not coverage: for every "connects" case there must be a case that proves the error surfaces (`ERROR:` toast) instead of a silent blank pane.
-- Real-server UI cases are tracked separately (#284 SSH tab, #285 VNC/RDP) and need the integration stack up.
+- **A UI case that needs a real server must be gated**, or CI is red forever and the real failure
+  beside it is invisible: `test.skip(!process.env.<FLAG>, '…')` at file scope, with the exact
+  compose command in the file header. Verify the gate: no flag → `skipped`; flag on without the
+  stack → `failed` (proves it hides the missing stack, not a broken bridge).
+- `_17_remote_desktop` is that case today (#285, VNC via x11vnc / RDP via xrdp, gated on
+  `YAET_E2E_DESKTOP_CONTAINERS`). The SSH-tab equivalent is still queued (#284).
+- **A startup-time assertion needs a delivery path that cannot be lost.** A `webContents.send`
+  fired once at `did-finish-load` is dropped when the renderer's listener is not registered yet
+  (Angular services are lazy), which is exactly how 9.4 stayed red for 22 CI runs while passing
+  locally. Retain the payload in main and let the renderer pull it *after the boot load settles*;
+  verify by disabling the push and re-running (the case must still pass).
 
 ---
 

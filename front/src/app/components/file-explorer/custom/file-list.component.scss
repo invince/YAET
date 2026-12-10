@@ -227,6 +227,23 @@
     font-size: t.$font-size-lg;
 }
 
+.error-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    height: 100%;
+    min-height: 300px;
+    padding: 16px;
+    color: var(--mat-form-field-error-text-color, #f44336);
+    text-align: center;
+
+    mat-icon {
+        color: inherit;
+    }
+}
+
 /* Custom Scrollbar for Webkit */
 .table-container {
     &::-webkit-scrollbar {

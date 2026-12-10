@@ -36,6 +36,7 @@ const SECRETS = {
   secrets: [
     { id: 'sec-login', secretType: 'LOGIN_PASSWORD', login: 'dbuser', password: 'dbpass' },
     { id: 'sec-key', secretType: 'SSH_KEY', login: 'git', key: 'KEYDATA', passphrase: 'pp' },
+    { id: 'sec-pass', secretType: 'PASSWORD_ONLY', password: 'onlypass' },
   ],
 };
 
@@ -152,6 +153,19 @@ describe('RuntimeAPI.resolveTunnel', () => {
     assert.equal(resolved.sshConfig.username, 'git');
     assert.equal(resolved.sshConfig.privateKey, 'KEYDATA');
     assert.equal(resolved.sshConfig.passphrase, 'pp');
+  });
+
+  it('resolves adhoc secret auth via PASSWORD_ONLY', async () => {
+    api = makeApi({
+      tunnels: tunnelDoc({
+        id: 't1', type: 'local', localPort: 1, remoteHost: 'h', remotePort: 2,
+        connection: { mode: 'adhoc', host: 'jump.example', authType: 'secret', secretId: 'sec-pass' },
+      }),
+      profiles: sshProfileDoc(),
+    });
+    const resolved = await api.resolveTunnel('t1');
+    assert.equal(resolved.sshConfig.password, 'onlypass');
+    assert.equal(resolved.sshConfig.username, undefined);
   });
 
   it('rejects adhoc secret auth with unknown secret ids', async () => {

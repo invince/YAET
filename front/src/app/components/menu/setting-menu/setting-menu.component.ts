@@ -9,7 +9,9 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import {TranslateModule, TranslateService} from '@ngx-translate/core';
+import {fillTranslationParams} from '../../../services/i18n/fill-params';
 import {NgxSpinnerService} from 'ngx-spinner';
 import {Observable, of, Subject, Subscription} from 'rxjs';
 import {debounceTime, finalize, switchMap, takeUntil, tap} from 'rxjs/operators';
@@ -46,6 +48,7 @@ import {MenuComponent} from '../menu.component';
 import {GroupsFormComponent} from './groups-form/groups-form.component';
 import {TagsFormComponent} from './tags-form/tags-form.component';
 import {KnownHostsComponent} from './known-hosts/known-hosts.component';
+import {PolicyComponent} from './policy/policy.component';
 import {PluginLoaderService} from '../../../plugin/services/plugin-loader.service';
 
 
@@ -55,6 +58,7 @@ import {PluginLoaderService} from '../../../plugin/services/plugin-loader.servic
     TagsFormComponent,
     GroupsFormComponent,
     KnownHostsComponent,
+    PolicyComponent,
     MatDialogModule,
     FormsModule,
     ReactiveFormsModule,
@@ -68,6 +72,7 @@ import {PluginLoaderService} from '../../../plugin/services/plugin-loader.servic
     MatButton,
     MatCheckbox,
     MatExpansionModule,
+    MatTooltipModule,
     TranslateModule,
   ],
   templateUrl: './setting-menu.component.html',
@@ -131,6 +136,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   AI_FORM_TAB_INDEX = 7;
   PLUGINS_FORM_TAB_INDEX = 8;
   KNOWN_HOSTS_TAB_INDEX = 9;
+  POLICY_TAB_INDEX = 10;
 
   version = '';
 
@@ -168,6 +174,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         ['autoUpdate', 'autoUpdate'],
         ['language', { name: 'language', formControlOption: ['', Validators.required] }],
         ['proxyId', 'proxyId'],
+        ['pluginIdleReapSeconds', { name: 'pluginIdleReapSeconds', formControlOption: [300, [Validators.required, Validators.min(0)]] }],
       ])
     );
 
@@ -467,14 +474,57 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         const ok = result.installed.filter((r: any) => r?.ok);
         const fail = result.installed.filter((r: any) => !r?.ok);
         if (ok.length > 0) {
-          this.notification.success(this.translate.instant('SETTINGS.PLUGIN_INSTALLED_N', { n: ok.length }));
+          this.notification.success(this.tr('SETTINGS.PLUGIN_INSTALLED_N', { n: ok.length }));
         }
         if (fail.length > 0) {
-          this.notification.error(this.translate.instant('SETTINGS.PLUGIN_INSTALL_FAIL', { n: fail.length }));
+          this.notification.error(this.tr('SETTINGS.PLUGIN_INSTALL_FAIL', { n: fail.length }));
         }
         await this.loadPlugins();
       }
     }));
+  }
+
+  /**
+   * Three-state view of a plugin, because "loaded" alone lied (a disabled plugin
+   * used to draw a green check): disabled → red, enabled but not forked yet →
+   * amber, backend running → green.
+   */
+  pluginState(plugin: any): 'disabled' | 'lazy' | 'running' {
+    if (plugin && plugin.enabled === false) return 'disabled';
+    return plugin && plugin.loaded ? 'running' : 'lazy';
+  }
+
+  pluginStateLabel(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'SETTINGS.PLUGIN_STATUS_DISABLED';
+      case 'running': return 'SETTINGS.PLUGIN_STATUS_RUNNING';
+      default: return 'SETTINGS.PLUGIN_STATUS_LAZY';
+    }
+  }
+
+  pluginStateHint(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'SETTINGS.PLUGIN_DISABLED_HINT';
+      case 'running': return 'SETTINGS.PLUGIN_RUNNING_HINT';
+      default: return 'SETTINGS.PLUGIN_LAZY_HINT';
+    }
+  }
+
+  pluginStateIcon(plugin: any): string {
+    switch (this.pluginState(plugin)) {
+      case 'disabled': return 'block';
+      case 'running': return 'check_circle';
+      default: return 'hourglass_empty';
+    }
+  }
+
+  /**
+   * translate.instant + our own interpolation: ngx-translate 17 drops
+   * `interpolateParams` here (see services/i18n/fill-params.ts), so a toast that
+   * carried the plugin name rendered a literal "{name}".
+   */
+  private tr(key: string, params: Record<string, unknown> = {}): string {
+    return fillTranslationParams(this.translate.instant(key), params);
   }
 
   /**
@@ -496,8 +546,17 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         this.notification.error(reason);
         return;
       }
-      const msgKey = plugin.enabled ? 'SETTINGS.PLUGIN_DISABLED' : 'SETTINGS.PLUGIN_ENABLED';
-      this.notification.success(this.translate.instant(msgKey, { name: plugin.name }));
+      if (plugin.enabled) {
+        this.notification.success(this.tr('SETTINGS.PLUGIN_DISABLED', { name: plugin.name }));
+      } else {
+        // Enabling is the moment trust is granted: say what is being trusted.
+        this.notification.warn(
+          this.tr('SETTINGS.PLUGIN_ENABLED_TRUST', { name: plugin.name }),
+          'OK',
+          () => {},
+          8000,
+        );
+      }
       // Re-read the merged manifest and reload external plugin frontends into the
       // PluginRegistryService, so newly-enabled plugins become selectable as profile
       // types immediately (not only after an app restart).

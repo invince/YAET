@@ -221,6 +221,12 @@ body {
   --mat-snack-bar-button-color: #fff;
 }
 
+// Advisory (not an error): legacy ciphertext, upgrade offers, deprecations
+.warn-snackbar {
+  --mdc-snackbar-container-color: #ef6c00;
+  --mat-snack-bar-button-color: #fff;
+}
+
 .mat-mdc-form-field-error {
   font-size: t.$font-size-xs;
   color: t.$color-error;
@@ -238,4 +244,11 @@ body {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+// Plugin trust explanation: long text, keep the tooltip readable instead of
+// letting it stretch across the screen.
+.plugin-trust-tooltip {
+  max-width: 360px;
+  line-height: 1.5;
+  white-space: normal;
 }

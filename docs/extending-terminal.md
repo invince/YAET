@@ -4,8 +4,11 @@ This guide explains how to add new terminal connection types to YAET via the **p
 
 > **Plugin contract (2027 structure):** a backend declares its capability at module level —
 > `createConnector(ctx)` for shells and file explorers, `createDesktop(ctx)` for remote desktops —
-> and keeps IPC in `createRoutes(ctx)`. The host (`back/src/host/plugins/loader.js`) registers those
-> factories into `runtime/connectors/registry`, so **nothing calls `api.registerConnector(...)` by hand**.
+> and keeps IPC in `createRoutes(ctx)`. The headless host (`back/src/host/plugins/loader.js`) registers
+> those factories into `runtime/connectors/registry`; the Electron host (`back/src/runtime/core/pluginHost.js`)
+> invokes `createRoutes(ctx)` instead, which re-publishes the same factory through
+> `ctx.runtimeAPI.registerConnector(...)` so `runtime.getConnector(profileId)` can build sessions.
+> `register(ctx)` is only a legacy alias for `createRoutes(ctx)`.
 > Reference implementations: `plugins/ssh-terminal`, `plugins/vnc-remote-desktop`,
 > `ext-plugins-example/{s3-file-explorer,webdav-file-explorer,spice-remote-desktop}`.
 
@@ -23,7 +26,7 @@ plugins/<plugin-id>/
 ```
 
 - **Connector**: Handles the actual connection (SSH, Telnet, WinRM, etc.) and exposes `connect`, `write`, `resize`, `close`, `exec`.
-- **Backend entry**: Registers IPC handlers for session lifecycle (`open`, `close`, `disconnect`) and registers the connector with `RuntimeAPI` for AI tool integration.
+- **Backend entry**: Exports `id`/`profileTypes`/`createConnector(ctx)` for the registry, and `createRoutes(ctx)` registers the IPC handlers for session lifecycle (`open`, `close`, `disconnect`) and re-publishes the factory through `RuntimeAPI` for profile-based (AI tool) lookups.
 - **Manifest**: Declares plugin metadata, IPC channels, supported auth types, and frontend entry points.
 
 ## 2. Creating a New Terminal Plugin
@@ -129,6 +132,12 @@ const { MyTerminalSession } = require('./my-terminal.connector');
 function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry, terminalMap, runtimeAPI } = context;
 
+  // Re-publish the module-level factory through the runtime so
+  // runtime.getConnector(profileId) can build MY_TERMINAL sessions (AI tools).
+  const api = typeof runtimeAPI === 'function' ? runtimeAPI() : runtimeAPI;
+  if (api && typeof api.registerConnector === 'function') {
+    api.registerConnector('MY_TERMINAL', (log, config) => new MyTerminalSession(log, config));
+  }
 
   // Handle session open
   ipcMain.on('session.open.terminal.my-terminal', async (event, data) => {
@@ -207,12 +216,12 @@ function createRoutes(context) {
 
 /** Capability: module-level, registered by host/plugins/loader.js. */
 function createConnector(ctx) {
-  return (log, config) => new YOUR_EXPLORER_CLASS(log, config);
+  return (log, config) => new MyTerminalSession(log, config);
 }
 
 module.exports = {
-  id: '<plugin-id>',
-  profileTypes: ['<PROFILE_TYPE>'],
+  id: 'my-terminal',
+  profileTypes: ['MY_TERMINAL'],
   createConnector,   // shells/file explorers; use createDesktop for remote desktops
   createRoutes,
 };
@@ -228,25 +237,30 @@ const projectRequire = context.projectRequire;
 const ssh2 = projectRequire('ssh2');
 ```
 
-Do **not** use relative `require()` paths to `src-electron/` — external plugins must be self-contained.
+Do **not** use relative `require()` paths to `back/src/runtime/` internals — external plugins must be self-contained.
 
 ## 3. Context API
 
-The `context` object passed to `register()` provides:
+The `context` object passed to `createRoutes()` (and to `createConnector(ctx)` / `createDesktop(ctx)`) provides:
 
 | Property | Type | Description |
 |---|---|---|
 | `ipcMain` | Restricted wrapper (`handle`/`on`/`removeHandler`/`removeAllListeners`) | Register IPC handlers — **only for channels declared in the plugin manifest's `ipc` section**; anything else is rejected |
 | `logger` | `Logger` | Electron-log instance |
+| `platform` | object | Platform services (`keyring`, …) |
 | `terminalMap` | `Map` | Shared map for terminal resize/input routing |
 | `sessionRegistry` | `() => SessionRegistry` | Register/list/unregister sessions |
-| `runtimeAPI` | `() => RuntimeAPI` | Register connectors for AI tools |
-| `proxyService` | `() => ProxyConfig` | Resolve proxy configurations |
-| `secretService` | `() => SecretsConfig` | Resolve secret credentials |
-| `projectRequire` | `Function` | `require()` rooted at project's `node_modules` |
+| `runtimeAPI` | Restricted wrapper object (not a getter) | `registerConnector(type, factory)` / `registerConfigResolver(type, resolver)` — only for the manifest's declared `profileType` |
+| `proxyService` | `() => {proxies: [...]}` | Proxy **repository getter** (config entries) |
+| `proxyTunnel` | `(log) => ProxyService` | Tunnelling service (SOCKS/HTTP CONNECT), injected by the composition root |
+| `knownHostsService` | `(log) => KnownHostsService` | Pinned host-key store, injected by the composition root |
+| `secretService` | `() => {secrets, findSecretById, findSecretByName}` | Secrets filtered to the manifest's declared `secretTypes` |
+| `expressApp` | `() => Express` | Shared REST app (file explorers) |
 | `settings` | `() => Settings` | App settings (lazy-loaded) |
+| `projectRequire` | `Function` | `require()` restricted to Node builtins + modules listed in the manifest's `dependencies` |
+| `appRoot` | `string` | Absolute path to the project root |
 
-**Important**: `sessionRegistry`, `runtimeAPI`, `proxyService`, `secretService`, and `settings` are **getter functions** — call them to get the actual value (e.g. `runtimeAPI()` returns the `RuntimeAPI` instance). `projectRequire` is the require function itself — use it directly.
+**Important**: `sessionRegistry`, `proxyService`, `secretService`, `expressApp`, and `settings` are **getter functions** — call them to get the actual value. `runtimeAPI` is a restricted wrapper object, not a getter (the examples still defensively accept either shape). `projectRequire` is the require function itself — use it directly.
 
 ## 4. AI Tool Integration
 
@@ -266,7 +280,7 @@ The factory signature is `(log, config) => ConnectorInstance`, where `config` is
 - **Bundled**: `plugins/<id>/` — shipped with the app
 - **External**: `~/.yaet/plugins/<id>/` — user-installed, disabled by default (must be explicitly enabled). Conflicts with bundled plugin IDs are skipped for security.
 
-External plugins must be self-contained. They cannot `require()` from `src-electron/` via relative paths. Use `context.projectRequire()` for npm dependencies.
+External plugins must be self-contained. They cannot `require()` runtime internals (`back/src/**`) via relative paths. Use `context.projectRequire()` for npm dependencies.
 
 ## 6. Example
 

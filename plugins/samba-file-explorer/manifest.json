@@ -5,18 +5,31 @@
   "description": "Samba/CIFS file explorer plugin",
   "category": "FILE_EXPLORER",
   "profileType": "SAMBA_FILE_EXPLORER",
+  "expressPrefix": "/api/v1/samba",
   "defaultPort": 445,
   "icon": "folder",
   "enabled": true,
-  "secretTypes": ["LOGIN_PASSWORD", "PASSWORD_ONLY"],
-  "supportedAuthTypes": ["login"],
+  "secretTypes": [
+    "LOGIN_PASSWORD",
+    "PASSWORD_ONLY"
+  ],
+  "supportedAuthTypes": [
+    "login"
+  ],
   "backend": "./backend/index.js",
   "frontend": {
     "entry": "./frontend/samba.plugin.ts"
   },
   "ipc": {
     "send": [],
-    "invoke": ["session.fe.samba.register"],
+    "invoke": [
+      "session.fe.samba.register"
+    ],
     "on": []
-  }
+  },
+  "dependencies": [
+    "lodash",
+    "@winlinux/smb2",
+    "@winlinux/auth"
+  ]
 }

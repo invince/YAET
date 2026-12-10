@@ -18,16 +18,18 @@ async function waitForNoSnackbar(mainWindow: any) {
 function enc(obj: any, key: string): string {
   return CryptoJS.AES.encrypt(JSON.stringify(obj), key).toString();
 }
+// After #305 the files are a `v2:` DEK/KEK envelope and rotation only rewraps the
+// data key, so a raw CryptoJS.AES.decrypt cannot read them.
+const cipher = require('../../back/src/runtime/services/cipherFormat.js');
+
 // Returns null if the file is absent OR the key can't decrypt it.
 function decryptFileSafe(yaetDir: string, name: string, key: string): any {
   const p = path.join(yaetDir, name);
   if (!fs.existsSync(p)) return null;
   try {
-    const ct = fs.readFileSync(p, 'utf-8');
-    const s = CryptoJS.AES.decrypt(ct, key).toString(CryptoJS.enc.Utf8);
-    return s ? JSON.parse(s) : null;
+    return JSON.parse(cipher.decryptString(fs.readFileSync(p, 'utf-8'), key));
   } catch {
-    return null; // wrong key -> Malformed UTF-8 / parse error
+    return null; // wrong key / damaged envelope (still the point of the last assertion)
   }
 }
 

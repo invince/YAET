@@ -1,7 +1,7 @@
 /**
- * Built-in AI file tools (scp/ftp/samba). These are AI-only because they call
- * `runtime.getConnector(profileId)` and enforce the AI download sandbox.
- * MCP/ACP use runtime/tools/shared/scp.js instead.
+ * Built-in AI file tools (scp/ftp/samba). These are AI-only because they resolve
+ * a live connector through `ops/connectors.resolve(profileId)` and enforce the
+ * AI download sandbox. MCP/ACP use runtime/tools/shared/scp.js instead.
  */
 const fs = require('fs');
 const os = require('os');
@@ -40,10 +40,12 @@ function clampReadMaxBytes(v) {
   return Math.min(AI_READ_HARD_MAX_BYTES, Math.max(AI_READ_MIN_MAX_BYTES, n));
 }
 
-function createFileHandlers({ getConnector, sessionContext } = {}) {
-  if (typeof getConnector !== 'function') throw new Error('getConnector is required');
+function createFileHandlers({ connectors, sessionContext } = {}) {
+  if (!connectors || typeof connectors.resolve !== 'function') {
+    throw new Error('connectors op with resolve() is required');
+  }
 
-  const withConnector = async (profileId, fn) => fn(await getConnector(profileId));
+  const withConnector = async (profileId, fn) => fn(await connectors.resolve(profileId));
 
   async function readTextFile(args) {
     return withConnector(args.profileId, async (connector) => {

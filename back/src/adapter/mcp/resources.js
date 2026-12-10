@@ -10,8 +10,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const CryptoJS = require('crypto-js');
 const { getAppConfigPath } = require('../../runtime/services/envConfig');
+const { decryptString } = require('../../runtime/services/cipherFormat');
 
 const REDACTED = '***redacted***';
 
@@ -26,7 +26,7 @@ function readProfiles(getMasterKey) {
   if (!fs.existsSync(file)) throw new Error('profiles.json not found — open the YAET GUI once to create it');
   const raw = fs.readFileSync(file, 'utf8');
   return getMasterKey().then((key) => {
-    const dec = CryptoJS.AES.decrypt(raw, key).toString(CryptoJS.enc.Utf8);
+    const dec = decryptString(raw, key);
     if (!dec) throw new Error('Failed to decrypt profiles.json (wrong master key?)');
     return JSON.parse(dec).profiles || [];
   });

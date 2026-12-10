@@ -111,7 +111,7 @@ function initAiToolsIpcHandler(log, runtime, getSettings) {
     }
     // activeTabId rides along so local_execute can inherit the user's shell cwd
     // (see toolDefinitions.js) instead of running in the app's home directory.
-    const sessionContext = { crossSessionAccess, useContext: useContextSetting, chatSessionId, activeTabId, downloadDir: settings?.ai?.downloadDir || null };
+    const sessionContext = { crossSessionAccess, useContext: useContextSetting, chatSessionId, activeTabId, downloadDir: settings?.ai?.downloadDir || null, safetyRules: settings?.ai?.safetyRules || null, grantTtlMs: settings?.ai?.grantTtlMs };
     const sendEvent = (data) => {
       try { event.sender.send('ai.tool-progress', data); } catch (_) {}
     };

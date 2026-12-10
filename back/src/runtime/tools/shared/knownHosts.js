@@ -13,7 +13,7 @@
  * `probe`/`pin` reuse the CLI's `handshake()` so MCP and CLI can never drift.
  */
 const { Logger } = require('../../platform/logger');
-const { resolveConfig } = require('../../credentials/credentialResolver');
+const { resolveAgentProfileConfig } = require('../../credentials/credentialResolver');
 const { resolveMasterKey } = require('../../credentials/masterKey');
 const { KnownHostsService } = require('../../services/knownHostsService');
 const { handshake, normalizeFingerprint } = require('../../credentials/sshHandshake');
@@ -32,7 +32,7 @@ function credentialProperties() {
   return {
     profileId: {
       type: 'string',
-      description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName and manual creds.',
+      description: 'YAET profile id (from yaet_profiles). Preferred stable identifier; overrides profileName.',
     },
     profileName: {
       type: 'string',
@@ -81,12 +81,12 @@ function createKnownHostsTools(getMasterKey = defaultGetMasterKey, deps = {}) {
     createSession: deps.createSshSession,
     getService,
   }));
-  const resolve = deps.resolveConfig || resolveConfig;
+  const resolve = deps.resolveConfig || resolveAgentProfileConfig;
 
   return [
     {
       name: 'yaet_known_hosts',
-      description: 'Inspect or pin SSH host keys for headless MCP hosts. action=list shows pinned keys; action=probe connects once and returns the presented key; action=pin stores the key only if the supplied SHA256 fingerprint exactly matches the presented key. Use profileId/profileName, or manual host/username for one-off hosts.',
+      description: 'Inspect or pin SSH host keys for headless MCP hosts. action=list shows pinned keys; action=probe connects once and returns the presented key; action=pin stores the key only if the supplied SHA256 fingerprint exactly matches the presented key. Use profileId or profileName for probe and pin.',
       inputSchema: {
         type: 'object',
         properties: {

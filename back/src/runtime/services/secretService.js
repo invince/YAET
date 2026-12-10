@@ -1,4 +1,4 @@
-const CryptoJS = require("crypto-js");
+const { encryptString, decryptString } = require("./cipherFormat");
 const { getKeytarIdentity } = require("./envConfig");
 
 // Env-aware: production keyring identity, or an isolated debug identity under
@@ -34,20 +34,31 @@ class SecurityService {
     await this.keyring.delete(service, account);
   }
 
+  async encrypt(data) {
+    return encrypt(data, this.keyring);
+  }
+
   async decrypt(data) {
     return decrypt(data, this.keyring);
   }
 }
 
-async function decrypt(data, keyring) {
+async function masterKey(keyring) {
   const k = keyring || defaultKeyring();
   const { service, account } = getKeytarIdentity();
   const password = await k.get(service, account);
   if (!password) {
     throw new Error('Master key not found');
   }
-  const bytes = CryptoJS.AES.decrypt(data, password);
-  return bytes.toString(CryptoJS.enc.Utf8);
+  return password;
 }
 
-module.exports = { SecurityService, decrypt };
+async function encrypt(data, keyring) {
+  return encryptString(data, await masterKey(keyring));
+}
+
+async function decrypt(data, keyring) {
+  return decryptString(data, await masterKey(keyring));
+}
+
+module.exports = { SecurityService, decrypt, encrypt };

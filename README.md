@@ -103,9 +103,10 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Two Provider Modes**:
   - **Web Mode**: Connect to any OpenAI-compatible API (OpenAI, local LLM, etc.) with a URL and API key
 - **Agent Mode**: Enable the AI to execute commands directly in your terminal for autonomous problem solving
-- **Built-in AI Chat (36 tools)**: profile management, terminal execution, SCP/FTP/Samba file operations, session management, tunnel control
+- **Built-in AI Chat (36 tools)**: profile management, local execution, SCP/FTP/Samba file operations, PTY sessions
 - **Context Awareness**: Ask questions about your active terminal output or specific session context
 - **Command Approval**: Dangerous commands require user approval before execution
+- **Execution Policy + Audit Trail**: every agent call is checked against a verb/effect policy and recorded as `ingress → decision → result`; human actions (UI, CLI) are recorded too. See [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
 - **Persistent Chat History**: Manage multiple chat sessions with persistent storage, renaming, and history tracking
 - **Draggable Chat Panel**: Resizable, repositionable floating chat window
 
@@ -126,21 +127,13 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Exec result envelope**: `ssh_execute`, `ssh_sudo_execute`, and `local_execute` return `{ok, exitCode, stdout, stderr, truncated, totalBytes, hint}`; a nonzero exit code is command data, not a protocol error, and stdout/stderr are capped at 64 KiB per stream by default (`YAET_MCP_MAX_OUTPUT_BYTES` overrides)
 - **Remote file paging**: `scp_list_files` defaults to `/` and supports `limit`/`offset`/`sort`; `scp_read_file` supports byte `offset`/`limit`/`maxBytes`, reports `truncated` plus a next-page `hint`, and flags NUL-bearing files as `binary`
 - **MCP SCP file contract**: `scp_write_file` writes UTF-8 content to an absolute remote path only after its parent directory exists, and it fails atomically with `FILE_EXISTS` unless `overwrite:true` is passed for an existing target; `scp_delete_file` deletes file paths and returns the normalized `deleted` object
-- **Credential resolution**: prefer a YAET profile id (`profileId` from `yaet_profiles`); `profileName` remains a convenience alias. The server resolves host/port/username/password/key from the encrypted store, so the agent never handles credentials. Manual `host/username/password` is still accepted for one-off hosts, but a manual plaintext `password` is rejected with `PLAINTEXT_PASSWORD_FORBIDDEN` unless `YAET_MCP_ALLOW_PLAINTEXT=1` is set — prefer a profile instead
+- **Credential resolution**: MCP/ACP remote SSH operations require `profileId` (preferred, from `yaet_profiles`) or `profileName`. YAET resolves the credentials internally.
 - **Zero-credential prompts**: an agent can be given full SSH/SCP/SFTP reach and still never receive an address, a login or a password — see [Credentials never enter the agent's context](#-credentials-never-enter-the-agents-context-profileid)
 - **Tested with**: Hermes agent ✅
 
 #### 🔐 Credentials never enter the agent's context (`profileId`)
 
 Every `ssh_*` / `scp_*` tool takes a `profileId` in place of `host` + `username` + `password`, while `profileName` remains a convenience alias. The MCP server decrypts `~/.yaet/profiles.json` / `secrets.json` with the master key **inside the YAET process**, resolves the profile, and passes the raw connection config straight to the SSH/SFTP connector. The agent sees neither the address, the login, nor the password — it only ever names a profile id/alias, and those are the only profile identities `yaet_profiles` will hand out.
-
-| | Manual credentials | `profileId` / alias |
-|---|---|---|
-| What the model has to supply | host, username, password | a profile id (or profile-name alias) |
-| What ends up in chat / tool-call transcripts | all of it, permanently | the profile id/alias only |
-| What ends up in agent logs, MCP stderr, provider request logs | the password | nothing secret |
-| Rotation | edit every prompt, config and script | rotate once in YAET, nothing else changes |
-| Blast radius of a prompt injection or a logged session | attacker gets working credentials | there is no credential in the context to leak |
 
 Setup is one-time and happens outside the agent: add each host once as an SSH profile in the YAET app (those profiles are exactly what `yaet_profiles` lists). No prompt, script or config ever needs to know the credential.
 
@@ -194,8 +187,7 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 **Edges worth knowing**
 
 - `profileId` is the stable selector and is resolved first when supplied. `profileName` remains a convenience alias; it matches exact names first, then unique prefixes (`"DG"` → `"DGX"`). An ambiguous prefix is an error listing the candidates (`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`); it never guesses.
-- When `profileId` or `profileName` is supplied, `host` / `username` / `password` are ignored — the profile wins.
-- Manual `host/username/password` remains for hosts you have not added yet, but the password then *does* live in the agent's context. The secure path is to add a profile.
+- Agent tools reject manual `host`, `port`, `username`, `password`, and `privateKey` fields with `MANUAL_CREDENTIALS_FORBIDDEN`, even alongside a valid profile. The human-only [`known-hosts` CLI](docs/headless-cli.md) retains manual host support.
 - Masking stops at the credential boundary: command **output** still comes back to the agent, so do not `cat` secret files through these tools.
 - The master key itself is never an MCP argument. The server resolves it in-process, in this order: `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring (see the two scenarios below).
 
@@ -204,7 +196,7 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 - **From source**: run `npm run acp` (i.e. `node back/src/adapter/cli/index.js acp`) to start the same server
 - **Sessions**: create, prompt, close sessions with tools
 - **Tools (21)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `session_*`
-- **One tool source**: ACP and MCP build their tools from the same factories (`back/src/adapter/mcp/tools/*`, `back/src/runtime/exec/*`, `back/src/runtime/session/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
+- **One tool source**: ACP and MCP build their tools from the same factories (`back/src/runtime/tools/shared/*`, `back/src/runtime/exec/*`, `back/src/runtime/session/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
 - **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
 The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
@@ -279,52 +271,47 @@ See [docs/headless-cli.md](docs/headless-cli.md) for the full flow and command r
 - **Self-contained backends**: external plugins resolve npm dependencies via `context.projectRequire()` or self-managed `package.json`
 - **Dynamic frontend loading**: external plugin frontend bundles are loaded at runtime via IPC — no rebuild required
 - **Shared UI**: plugins can reuse core components like `TerminalComponent`, `FileExplorerComponent`, and `RemoteTerminalProfileFormComponent`
-- **4 example plugins**: see [`ext-plugins-example/`](ext-plugins-example/) — WebDAV, SPICE, S3, Docker
+- **3 example plugins**: see [`ext-plugins-example/`](ext-plugins-example/) — WebDAV, SPICE, S3
 - See [docs/plugin-development.md](docs/plugin-development.md) for how to write your own plugin
 
 ### 🏗️ Architecture
 
-YAET uses a **4-layer architecture** that separates concerns and enables multi-protocol access:
+YAET separates protocol adapters, execution, business operations, and connector plugins:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Interface Layer (Adapters)                    │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
-│  │ Electron  │  │AI Chat   │  │MCP Server│  │ACP Server    │   │
-│  │ IPC Adapter│ │(36 tools)│  │(stdio)   │  │(stdin/stdout)│   │
-│  └─────┬─────┘  └─────┬────┘  └─────┬────┘  └──────┬───────┘   │
-│        └───────────────┴─────────────┴──────────────┘           │
-├─────────────────────────────────────────────────────────────────┤
-│                    Runtime Layer (Logic)                         │
-│  ┌────────────┐ ┌───────────────┐ ┌──────────────────────┐     │
-│  │ RuntimeAPI │ │SessionRegistry│ │ApprovalManager       │     │
-│  │(facade)    │ │(AI context)   │ │(command approval)    │     │
-│  └─────┬──────┘ └───────────────┘ └──────────────────────┘     │
-├─────────────────────────────────────────────────────────────────┤
-│                    Plugin Layer (Connectors)                     │
-│  ┌──────┐┌──────┐┌──────┐┌──────┐┌─────┐┌─────┐┌─────┐       │
-│  │ SSH  ││Telnet││WinRM ││Serial││SCP  ││FTP  ││VNC  │ ...   │
-│  └──────┘└──────┘└──────┘└──────┘└─────┘└─────┘└─────┘       │
-├─────────────────────────────────────────────────────────────────┤
-│                    Services Layer (Infrastructure)               │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐  │
-│  │ConfigService│ │SecuritySvc │ │ProxyService│ │CloudService│  │
-│  │JSON I/O     │ │Encryption  │ │SOCKS/HTTP  │ │Git sync    │  │
-│  └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Adapters["Adapters"]
+        Agent["MCP · ACP · Built-in AI Chat"]
+        Human["Electron IPC · CLI"]
+    end
+    subgraph Runtime["Runtime"]
+        AE["AgentExecution<br/>Policy · Approval · Audit"]
+        HE["HumanExecution<br/>Audit without Agent Policy"]
+        Tools["Tools"]
+        Ops["Ops"]
+        Core["Core and services<br/>Sessions · Config · Credentials · Proxy · Git sync"]
+        AE --> Tools --> Ops
+        HE --> Ops
+        Ops --> Core
+    end
+    Plugins["Connector plugins<br/>SSH · Telnet · WinRM · Serial<br/>SFTP · FTP · SMB · VNC · RDP"]
+    Agent --> AE
+    Human --> HE
+    Core --> Plugins
 ```
 
-> The `AI Chat (36 tools)` box denotes Electron built-in AI Chat only. MCP and ACP are separate protocol-server adapters, and both expose the same 21 tools.
+> The built-in AI Chat has its own 36 tools; MCP and ACP are separate protocol-server adapters and both expose the same 21 shared tools. Every agent route runs the same lifecycle — `docs/execution-lifecycle.md`.
 
-- **Runtime Layer** has zero Electron dependency — shared by all adapters
-- **Plugin Layer** makes all connection types interchangeable and extensible
-- **Adapter Layer** is a thin protocol bridge — adding a new interface means adding a new adapter
-- **Credentials never exposed to AI** — only profile IDs cross the process boundary
+- **Runtime** has zero Electron dependency — shared by all adapters, and it is the only place policy, approval and audit live
+- **Plugins** make every connection type interchangeable (`bootstrapPlugins()` is the composition root)
+- **Adapters** are thin protocol bridges — a new interface is a new adapter, not a new policy path
+- **Credentials never reach an agent** — the agent surface takes a `profileId`; manual host/username/password is rejected
+- **Human routes are audited, not policy-gated**; agent routes are both, and `ask` fails closed without a UI
 
 ## Prerequisites
 
-- **Node.js**: v20.19+ or v22.12+ or v24+
-- **Angular CLI**: 20.3.x
+- **Node.js**: 22.22.3 or newer (`engines` in [`package.json`](package.json); CI uses Node 22)
+- **Angular CLI**: 22.3.x
 - **Python 3.x**: Required for native module compilation
   - **Important**: If using Python 3.13+, you must install setuptools: `pip install setuptools`
 - **Build Tools** (Windows):
@@ -406,9 +393,11 @@ Electron main-process units (runtime, tunnels, SOCKS server, MCP server) run on 
 npm run test:main
 ```
 
+The script names its spec files explicitly (`node --test <file> …`); there is no glob, so a new main-process spec has to be added to that list or it never runs.
+
 ### Integration Tests (Docker, manual)
 
-Protocol-level tests run against **real servers in containers** (OpenSSH, vsftpd, Samba, telnetd, x11vnc, xrdp) — not against in-process fakes. They are **not** part of `npm test`, `npm run test:main` or any build/PR workflow: run them by hand, and before/after a large refactor.
+Protocol-level tests run against **real servers in containers** (OpenSSH, ProFTPD, Samba, telnetd, x11vnc, xrdp) — not against in-process fakes. They are **not** part of `npm test`, `npm run test:main` or any build/PR workflow: run them by hand, and before/after a large refactor.
 
 ```bash
 npm run test:integration:docker   # build + wait for sshd, then run the specs
@@ -425,15 +414,25 @@ docker compose -f test/integration/docker-compose.yml run --rm test touch /src/x
 
 Everything under `test/` is split by contract: `test/e2e/` (Playwright + Electron) and `test/integration/` (real servers in containers). The rules for writing either layer — real server, no green paint, server-side assertions, mutation verification, serial runs — are in [`test/README.md`](test/README.md); the harness internals and its pitfalls are in [`test/integration/README.md`](test/integration/README.md). Case inventory: [`test/Integration-TestPlan.md`](test/Integration-TestPlan.md).
 
+**Integration test inventory:** The Docker suite contains 53 cases across 5 specs.
+
+| Suite | Real service | Cases |
+|---|---|---:|
+| [SSH](test/integration/ssh/ssh.connector.integration.spec.js) | OpenSSH | 11 |
+| [Telnet](test/integration/telnet/telnet.connector.integration.spec.js) | telnetd + SOCKS5 | 8 |
+| [File explorer](test/integration/files/fileExplorer.integration.spec.js) | SFTP / ProFTPD / Samba | 31 |
+| [VNC](test/integration/vnc/vnc.desktop.integration.spec.js) | x11vnc | 1 |
+| [RDP](test/integration/rdp/rdp.proxy.integration.spec.js) | xrdp | 2 |
+
 ### E2E Tests
 
 E2E tests use **Playwright + Electron** and run a full Electron app instance against the compiled Angular build. Tests verify UI interactions, IPC communication, and CRUD flows.
 
 ```bash
-# Run e2e tests (headless, default)
+# Run e2e tests (no display needed under xvfb in CI)
 npm run test:e2e
 
-# Run e2e tests with visible window (debugging)
+# Same suite with YAET_SHOW_WINDOW=1 set (the harness shows the window either way)
 npm run test:e2e:headed
 
 # Run a single test file
@@ -447,12 +446,13 @@ npx playwright test -g "add Password Only"
 - Angular is built first (`ng build`), then Electron loads the built files
 - Each test gets a fresh Electron instance with an isolated temp directory
 - Mock keychain ([`security.mock.js`](back/src/adapter/ipc/security.mock.js)) replaces the OS keychain — no system creds touched. It is loaded **only during e2e tests** via [`electronMain.e2e.js`](back/src/host/electron/electronMain.e2e.js), which intercepts `require.cache` before the real `security.js` loads; the production app always uses the real OS keychain (keytar).
-- Tests run **headless** by default. Set `YAET_SHOW_WINDOW=1` for a visible window
+- Tests run **headless** in CI: the suite is wrapped in `xvfb-run` (`.github/workflows/build.yml`), so no display is needed. Locally Playwright launches the real Electron window and drives it — `npm run test:e2e:headed` only sets `YAET_SHOW_WINDOW=1`, which the current harness does not read
 - CI runs the e2e suite on every version tag (`v*`) before release ([`.github/workflows/build.yml`](.github/workflows/build.yml)); the suite also runs under the sandboxed renderer, so it covers the production security posture
 
-**Current coverage (168 E2E tests):**
+**Current coverage (173 E2E cases in 20 spec files, per `npx playwright test --list`; the 2 cases in `_17_remote_desktop` need the container stack and report `skipped` unless `YAET_E2E_DESKTOP_CONTAINERS=1`):**
 | Section | Tests | Status |
 |---------|-------|--------|
+| App smoke (preload, IPC) | 4 | ✅ |
 | 1. Application Startup | 7 | ✅ |
 | 2. Master Key & Secrets | 19 | ✅ |
 | 3. Settings Menu | 29 | ✅ |
@@ -460,7 +460,7 @@ npx playwright test -g "add Password Only"
 | 4. Profiles | 11 | ✅ |
 | 5. Local Terminal (UI + real-PTY smoke) | 4 | ✅ |
 | 5. Master-key re-encrypt (atomic, main process) | 1 | ✅ |
-| 6. UI/UX | 7 | ✅ |
+| 6. UI/UX | 10 | ✅ |
 | 7. Proxy Management | 4 | ✅ |
 | 8. Cloud Settings | 4 | ✅ |
 | 9. Security Review (P0) | 9 | ✅ |
@@ -471,8 +471,9 @@ npx playwright test -g "add Password Only"
 | 14. Known Hosts (host-key approval) | 3 | ✅ |
 | 15. Profile Form Refactor | 3 | ✅ |
 | 16. Plugin Terminal (route wiring + failure path) | 1 | ✅ |
+| 17. Remote Desktop (VNC/RDP over containers) | 2 | ⏭️ gated |
 
-See [TestPlanE2E.md](./TestPlanE2E.md) for the full test plan.
+See [test/E2E-TestPlan.md](test/E2E-TestPlan.md) for the full test plan.
 
 ## Building & Releasing
 
@@ -494,8 +495,8 @@ Releases are now automated via **GitHub Actions**.
 2.  **Commit, Tag, and Push**:
     ```bash
     git add package.json
-    git commit -m "chore: bump version to v7.x.x"
-    git tag v7.x.x
+    git commit -m "chore: bump version to v8.x.x"
+    git tag v8.x.x
     git push && git push --tags
     ```
 
@@ -521,10 +522,10 @@ Application logs can be found at:
 
 ## Technology Stack
 
-- **Frontend**: Angular 20, Angular Material
-- **Desktop**: Electron 41
+- **Frontend**: Angular 22, Angular Material
+- **Desktop**: Electron 42
 - **Terminal**: xterm.js
-- **File Transfer**: ssh2 (SFTP), basic-ftp (FTP), v9u-smb2 (SMB)
+- **File Transfer**: ssh2 (SFTP), basic-ftp (FTP), @winlinux/smb2 (SMB)
 - **Remote Desktop**: @novnc/novnc (VNC)
 - **AI Integration**: OpenAI-compatible API, built-in function calling (36 tools)
 - **Protocols**: MCP (Model Context Protocol), ACP (Agent Communication Protocol)

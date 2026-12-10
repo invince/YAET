@@ -63,6 +63,20 @@ describe('getJsonFilesForCloud', () => {
   it('ignores unknown items', () => {
     assert.deepEqual(new CloudService(fakeLog()).getJsonFilesForCloud(['Unknown']), []);
   });
+
+  it('never carries the execution policy or its grants (#278/#280)', () => {
+    // Two separate reasons, both load-bearing:
+    //  - a grant is a permission somebody gave on *this* machine; syncing it
+    //    would pre-approve actions on another one, which is why #280 rules out
+    //    cross-device grants entirely;
+    //  - policy.json can lower the floor (headless:"allow", a builtin deny
+    //    retuned to allow), so it stays per-machine and must not be copied
+    //    around by a backup tool.
+    const files = new CloudService(fakeLog()).getJsonFilesForCloud(
+      ['Policy', 'policy', 'policy.json', 'PolicyGrants', 'policy.grants.json', 'Grants', 'grant'],
+    );
+    assert.deepEqual(files, []);
+  });
 });
 
 describe('empty settings', () => {
