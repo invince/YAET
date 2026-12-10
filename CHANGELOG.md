@@ -9,81 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [8.2.0] - 2026-12-10
 
-### Fixed
-
-- **`--mcp` on Linux and macOS ignored `~/.yaet/policy.json`.** `electronMain.js`
-  intercepted `--mcp` and started its own MCP server (`new MCPServer` +
-  `registerAll`) instead of going through `adapter/cli` → `adapter/mcp/index`,
-  which is where the policy store is loaded and the plugin connectors are
-  bootstrapped. The two copies drifted after the v8 policy work landed in one of
-  them, so the shipped binary enforced only the builtin rule table on the MCP
-  surface while the GUI and ACP honoured the file: a `deny` rule written in
-  `policy.json` was silently a no-op for any agent talking MCP — the surface with
-  the highest privilege and nobody watching. Windows was unaffected (it re-execs
-  the CLI) and `--acp` already used the CLI entry. The inline block is gone;
-  `--mcp` now delegates like every other entry, so `ask` also fails closed with
-  `APPROVAL_DENIED` / `via: headless` there instead of running, and
-  `headless: "allow"` without `acknowledgeRisk` now refuses to start instead of
-  leaving the whole surface unpoliced. A spec
-  (`electronMain.headless.spec.js`) fails if a second `new MCPServer` appears
-  anywhere but `adapter/mcp/index.js`.
-
-### Security
-
-- **RDP certificates are now pinned (trust-on-first-use).** The proxy still runs
-  with `rejectUnauthorized: false` — RDP hosts present self-signed certificates
-  and `maxVersion: 'TLSv1.2'` is already there for the key-usage problem, so
-  strict chain validation would break every existing connection — but the leaf
-  certificate is now pinned per `host:port` in `rdp_known_hosts.json` (app config
-  dir, tmp+rename, mode 0600, corrupt file degrades to "nothing pinned"). First
-  connection records the fingerprint and continues; a pinned host presenting a
-  different certificate is refused with `RDP_CERT_CHANGED` carrying both
-  fingerprints; `trustRdpCertificate()` re-pins deliberately.
-- **The SSH connection pool no longer hashes passwords.** `authFingerprint()`
-  used an unsalted SHA-256 of the password / private key / passphrase as a pool
-  key. The pool never needed a digest of the secret, only an identity for it, so
-  it now returns a random UUID cached per distinct secret value for the process
-  lifetime. No credential reaches `createHash`/`createHmac` any more; the pool
-  key is still a digest, but only over non-secret material.
-- **Removed two dead CodeQL suppression comments** (`cloud.js`,
-  `connectors/local.js`). GitHub code scanning ignores `codeql[…]`/`lgtm[…]`
-  markers, so the comments claimed a suppression that was not happening while the
-  alert stayed open. They are replaced with a note describing what the code
-  actually does (the `v2:` AES-256-GCM envelope, key wrapped with
-  PBKDF2-HMAC-SHA256) and that a reappearing alert must be dismissed with a
-  reason.
-
-### Added
-
-- **Stable and beta update channels.** Settings now offers an update channel:
-  `stable` follows `latest.yml` releases, `beta` follows prereleases
-  (  `beta.yml`, e.g. `8.2.0-beta.1`). The CLI mirrors it with
-  `yaet upgrade --channel stable|beta`, and `build:release-beta` publishes a
-  prerelease.
-- **Nightly beta workflow** (`.github/workflows/nightly-beta.yml`): every night
-  at 20:00 UTC it builds `develop` on all four platforms and publishes a
-  prerelease (`EP_PRE_RELEASE=true`), and `workflow_dispatch` can start it by
-  hand with an optional ref and version.
-
-### Fixed
-
-- **SSH (and any dependency-loading plugin) showed a black terminal in packaged
-  builds.** The plugin child runs under the Node permission model; Node's
-  package-type lookup above `app.asar` read `package.json` candidates on the
-  real filesystem and was denied with `ERR_ACCESS_DENIED`, so `require('ssh2')`
-  failed at bootstrap and the session never opened. The archive's real parent
-  directory is now readable (`asarParentDirs()` in `pluginRuntime/sandbox.js`).
-- **Installing the example plugins failed in packaged builds** with "3 plugins
-  failed to install". `fs.cpSync` is not asar-aware, so copying
-  `ext-plugins-example/<id>` out of `app.asar` hit ENOENT; the install now walks
-  the tree with the asar-aware fs calls. Covered by `pluginHandler.spec.js` and
-  the plugin-manager e2e.
-
-## [8.1.0] - 2026-12-10
-
-The first official v8 release.
+v8 is the release where the plugin runtime stopped being a library inside the app,
+the execution policy became declarative, and every agent tool call started leaving
+an audit trail.
 
 ### Added
 
@@ -133,6 +63,20 @@ The first official v8 release.
   troubleshooting section with three runnable diagnostics for undeclared modules,
   denied paths and missing host objects (#313).
 
+- **Stable and beta update channels.** Settings now offers an update channel:
+  `stable` follows `latest.yml` releases, `beta` follows prereleases
+  (  `beta.yml`, e.g. `8.2.0-beta.1`). The CLI mirrors it with
+  `yaet upgrade --channel stable|beta`, and `build:release-beta` publishes a
+  prerelease.
+- **Nightly beta workflow** (`.github/workflows/nightly-beta.yml`): every night
+  at 20:00 UTC it builds `develop` on all four platforms and publishes a
+  prerelease (`EP_PRE_RELEASE=true`), and `workflow_dispatch` can start it by
+  hand with an optional ref and version.
+- **Release tags now run the integration suite before publishing**: `build.yml`
+  calls the reusable `integration.yml` and the release matrix waits for it, so
+  a container-backed failure blocks the release instead of being discovered
+  afterwards.
+
 ### Changed
 
 - **Plugins start on first need, not at boot** (#317). `loadAll()` only installs
@@ -166,6 +110,9 @@ The first official v8 release.
   table and `adapter/ipc/tunnels`' local map are gone. `ask` with no UI, a
   backgrounded window, a full queue or an aborted request denies immediately
   (fail-closed) instead of waiting on a timer nobody can answer.
+
+### Breaking changes
+
 - **BREAKING — the agent surface no longer accepts manual credentials.** The
   shared MCP/ACP tools (`ssh_execute`, `ssh_sudo_execute`, `scp_*`,
   `session_attach`, `yaet_known_hosts`) take `profileId` / `profileName` only;
@@ -174,8 +121,31 @@ The first official v8 release.
   external MCP client that still passes manual connection fields must be pointed
   at a YAET profile instead. The human side (GUI, `known-hosts probe/pin`) keeps
   its manual path — the rule is about who is calling, not about the fields.
+- **`ask` is fail-closed on headless surfaces.** A call that matches an `ask`
+  rule with no window to ask is denied immediately (`APPROVAL_DENIED`, audited
+  `via: headless`) instead of waiting on a timer nobody can answer. If you relied
+  on `ask` rules running unattended, set `defaults.headless: "allow"` **and**
+  `acknowledgeRisk: true` deliberately — without `acknowledgeRisk` the servers
+  refuse to start rather than leaving the surface silently unpoliced.
 
 ### Fixed
+
+- **`--mcp` on Linux and macOS ignored `~/.yaet/policy.json`.** `electronMain.js`
+  intercepted `--mcp` and started its own MCP server (`new MCPServer` +
+  `registerAll`) instead of going through `adapter/cli` → `adapter/mcp/index`,
+  which is where the policy store is loaded and the plugin connectors are
+  bootstrapped. The two copies drifted after the v8 policy work landed in one of
+  them, so the shipped binary enforced only the builtin rule table on the MCP
+  surface while the GUI and ACP honoured the file: a `deny` rule written in
+  `policy.json` was silently a no-op for any agent talking MCP — the surface with
+  the highest privilege and nobody watching. Windows was unaffected (it re-execs
+  the CLI) and `--acp` already used the CLI entry. The inline block is gone;
+  `--mcp` now delegates like every other entry, so `ask` also fails closed with
+  `APPROVAL_DENIED` / `via: headless` there instead of running, and
+  `headless: "allow"` without `acknowledgeRisk` now refuses to start instead of
+  leaving the whole surface unpoliced. A spec
+  (`electronMain.headless.spec.js`) fails if a second `new MCPServer` appears
+  anywhere but `adapter/mcp/index.js`.
 
 - **An `ask` policy rule written with `command.basename` / `command.pattern`
   was silently a deny.** `commandRulesFor()` folded every rule's command
@@ -228,19 +198,61 @@ The first official v8 release.
   jumper legs). The fingerprint stays, `err.details` keeps host/port for the GUI
   approval modal, and the manual `known-hosts` CLI path is unaffected.
 
+- **SSH (and any dependency-loading plugin) showed a black terminal in packaged
+  builds.** The plugin child runs under the Node permission model; Node's
+  package-type lookup above `app.asar` read `package.json` candidates on the
+  real filesystem and was denied with `ERR_ACCESS_DENIED`, so `require('ssh2')`
+  failed at bootstrap and the session never opened. The archive's real parent
+  directory is now readable (`asarParentDirs()` in `pluginRuntime/sandbox.js`).
+- **Installing the example plugins failed in packaged builds** with "3 plugins
+  failed to install". `fs.cpSync` is not asar-aware, so copying
+  `ext-plugins-example/<id>` out of `app.asar` hit ENOENT; the install now walks
+  the tree with the asar-aware fs calls. Covered by `pluginHandler.spec.js` and
+  the plugin-manager e2e.
+
+- **Two e2e flakes fixed at the source**: the terminal-search spec read its
+  decorations before the render tick (now polled) and four workers could race
+  `spawn ETXTBSY` on the same electron binary (now retried on that error only).
+
+### Security
+
+- **RDP certificates are now pinned (trust-on-first-use).** The proxy still runs
+  with `rejectUnauthorized: false` — RDP hosts present self-signed certificates
+  and `maxVersion: 'TLSv1.2'` is already there for the key-usage problem, so
+  strict chain validation would break every existing connection — but the leaf
+  certificate is now pinned per `host:port` in `rdp_known_hosts.json` (app config
+  dir, tmp+rename, mode 0600, corrupt file degrades to "nothing pinned"). First
+  connection records the fingerprint and continues; a pinned host presenting a
+  different certificate is refused with `RDP_CERT_CHANGED` carrying both
+  fingerprints; `trustRdpCertificate()` re-pins deliberately.
+- **The SSH connection pool no longer hashes passwords.** `authFingerprint()`
+  used an unsalted SHA-256 of the password / private key / passphrase as a pool
+  key. The pool never needed a digest of the secret, only an identity for it, so
+  it now returns a random UUID cached per distinct secret value for the process
+  lifetime. No credential reaches `createHash`/`createHmac` any more; the pool
+  key is still a digest, but only over non-secret material.
+- **Removed two dead CodeQL suppression comments** (`cloud.js`,
+  `connectors/local.js`). GitHub code scanning ignores `codeql[…]`/`lgtm[…]`
+  markers, so the comments claimed a suppression that was not happening while the
+  alert stayed open. They are replaced with a note describing what the code
+  actually does (the `v2:` AES-256-GCM envelope, key wrapped with
+  PBKDF2-HMAC-SHA256) and that a reappearing alert must be dismissed with a
+  reason.
+
 ### Testing
 
-- `npm run test:main` **851/851**; front unit **309/309** (`ChromeHeadlessNoSandbox`).
-- e2e **189 passed / 0 failed / 4 env-gated skips** across 33 specs (7.8 min) on a
-  fresh `npm run build:angular`, including the four file explorers in one batch,
-  VNC/RDP against real containers, and the SSH/Telnet/Serial/WinRM tabs.
-- integration **87 passed** (docker: real sshd, telnetd, proftpd, samba, VNC bridge,
-  git-remote) and **14 passed** (host-mode SSH connector).
+- `npm run test:main` **891/891**.
+- `npm run test:integration:docker` **90/90** (real sshd, telnetd, proftpd, samba,
+  VNC bridge, RDP proxy, git-remote).
+- Front unit suite green with the coverage gate (statements 60 / branches 40 /
+  functions 50 / lines 60).
+- A packaged-binary probe that drives `--mcp` and `--acp` against a temporary
+  `YAET_HOME`, asserting deny / ask-fail-closed / allow / builtin-dangerous /
+  unknown-tool audit / `headless:"allow"` ± `acknowledgeRisk` on both surfaces.
 - `node scripts/plugin-startup.js` green on both entries with `children at
   prepare 0`, `--self-test` rejecting all six bad shapes;
   `npm run bench:plugin-runtime` gate **PASS** (terminal p50 194.7 Mbps, frame p95
   0.513 ms, reconnect p95 114 ms).
-
 
 ## [8.0.3] - 2026-12-04
 ### Fixed
