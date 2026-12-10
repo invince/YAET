@@ -442,7 +442,18 @@ npm run acp
 # Via the Electron binary (all source stays inside asar) — both protocols
 /opt/YetAnotherElectronTerm/yet-another-electron-term --mcp --no-sandbox --ozone-platform=headless
 /opt/YetAnotherElectronTerm/yet-another-electron-term --acp --no-sandbox --ozone-platform=headless
+
+# Preferred on .deb/.rpm: the shim execs into pure Node (no Chromium boot).
+# Measured ~44 MB PSS instead of ~78 MB when the server is hosted in the
+# Electron main process; `exec` means nothing Chromium stays resident.
+yaet --mcp
+yaet --acp
 ```
+
+The raw-binary entry points boot Chromium (its `main` process, zygotes and
+network/GPU children) before `main.js` runs, so they cost more memory; the `yaet`
+shim avoids that entirely on `/opt` installs (AppImage falls back to the Electron
+path because it cannot resolve the asar from the shim).
 
 `--mcp` and `--acp` are symmetric packaged entry points: both are intercepted in
 `back/src/host/electron/electronMain.js` before any Electron/GUI require, both ship

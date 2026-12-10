@@ -20,11 +20,14 @@ node back/src/adapter/cli/index.js doctor
 Below, `yaet` is a small shim. It forwards CLI commands to the installed
 binary **plus the flags Chromium requires without a display**
 (Electron initializes the Ozone platform before `main()` runs, so
-omitting them fails with `Missing X server or $DISPLAY`). `yaet --mcp`
-is special-cased: on .deb installs it runs the MCP stdio server as pure
-Node (`ELECTRON_RUN_AS_NODE=1` + the asar-embedded `cli.js`) — no
-process is spawned; on AppImage installs the headless flags apply and
-the MCP server runs inside the Electron main process.
+omitting them fails with `Missing X server or $DISPLAY`). `yaet --mcp` and
+`yaet --acp` are special-cased: on .deb installs the shim `exec`s the stdio
+server as pure Node (`ELECTRON_RUN_AS_NODE=1` + the asar-embedded `cli.js`),
+replacing its own process — no Chromium child is spawned and nothing Chromium
+stays resident. This is ~44 MB PSS instead of ~78 MB for a server hosted in the
+Electron main process. On AppImage installs there is no stable path into the
+mounted squashfs, so the headless flags apply and the server runs inside the
+Electron main process.
 The shim template ships inside the package (`scripts/yaet`, read from
 the asar — never unpacked). Install it once (works for every shell,
 systemd units, and agents — no per-shell alias needed):

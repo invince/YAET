@@ -114,8 +114,8 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 
 **MCP Server (Model Context Protocol)**:
 - **From source**: run `npm run mcp` (i.e. `node back/src/adapter/cli/index.js mcp`) to start an MCP server via stdio transport
-- **Packaged app**: the installed binary handles it directly — no wrapper script needed (source stays inside asar): `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
-- **Headless flags**: when launched by an agent (no display), add Electron flags: `--mcp --no-sandbox --ozone-platform=headless`
+- **Packaged app (.deb/.rpm, `/opt` install)**: run `yaet --mcp` — the shim `exec`s straight into pure Node (`ELECTRON_RUN_AS_NODE=1` + the asar `cli.js`), so no Chromium is booted (~44 MB PSS vs ~78 MB for a server hosted in the Electron main process). The raw binary also works: `~/.local/bin/YetAnotherElectronTerm.AppImage --mcp` (AppImage has no stable path into the mounted asar, so it boots Chromium).
+- **Headless flags**: only the raw-binary/AppImage path needs Electron flags: `--mcp --no-sandbox --ozone-platform=headless`; `yaet --mcp` already adds them.
 - **Master key**: headless environments have no OS keyring, so export `YAET_MASTER_KEY` (or `YAET_MASTER_KEY_FILE` pointing to a 0600 file) before starting — otherwise profile decryption fails
 - **Tools (21)**: `ssh_execute`, `ssh_sudo_execute`, `yaet_profiles`, `scp_list_files`, `scp_read_file`, `scp_write_file`, `scp_delete_file`, `scp_stat`, `scp_rename`, `scp_mkdir`, `scp_chmod`, `local_execute`, `exec_detach`, `exec_read`, `exec_kill`, `yaet_known_hosts`, `session_attach`, `session_send`, `session_read`, `session_close`, `session_list`
 - **Remote file metadata**: `scp_stat`, `scp_rename`, `scp_mkdir`, and `scp_chmod` operate on absolute remote paths through the same profile resolver; `scp_rename` refuses existing destinations by default, and `scp_chmod` accepts the safe octal modes `400`, `444`, `500`, `550`, `555`, `600`, `640`, `644`, `660`, `664`, `700`, `750`, `755`, `770`, `775`.
@@ -192,14 +192,14 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 - The master key itself is never an MCP argument. The server resolves it in-process, in this order: `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring (see the two scenarios below).
 
 **ACP Server (Agent Communication Protocol)**:
-- **Packaged app**: the installed binary serves ACP directly, exactly like `--mcp`: `~/.local/bin/YetAnotherElectronTerm.AppImage --acp` (add `--no-sandbox --ozone-platform=headless` for agent/headless use). Before this, ACP only existed as the source entry `npm run acp`.
+- **Packaged app**: `yaet --acp` serves ACP as the same pure-Node server (no Chromium boot), exactly like `yaet --mcp`. The raw binary also accepts `--acp` (add `--no-sandbox --ozone-platform=headless` for agent/headless use); AppImage falls back to running inside the Electron main process. Before this, ACP only existed as the source entry `npm run acp`.
 - **From source**: run `npm run acp` (i.e. `node back/src/adapter/cli/index.js acp`) to start the same server
 - **Sessions**: create, prompt, close sessions with tools
 - **Tools (21)**: the same set as the MCP server — `ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`, the full `scp_*` family, `local_execute`, `exec_detach` / `exec_read` / `exec_kill`, `yaet_known_hosts`, `session_*`
 - **One tool source**: ACP and MCP build their tools from the same factories (`back/src/runtime/tools/shared/*`, `back/src/runtime/exec/*`, `back/src/runtime/session/sessionAttach.js`); a parity test asserts identical names, `inputSchema` and descriptions, so the two servers cannot drift apart again
 - **Shared PTY session parity**: ACP exposes the same `session_attach`, `session_send`, `session_read`, `session_close`, and `session_list` tools as MCP, while ACP protocol `session/new`, `session/prompt`, and `session/close` remain separate from the PTY `sessionId` returned by these tools.
 
-The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both point at the installed YAET binary; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
+The master key never lands in chat context — pass it via environment. Two ways to supply it to the MCP server's `env` block in the Hermes config (both use the `yaet` shim so the server runs as pure Node; resolution order is `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring):
 
 **Scenario 1 — plain env variable (simplest, agent-managed)**: export `YAET_MASTER_KEY` in the agent's own environment (`~/.hermes/.env`), then reference it in the MCP entry:
 
@@ -207,12 +207,9 @@ The master key never lands in chat context — pass it via environment. Two ways
 # ~/.hermes/config.yaml
 mcp_servers:
   yaet:
-    command: ~/.local/bin/YetAnotherElectronTerm.AppImage
+    command: yaet
     args:
       - --mcp
-      - --no-sandbox
-      - --ozone-platform=headless
-      - --disable-gpu
     env:
       YAET_MASTER_KEY: ${YAET_MASTER_KEY}
     enabled: true
@@ -224,12 +221,9 @@ mcp_servers:
 # ~/.hermes/config.yaml
 mcp_servers:
   yaet:
-    command: ~/.local/bin/YetAnotherElectronTerm.AppImage
+    command: yaet
     args:
       - --mcp
-      - --no-sandbox
-      - --ozone-platform=headless
-      - --disable-gpu
     env:
       YAET_MASTER_KEY_FILE: /run/secrets/yaet_master_key
     enabled: true
@@ -241,7 +235,7 @@ Provision that file either way (mounted file content must match the key that enc
 # docker-compose.yml — secret mounted as a file
 services:
   yaet:
-    command: /opt/YetAnotherElectronTerm/yet-another-electron-term --mcp --no-sandbox --ozone-platform=headless --disable-gpu
+    command: yaet --mcp
     environment:
       YAET_MASTER_KEY_FILE: /run/secrets/yaet_master_key
     secrets:

@@ -117,8 +117,8 @@ flowchart TB
 
 **MCP 服务器 (Model Context Protocol)**：
 - **源码运行**：运行 `npm run mcp`（即 `node back/src/adapter/cli/index.js mcp`）启动 MCP 服务器（stdio 传输）
-- **打包后运行**：安装好的二进制直接支持，无需 wrapper 脚本（源码留在 asar 内）：`~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`
-- **无头启动参数**：被 agent 拉起时（无显示器）需加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`
+- **打包后运行（.deb/.rpm，`/opt` 安装）**：用 `yaet --mcp` —— shim 会 `exec` 成纯 Node（`ELECTRON_RUN_AS_NODE=1` + asar 里的 `cli.js`），完全不起 Chromium，约 44 MB PSS（在 Electron 主进程里托管则是 ~78 MB）。直接跑二进制也可：`~/.local/bin/YetAnotherElectronTerm.AppImage --mcp`（AppImage 无法从 shim 里稳定定位挂载的 asar，因此仍会启动 Chromium）。
+- **无头启动参数**：只有裸二进制/AppImage 路径需要加 Electron 参数：`--mcp --no-sandbox --ozone-platform=headless`；`yaet --mcp` 已自动带上。
 - **主密钥**：无头环境没有系统密钥链，启动前必须 `export YAET_MASTER_KEY`（或 `YAET_MASTER_KEY_FILE` 指向 0600 权限文件），否则无法解密 profile
 - **工具（21 个）**：`ssh_execute`、`ssh_sudo_execute`、`yaet_profiles`、`scp_list_files`、`scp_read_file`、`scp_write_file`、`scp_delete_file`、`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod`、`local_execute`、`exec_detach`、`exec_read`、`exec_kill`、`yaet_known_hosts`、`session_attach`、`session_send`、`session_read`、`session_close`、`session_list`
 - **远端文件元数据**：`scp_stat`、`scp_rename`、`scp_mkdir`、`scp_chmod` 走同一套 profile 解析器，只接受绝对远端路径；`scp_rename` 默认拒绝覆盖已存在目标，`scp_chmod` 只允许安全八进制模式 `400`、`444`、`500`、`550`、`555`、`600`、`640`、`644`、`660`、`664`、`700`、`750`、`755`、`770`、`775`。
@@ -195,14 +195,14 @@ flowchart TB
 - 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
 
 **ACP 服务器 (Agent Communication Protocol)**：
-- **打包后运行**：安装好的二进制和 `--mcp` 一样直接支持 ACP：`~/.local/bin/YetAnotherElectronTerm.AppImage --acp`（被 agent 拉起/无显示器时加 `--no-sandbox --ozone-platform=headless`）。此前 ACP 只有源码入口 `npm run acp`。
+- **打包后运行**：`yaet --acp` 和 `yaet --mcp` 一样，以纯 Node 进程提供 ACP（不启动 Chromium）。裸二进制同样接受 `--acp`（被 agent 拉起/无显示器时加 `--no-sandbox --ozone-platform=headless`）；AppImage 会退回到 Electron 主进程内运行。此前 ACP 只有源码入口 `npm run acp`。
 - **源码运行**：`npm run acp`（即 `node back/src/adapter/cli/index.js acp`），同一个服务器
 - **会话管理**：创建、提示、关闭会话
 - **工具（21 个）**：与 MCP 服务器完全同一套——`ssh_execute` / `ssh_sudo_execute` / `yaet_profiles`、整套 `scp_*`、`local_execute`、`exec_detach` / `exec_read` / `exec_kill`、`yaet_known_hosts`、`session_*`
 - **单一工具来源**：ACP 与 MCP 由同一批工厂生成工具（`back/src/runtime/tools/shared/*`、`back/src/runtime/exec/*`、`back/src/runtime/session/sessionAttach.js`）；有专门的 parity 测试断言两者名称、`inputSchema`、描述完全一致，因此不会再各走各路
 - **共享 PTY 会话能力**：ACP 暴露与 MCP 相同的 `session_attach`、`session_send`、`session_read`、`session_close`、`session_list` 工具；ACP 协议自身的 `session/new`、`session/prompt`、`session/close` 与这些工具返回的 PTY `sessionId` 彼此独立
 
-主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都直接指向安装好的 YAET 二进制（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：
+主密钥绝不进聊天上下文——通过环境变量传入 MCP 服务器的 `env` 块。以下两种方式都通过 `yaet` shim 启动，让服务器以纯 Node 运行（解析顺序为 `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链）：
 
 **场景 1 — 明文环境变量（最简单，agent 托管）**：在 agent 自身环境（`~/.hermes/.env`）里 `export YAET_MASTER_KEY`，再在 MCP 条目中引用：
 
@@ -210,12 +210,9 @@ flowchart TB
 # ~/.hermes/config.yaml
 mcp_servers:
   yaet:
-    command: ~/.local/bin/YetAnotherElectronTerm.AppImage
+    command: yaet
     args:
       - --mcp
-      - --no-sandbox
-      - --ozone-platform=headless
-      - --disable-gpu
     env:
       YAET_MASTER_KEY: ${YAET_MASTER_KEY}
     enabled: true
@@ -227,12 +224,9 @@ mcp_servers:
 # ~/.hermes/config.yaml
 mcp_servers:
   yaet:
-    command: ~/.local/bin/YetAnotherElectronTerm.AppImage
+    command: yaet
     args:
       - --mcp
-      - --no-sandbox
-      - --ozone-platform=headless
-      - --disable-gpu
     env:
       YAET_MASTER_KEY_FILE: /run/secrets/yaet_master_key
     enabled: true
@@ -244,7 +238,7 @@ mcp_servers:
 # docker-compose.yml — 以文件形式挂载 secret
 services:
   yaet:
-    command: /opt/YetAnotherElectronTerm/yet-another-electron-term --mcp --no-sandbox --ozone-platform=headless --disable-gpu
+    command: yaet --mcp
     environment:
       YAET_MASTER_KEY_FILE: /run/secrets/yaet_master_key
     secrets:
