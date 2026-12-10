@@ -24,8 +24,21 @@ RUN apt-get update \
 
 WORKDIR /deps
 COPY package.json package-lock.json ./
+# `--ignore-scripts` keeps the image from trying to compile keytar and the other
+# patched natives this image deliberately does not carry build tools for. node-pty
+# is the exception: it publishes prebuilds only for darwin/win32, so on Linux it
+# has to be compiled, and `back/src/runtime/connectors/local.js` requires it at
+# load time — which is why the file-explorer suite died with
+# "Failed to load native module: pty.node".
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  || npm install --omit=dev --ignore-scripts --no-audit --no-fund
+
+# Build tools for that one module only, then drop the apt cache.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 make g++ \
+ && npm rebuild node-pty \
+ && apt-get purge -y --auto-remove python3 make g++ \
+ && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_PATH=/deps/node_modules
 
