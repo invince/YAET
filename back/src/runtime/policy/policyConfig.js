@@ -112,11 +112,14 @@ function strictPolicy() {
 }
 
 function engineRule(rule) {
+  const reason = rule.decision === 'deny'
+    ? 'Denied by policy.'
+    : rule.decision === 'ask' ? 'Requires approval.' : 'Allowed by policy.';
   return {
     id: rule.id,
     source: rule.source,
     decision: rule.decision,
-    reason: rule.reason || (rule.decision === 'deny' ? 'Denied by policy.' : 'Allowed by policy.'),
+    reason: rule.reason || reason,
     match: rule.when || {},
   };
 }
@@ -178,12 +181,21 @@ function migrateSafetyRules(policy, safetyRules) {
   return next;
 }
 
-/** Command rules for the legacy `command: 'dangerous'` matcher. */
+/**
+ * Command rules for the legacy `command: 'dangerous'` matcher.
+ *
+ * Only `deny` rules may feed the global dangerous list. The list exists for the
+ * builtin `deny-exec-dangerous-command`, which sorts before user rules; folding
+ * an `ask` rule into it made that rule unreachable (the deny always won). An
+ * `ask` says the opposite of "dangerous for everyone", so it is matched by
+ * `matcher.js` per-rule instead.
+ */
 function commandRulesFor(policy) {
   const rules = (policy && policy.rules) || [];
   const dangerousCommands = [];
   const dangerousPatterns = [];
   for (const rule of rules) {
+    if (!rule || rule.decision !== 'deny') continue;
     const command = rule.when && rule.when.command;
     if (!command || typeof command !== 'object') continue;
     if (typeof command.basename === 'string') dangerousCommands.push(command.basename);

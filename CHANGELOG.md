@@ -11,7 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **An `ask` policy rule written with `command.basename` / `command.pattern`
+  was silently a deny.** `commandRulesFor()` folded every rule's command
+  matcher into the global dangerous-command list consulted by the builtin
+  `deny-exec-dangerous-command`, which sorts first, so the ask rule was
+  unreachable. Only `deny` rules feed that list now (the per-rule matcher still
+  handles `basename` / `pattern`), and an `ask` verdict reports "Requires
+  approval." instead of "Allowed by policy." (#327)
 
 ## [8.1.0] - 2026-12-09
 

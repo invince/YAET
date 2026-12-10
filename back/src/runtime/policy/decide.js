@@ -11,6 +11,13 @@
 const { matches } = require('./matcher');
 const { DEFAULT_RULES } = require('./rules');
 
+/** The `ask` banner must not say "Allowed" before the user has approved it. */
+function defaultReason(decision) {
+  if (decision === 'deny') return 'Denied by policy.';
+  if (decision === 'ask') return 'Requires approval.';
+  return 'Allowed by policy.';
+}
+
 function grantFor(action, env) {
   const grants = env && env.grants;
   if (!grants) return null;
@@ -42,7 +49,7 @@ function decide(action, rules = DEFAULT_RULES, env = {}) {
     verdict = {
       decision,
       policyId: rule.id || 'unnamed-rule',
-      reason: rule.reason || (decision === 'deny' ? 'Denied by policy.' : 'Allowed by policy.'),
+      reason: rule.reason || defaultReason(decision),
     };
     break;
   }

@@ -84,19 +84,83 @@ describe('policy.json migration from settings.ai.safetyRules', () => {
     assert.equal(twice.rules.length, once.rules.length);
   });
 
-  it('keeps the old blocked/allowed verdicts', () => {
+  it('keeps the migrated matchers reachable as ask instead of a global deny', () => {
     const policy = normalizePolicy(migrateSafetyRules(DEFAULT_POLICY, legacy));
     const rules = effectiveRules(policy);
     const env = createPolicyEnv({ commandRules: commandRulesFor(policy) });
 
     for (const command of ['foobar --x', 'echo secret   value']) {
-      assert.equal(isDangerousCommand(command, commandRulesFor(policy)), true, command);
+      // #327: an ask rule must not be folded into the builtin dangerous list.
+      assert.equal(isDangerousCommand(command, commandRulesFor(policy)), false, command);
       const verdict = decide(createAction('local_execute', { command }, ORIGIN), rules, env);
-      assert.notEqual(verdict.decision, 'allow', command);
+      assert.equal(verdict.decision, 'ask', command);
     }
 
     const safe = decide(createAction('local_execute', { command: 'ls -la' }, ORIGIN), rules, env);
     assert.equal(safe.decision, 'allow');
+  });
+});
+
+describe('policy.json ask rules with command matchers (#327)', () => {
+  it('an ask rule on command.basename is reachable instead of being denied', () => {
+    const policy = normalizePolicy({
+      rules: [{
+        id: 'ask-whoami', source: 'user', since: 1,
+        when: { verb: 'exec', command: { basename: 'whoami' } },
+        decision: 'ask',
+      }],
+    });
+    const env = createPolicyEnv({ commandRules: commandRulesFor(policy) });
+
+    const verdict = decide(createAction('local_execute', { command: 'whoami' }, ORIGIN), effectiveRules(policy), env);
+
+    assert.equal(verdict.decision, 'ask');
+    assert.equal(verdict.policyId, 'ask-whoami');
+    assert.match(verdict.reason, /approval/i);
+  });
+
+  it('an ask rule on command.pattern is reachable too', () => {
+    const policy = normalizePolicy({
+      rules: [{
+        id: 'ask-who', source: 'user', since: 1,
+        when: { verb: 'exec', command: { pattern: '^who(ami|is)$' } },
+        decision: 'ask',
+      }],
+    });
+    const env = createPolicyEnv({ commandRules: commandRulesFor(policy) });
+
+    const verdict = decide(createAction('local_execute', { command: 'whoami' }, ORIGIN), effectiveRules(policy), env);
+
+    assert.equal(verdict.decision, 'ask');
+    assert.equal(verdict.policyId, 'ask-who');
+  });
+
+  it('the builtin dangerous-command floor still denies', () => {
+    const policy = normalizePolicy({});
+    const env = createPolicyEnv({ commandRules: commandRulesFor(policy) });
+
+    const verdict = decide(createAction('local_execute', { command: 'rm -rf /tmp/yaet-327' }, ORIGIN), effectiveRules(policy), env);
+
+    assert.equal(verdict.decision, 'deny');
+    assert.equal(verdict.policyId, 'deny-exec-dangerous-command');
+  });
+
+  // The converse of the fix: only `deny` rules feed the global list, so a user
+  // deny rule written with a command matcher must still end up denied — and
+  // still be recognised as dangerous by the builtin matcher.
+  it('a user deny rule on command.basename still denies', () => {
+    const policy = normalizePolicy({
+      rules: [{
+        id: 'no-curl', source: 'user', since: 1,
+        when: { verb: 'exec', command: { basename: 'curl' } },
+        decision: 'deny',
+      }],
+    });
+    const env = createPolicyEnv({ commandRules: commandRulesFor(policy) });
+
+    assert.equal(isDangerousCommand('curl http://example.test', commandRulesFor(policy)), true);
+    const verdict = decide(createAction('local_execute', { command: 'curl http://example.test' }, ORIGIN), effectiveRules(policy), env);
+    assert.equal(verdict.decision, 'deny');
   });
 });
 
@@ -147,7 +211,8 @@ describe('policyContextFor', () => {
       acknowledgeRisk: true,
       rules: [
         { id: 'no-exec', source: 'user', when: { verb: 'exec' }, decision: 'deny' },
-        { id: 'trailing-dot', source: 'user', when: { verb: 'exec', command: { basename: 'rm.' } }, decision: 'ask' },
+        { id: 'deny-trailing-dot', source: 'user', when: { verb: 'exec', command: { basename: 'rm.' } }, decision: 'deny' },
+        { id: 'ask-whoami', source: 'user', when: { verb: 'exec', command: { basename: 'whoami' } }, decision: 'ask' },
       ],
     }), 'utf8');
     const store = new PolicyStore({ filePath: target, log });
@@ -160,7 +225,8 @@ describe('policyContextFor', () => {
     assert.ok(ids.includes('privilege-gate') || ids.length > 2, 'builtin table is present');
     assert.equal(ctx.env.policyDefaults.headless, 'allow');
     assert.equal(ctx.env.policyAcknowledgedRisk, true);
-    assert.ok(ctx.env.commandRules.dangerousCommands.includes('rm.'));
+    assert.ok(ctx.env.commandRules.dangerousCommands.includes('rm.'), 'deny matchers feed the dangerous list');
+    assert.ok(!ctx.env.commandRules.dangerousCommands.includes('whoami'), 'ask matchers must not');
     fs.rmSync(home, { recursive: true, force: true });
   });
 

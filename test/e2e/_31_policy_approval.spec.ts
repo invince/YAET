@@ -26,12 +26,10 @@ const POLICY = {
       id: 'e2e-ask-whoami',
       source: 'user',
       since: 1,
-      // `equals`, NOT `basename`: normalizePolicy() folds every rule's
-      // `when.command.basename` into the shared dangerous-command list, so a
-      // basename rule for `whoami` makes `whoami` "dangerous" and the builtin
-      // deny-exec-dangerous-command (which sorts first) wins — the rule can
-      // then never produce an `ask`.
-      when: {verb: 'exec', command: {equals: 'whoami'}},
+      // `basename`, the natural shape: #327 stopped folding ask rules into the
+      // shared dangerous-command list, so this reaches `ask` instead of being
+      // swallowed by the builtin deny-exec-dangerous-command.
+      when: {verb: 'exec', command: {basename: 'whoami'}},
       decision: 'ask',
     },
   ],
