@@ -1,0 +1,132 @@
+name: Nightly Beta
+
+# Publishes a beta (prerelease) build of the develop branch every night.
+# Manual runs can pick another ref or an explicit version.
+#
+# GitHub only runs `schedule` workflows from the default branch, so this file
+# must live on the default branch. The job checks out `develop` explicitly.
+#
+# Version scheme: <package.json base>-beta.<run_number> (e.g. 8.2.0-beta.123).
+# develop's package.json must be ahead of the last stable release (the release
+# workflow's bump-develop job keeps it that way); autoUpdater's beta channel
+# also allows a downgrade, but a beta older than stable is not what you want.
+
+on:
+  schedule:
+    # UTC. 20:00 UTC is 21:00 (CET) / 22:00 (CEST) in Europe.
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or ref to build
+        required: false
+        default: develop
+      version:
+        description: Explicit version (e.g. 8.2.0-beta.1). Empty = auto.
+        required: false
+        default: ''
+
+concurrency:
+  group: nightly-beta
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'develop' }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Prime node-gyp headers
+        # See build.yml: our tar override breaks node-gyp's header extraction
+        # unless its cache is already populated.
+        shell: bash
+        run: |
+          set -euo pipefail
+          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
+          echo "priming node headers with node-gyp@$NG_VERSION"
+          work="$(mktemp -d)"
+          cd "$work"
+          npx --yes "node-gyp@$NG_VERSION" install
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Compute beta version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="$(node -p "require('./package.json').version.replace(/-.*$/, '')")"
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${BASE}-beta.${{ github.run_number }}"
+          fi
+          node -e "
+            const fs = require('fs');
+            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            p.version = process.argv[1];
+            fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          " "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Beta version: $VERSION"
+
+      - name: Build Angular
+        run: npm run build:angular
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+
+      - name: Install Chromium (Linux ARM64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Unit Tests
+        shell: bash
+        run: |
+          if [ "${RUNNER_ARCH}" = "ARM64" ] && [ "${RUNNER_OS}" = "Linux" ]; then
+            export CHROME_BIN="$(node -e "console.log(require('playwright-core').chromium.executablePath())")"
+          fi
+          npx ng test --no-watch --browsers ChromeHeadlessNoSandbox
+
+      - name: Build and Publish beta (Windows)
+        if: matrix.os == 'windows-latest'
+        run: npx electron-builder --windows --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          EP_PRE_RELEASE: 'true'
+
+      - name: Build and Publish beta (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: npx electron-builder --linux --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          EP_PRE_RELEASE: 'true'
+
+      - name: Build and Publish beta (Linux ARM64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: npx electron-builder --linux --arm64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          EP_PRE_RELEASE: 'true'
+
+      - name: Build and Publish beta (macOS)
+        if: matrix.os == 'macos-latest'
+        run: npx electron-builder --mac --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          EP_PRE_RELEASE: 'true'
