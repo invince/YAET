@@ -71,7 +71,8 @@ an audit trail.
 - **Nightly beta workflow** (`.github/workflows/nightly-beta.yml`): every night
   at 20:00 UTC it builds `develop` on all four platforms and publishes a
   prerelease (`EP_PRE_RELEASE=true`), and `workflow_dispatch` can start it by
-  hand with an optional ref and version.
+  hand with an optional ref, version and a `skip_test` switch (default off;
+  when off the e2e, integration and unit suites gate the publish).
 - **Release tags now run the integration suite before publishing**: `build.yml`
   calls the reusable `integration.yml` and the release matrix waits for it, so
   a container-backed failure blocks the release instead of being discovered

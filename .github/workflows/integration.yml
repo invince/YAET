@@ -1,8 +1,9 @@
-name: Integration Tests (containers, manual)
+name: Integration Tests (containers)
 
-# Manual only, by design (issue #286): the integration layer starts five
-# containers, waits on healthchecks and runs the real servers. It must never
-# gate a PR or a release — see test/README.md rule 7.
+# Callable from the release workflow and runnable by hand. The integration
+# layer starts several containers, waits on healthchecks and runs the real
+# servers, so it is not part of PR CI; a release tag does gate on it now
+# (build.yml calls this workflow before publishing) at the owner's request.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +18,13 @@ on:
           - telnet
           - files
           - cloud
+  workflow_call:
+    inputs:
+      suite:
+        description: 'Which suite to run'
+        required: false
+        default: 'all'
+        type: string
 
 concurrency:
   # Never let two runs share the compose project: parallel runs fight over the

@@ -83,7 +83,7 @@ Any listener the code under test opens must be pinned to `127.0.0.1`. `new WebSo
 
 ### 7. Manual *trigger*, automated cases — and serial
 
-- Integration tests are **not** part of `npm test`, `npm run test:main`, or any build/PR workflow. They need Docker and minutes, not seconds.
+- Integration tests are **not** part of `npm test`, `npm run test:main`, or PR CI. They need Docker and minutes, not seconds. A **release tag** does run them: `build.yml` calls `integration.yml` before publishing (the owner asked for that), and the nightly beta workflow can do the same.
 - All suites share one compose project (`yaet-integration`) and the `fe-data` volume. **Run one at a time.** Two concurrent runs corrupt each other (`READ_FAILED ... Unexpected end event`, or a service rebuilt without its published port).
 - Always finish with `npm run test:integration:down` and check the residue is zero:
 

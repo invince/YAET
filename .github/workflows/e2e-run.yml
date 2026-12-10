@@ -1,0 +1,79 @@
+name: E2E (reusable)
+
+# The renderer/Electron e2e suite, shared by build.yml (release tags) and
+# nightly-beta.yml. Checkout defaults to the caller's ref; the nightly passes
+# develop explicitly because scheduled runs start on the default branch.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref to check out (defaults to the caller's ref)
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    # Least privilege: the E2E job only reads the repo.
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Prime node-gyp headers
+        # See build.yml: our tar override breaks node-gyp's header extraction
+        # unless its cache is already populated.
+        shell: bash
+        run: |
+          set -euo pipefail
+          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
+          echo "priming node headers with node-gyp@$NG_VERSION"
+          work="$(mktemp -d)"
+          cd "$work"
+          npx --yes "node-gyp@$NG_VERSION" install
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install xvfb (Linux)
+        run: sudo apt-get install -y xvfb
+
+      - name: Build Angular
+        run: npm run build
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+
+      - name: Cache Playwright Browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E Tests
+        run: xvfb-run npx playwright test --workers=4
+        env:
+          CI: true
+
+      - name: Upload E2E Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: e2e-report/

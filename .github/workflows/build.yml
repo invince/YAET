@@ -7,78 +7,20 @@ on:
 
 jobs:
   e2e:
-    runs-on: ubuntu-latest
-    # Least privilege: the E2E job only reads the repo.
+    uses: ./.github/workflows/e2e-run.yml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  # Reuses integration.yml (the same suite the manual workflow runs) so a
+  # release tag cannot publish before the container-backed tests pass.
+  integration:
+    uses: ./.github/workflows/integration.yml
     permissions:
       contents: read
 
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Prime node-gyp headers
-        # node-gyp declares tar ^7, but our overrides force tar 8 across the tree,
-        # and tar 8 breaks node-gyp's header extraction with
-        # "TypeError: extract needs input or file" — which kills `npm ci` while it
-        # compiles node-pty. Pre-populating node-gyp's header cache makes it skip
-        # that code path entirely.
-        #
-        # shell: bash — the release matrix includes windows-latest, where the
-        # default shell is PowerShell and none of this syntax parses.
-        # mktemp -d gives an out-of-tree cwd (portable, no $RUNNER_TEMP path
-        # translation) so npx resolves node-gyp's OWN nested tar 7 instead of
-        # the hoisted tar 8 from the repo's node_modules.
-        shell: bash
-        run: |
-          set -euo pipefail
-          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
-          echo "priming node headers with node-gyp@$NG_VERSION"
-          work="$(mktemp -d)"
-          cd "$work"
-          npx --yes "node-gyp@$NG_VERSION" install
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Install xvfb (Linux)
-        run: sudo apt-get install -y xvfb
-
-      - name: Build Angular
-        run: npm run build
-        env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-
-      - name: Cache Playwright Browsers
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Install Playwright Browsers
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
-
-      - name: Run E2E Tests
-        run: xvfb-run npx playwright test --workers=4
-        env:
-          CI: true
-
-      - name: Upload E2E Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-report
-          path: e2e-report/
-
   release:
-    needs: [e2e]
+    needs: [e2e, integration]
     runs-on: ${{ matrix.os }}
     # electron-builder --publish always needs to create/upload releases.
     permissions:

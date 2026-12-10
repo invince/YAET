@@ -5,11 +5,10 @@
 > Framework: `node:test` + `test/integration/docker-compose.yml`
 > Rules that govern every case here: [`test/README.md`](README.md) · harness internals: [`test/integration/README.md`](integration/README.md)
 
-**These cases are fully automated — only the *trigger* is manual.** Nothing here runs on a
-PR, a push or a release tag (rule 7); the trigger is `npm run test:integration:docker` by hand,
-or the `Integration Tests (containers, manual)` job via `workflow_dispatch` (that job only lists
-on branches that carry `.github/workflows/integration.yml` — it is on `master-2027`, **not** on
-the default branch, so a dispatch against `master` returns 404 until the file is cherry-picked).
+**These cases are fully automated.** Nothing here runs on a PR or a plain push (rule 7); a
+**release tag** runs it through `build.yml`, which calls `integration.yml` before publishing.
+You can also trigger it by hand with `npm run test:integration:docker`, or the
+`Integration Tests (containers)` job via `workflow_dispatch`.
 
 Total today: **90 cases** (14 SSH · 8 telnet · 51 file explorer · 2 custom command · 1 VNC · 2 RDP · 1 settings
 sync · 11 agent stdio), all green in `npm run test:integration:docker`. The file-explorer suite injects the production explorer through

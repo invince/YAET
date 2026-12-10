@@ -6,6 +6,10 @@ name: Nightly Beta
 # GitHub only runs `schedule` workflows from the default branch, so this file
 # must live on the default branch. The job checks out `develop` explicitly.
 #
+# Tests: e2e + integration + unit run before publishing. The manual trigger has
+# `skip_test` (default false) for a quick build when you are only testing the
+# packaging itself.
+#
 # Version scheme: <package.json base>-beta.<run_number> (e.g. 8.2.0-beta.123).
 # develop's package.json must be ahead of the last stable release (the release
 # workflow's bump-develop job keeps it that way); autoUpdater's beta channel
@@ -25,13 +29,37 @@ on:
         description: Explicit version (e.g. 8.2.0-beta.1). Empty = auto.
         required: false
         default: ''
+      skip_test:
+        description: Skip e2e / integration / unit tests (quick manual build)
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: nightly-beta
   cancel-in-progress: false
 
 jobs:
+  e2e:
+    if: ${{ !inputs.skip_test }}
+    uses: ./.github/workflows/e2e-run.yml
+    permissions:
+      contents: read
+    secrets: inherit
+    with:
+      ref: ${{ inputs.ref || 'develop' }}
+
+  integration:
+    if: ${{ !inputs.skip_test }}
+    uses: ./.github/workflows/integration.yml
+    permissions:
+      contents: read
+
   release:
+    # With skip_test the two test jobs are skipped, so `always()` is needed to
+    # let the build run; the condition still refuses to publish on a real red.
+    needs: [e2e, integration]
+    if: ${{ always() && (inputs.skip_test || (needs.e2e.result == 'success' && needs.integration.result == 'success')) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -96,6 +124,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run Unit Tests
+        if: ${{ !inputs.skip_test }}
         shell: bash
         run: |
           if [ "${RUNNER_ARCH}" = "ARM64" ] && [ "${RUNNER_OS}" = "Linux" ]; then
