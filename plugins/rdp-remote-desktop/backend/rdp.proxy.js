@@ -1,9 +1,13 @@
 'use strict';
 
-const tls = require('tls');
+const crypto = require('crypto');
+const fs = require('fs');
 const net = require('net');
+const path = require('path');
+const tls = require('tls');
 const WebSocket = require('ws');
 const findFreePorts = require('find-free-ports');
+const { getAppConfigPath } = require('../../../back/src/runtime/interfaces/appConfig');
 
 // RDCleanPath version 1 (RDP port + 1).
 const VERSION_1 = 3390;
@@ -195,6 +199,128 @@ function parseDestination(destination) {
   return { host, port };
 }
 
+// ── Trust on first use (TOFU) for the RDP TLS hop ───────────────────────────
+//
+// RDP hosts almost always present self-signed certificates, so the chain cannot
+// be validated against a CA. Instead we pin the leaf certificate per host:port
+// on first connect, the way SSH pins host keys: the first connection records and
+// continues, an unchanged certificate passes, and a changed one is refused
+// (RDP_CERT_CHANGED) until the user explicitly re-trusts it. The pin store is
+// rdp_known_hosts.json in the app config dir.
+
+const KNOWN_HOSTS_FILE = 'rdp_known_hosts.json';
+
+function rdpKnownHostsPath() {
+  return path.join(getAppConfigPath(), KNOWN_HOSTS_FILE);
+}
+
+function pinKey(host, port) {
+  const normalizedPort = Number(port) || 3389;
+  return net.isIPv6(host) ? `[${host}]:${normalizedPort}` : `${host}:${normalizedPort}`;
+}
+
+function certFingerprint(cert) {
+  if (!cert || !cert.raw) return null;
+  return crypto.createHash('sha256').update(cert.raw).digest('hex');
+}
+
+function peerCertFingerprint(tlsSocket) {
+  return certFingerprint(tlsSocket.getPeerCertificate());
+}
+
+function readPins(log) {
+  let raw;
+  try {
+    raw = fs.readFileSync(rdpKnownHostsPath(), 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      log?.warn?.(`[rdp] cannot read ${KNOWN_HOSTS_FILE} (${err.message}); treating every host as unpinned`);
+    }
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('expected a JSON object of host:port -> fingerprint');
+    }
+    return parsed;
+  } catch (err) {
+    log?.warn?.(`[rdp] ignoring corrupt ${KNOWN_HOSTS_FILE} (${err.message}); treating every host as unpinned`);
+    return {};
+  }
+}
+
+function writePins(pins) {
+  const file = rdpKnownHostsPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+/**
+ * TOFU check for a completed TLS handshake. Returns the leaf fingerprint, or
+ * throws (code RDP_CERT_CHANGED) when a pinned host presents another cert.
+ */
+function verifyRdpCertificate(tlsSocket, host, port, log) {
+  const key = pinKey(host, port);
+  const fingerprint = peerCertFingerprint(tlsSocket);
+  if (!fingerprint) {
+    const err = new Error(`RDP server ${key} presented no certificate`);
+    err.code = 'RDP_CERT_MISSING';
+    throw err;
+  }
+
+  const pins = readPins(log);
+  const pinned = Object.prototype.hasOwnProperty.call(pins, key) ? pins[key] : null;
+
+  if (!pinned) {
+    pins[key] = fingerprint;
+    writePins(pins);
+    log?.info?.(`[rdp] first connection to ${key}; pinned certificate SHA256:${fingerprint}`);
+    return fingerprint;
+  }
+
+  if (pinned !== fingerprint) {
+    const err = new Error(
+      `RDP certificate for ${key} changed: pinned SHA256:${pinned}, presented SHA256:${fingerprint}. `
+      + `Refusing to connect (possible man-in-the-middle). If this is expected, re-trust the host `
+      + `with trustRdpCertificate('${host}', ${Number(port) || 3389}).`
+    );
+    err.code = 'RDP_CERT_CHANGED';
+    err.host = host;
+    err.port = Number(port) || 3389;
+    err.pinnedFingerprint = pinned;
+    err.presentedFingerprint = fingerprint;
+    throw err;
+  }
+
+  log?.debug?.(`[rdp] certificate for ${key} matches the pinned SHA256:${fingerprint}`);
+  return fingerprint;
+}
+
+/**
+ * Explicitly accept a certificate for a host. With a fingerprint, that exact
+ * cert is pinned; without one, the pin is dropped and the next connection
+ * records whatever the host presents (plain TOFU again).
+ */
+function trustRdpCertificate(host, port, fingerprint, log) {
+  const key = pinKey(host, port);
+  const pins = readPins(log);
+  if (fingerprint) {
+    pins[key] = fingerprint;
+  } else {
+    delete pins[key];
+  }
+  writePins(pins);
+  log?.info?.(`[rdp] ${fingerprint ? `pinned ${fingerprint} for` : `cleared the certificate pin for`} ${key}`);
+}
+
 function performRDPHandshake(host, port, x224Request, log) {
   return new Promise((resolve, reject) => {
     const tcpSocket = net.createConnection({ host, port }, () => {
@@ -229,6 +355,13 @@ function performRDPHandshake(host, port, x224Request, log) {
       const tlsSocket = tls.connect(
         tlsOptions,
         () => {
+          try {
+            verifyRdpCertificate(tlsSocket, host, port, log);
+          } catch (err) {
+            tlsSocket.destroy();
+            reject(err);
+            return;
+          }
           log?.debug?.(`[rdp] TLS ${tlsSocket.getProtocol()} (${tlsSocket.getCipher()?.name}) established with ${host}:${port}`);
           const peerCert = tlsSocket.getPeerCertificate(true);
           resolve({
@@ -382,4 +515,11 @@ async function startProxy(log, allowed, id) {
   };
 }
 
-module.exports = { startProxy };
+module.exports = {
+  startProxy,
+  rdpKnownHostsPath,
+  pinKey,
+  certFingerprint,
+  verifyRdpCertificate,
+  trustRdpCertificate,
+};
