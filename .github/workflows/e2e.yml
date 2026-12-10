@@ -4,10 +4,76 @@ on:
   pull_request:
     branches: [main, master]
   push:
-    branches: [main, master]
+    # master-2027 is where the work actually lands; without it the suite only
+    # ran as part of a pull_request, i.e. after the fact.
+    branches: [main, master, master-2027]
   workflow_dispatch:
 
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Prime node-gyp headers
+        # See the note in the e2e job: tar 8 breaks node-gyp's header
+        # extraction, and pre-populating the cache avoids that path entirely.
+        shell: bash
+        run: |
+          set -euo pipefail
+          NG_VERSION="$(node -p "require('./package-lock.json').packages['node_modules/node-gyp'].version")"
+          echo "priming node headers with node-gyp@$NG_VERSION"
+          work="$(mktemp -d)"
+          cd "$work"
+          npx --yes "node-gyp@$NG_VERSION" install
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Cache Playwright Browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium for karma
+        # The unit tests only need a browser binary, not the Electron dist; the
+        # same Playwright build the e2e job uses is the cheapest way to get one
+        # that is known to work headless in this image.
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Generate plugin registry
+        # `plugins/generated-plugin-registry.ts` is gitignored and imported by
+        # session.service.ts — karma cannot compile without it.
+        run: node scripts/generate-plugin-barrel.js
+
+      - name: Run Unit Tests
+        # karma.conf.js enforces the coverage thresholds here; this step is why a
+        # release cannot be cut from a tree that is under-covered.
+        shell: bash
+        run: |
+          export CHROME_BIN="$(node -p "require('playwright-core').chromium.executablePath()")"
+          npx ng test --no-watch --browsers ChromeHeadlessNoSandbox
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+
   e2e:
     runs-on: ubuntu-latest
     permissions:
