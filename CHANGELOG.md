@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SSH (and any dependency-loading plugin) showed a black terminal in packaged
+  builds.** The plugin child runs under the Node permission model; Node's
+  package-type lookup above `app.asar` read `package.json` candidates on the
+  real filesystem and was denied with `ERR_ACCESS_DENIED`, so `require('ssh2')`
+  failed at bootstrap and the session never opened. The archive's real parent
+  directory is now readable (`asarParentDirs()` in `pluginRuntime/sandbox.js`).
 - **Installing the example plugins failed in packaged builds** with "3 plugins
   failed to install". `fs.cpSync` is not asar-aware, so copying
   `ext-plugins-example/<id>` out of `app.asar` hit ENOENT; the install now walks

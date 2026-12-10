@@ -134,6 +134,27 @@ async function boot(t, { id = 'sandbox-fixture', sandboxPlanner } = {}) {
 }
 
 // ── tests ─────────────────────────────────────────────────────────────
+test('allows the asar archive parent so package.json lookup above app.asar works', () => {
+  const asarRoot = path.join('/opt/yaet/resources', 'app.asar');
+  const id = `asar-fixture-${process.pid}`;
+  try {
+    const plan = planSandbox({
+      pluginId: id,
+      pluginDir: path.join(asarRoot, 'plugins', 'ssh-terminal'),
+      projectRoot: asarRoot,
+    });
+    // Node's package-type lookup wanders above app.asar on the real fs; that
+    // path has to be readable or the child dies with ERR_ACCESS_DENIED before
+    // it can require ssh2 (the packaged-build SSH black screen).
+    assert.ok(
+      plan.execArgv.includes('--allow-fs-read=/opt/yaet/resources'),
+      plan.execArgv.join('\n'),
+    );
+  } finally {
+    fs.rmSync(path.join(os.tmpdir(), 'yaet-plugins', id), { recursive: true, force: true });
+  }
+});
+
 test('runs the child under the permission model', async (t) => {
   const h = await boot(t);
   assert.equal(h.plugin.sandboxed, true);

@@ -41,6 +41,29 @@ function runtimeModulesRoot() {
 }
 
 /**
+ * Real-filesystem directories that contain an asar archive among `paths`.
+ *
+ * Node's CommonJS package-type lookup (`internalModuleReadJSON`) is not
+ * asar-aware, so for a module loaded from `app.asar` it walks the *real*
+ * filesystem above the archive looking for a `package.json`. With the
+ * permission model on, reading those candidates raises ERR_ACCESS_DENIED
+ * before they can ENOENT (a denied syscall never reports "not found"), so the
+ * child died at bootstrap with "Access to this API has been restricted" — the
+ * packaged-build SSH black screen. The archive's parent directory must stay
+ * readable so that lookup terminates.
+ */
+function asarParentDirs(paths) {
+  const out = new Set();
+  for (const p of paths) {
+    if (!p) continue;
+    const resolved = path.resolve(p);
+    const match = resolved.match(/^(.*?\.asar)(?:[\\/]|$)/i);
+    if (match) out.add(path.dirname(match[1]));
+  }
+  return out;
+}
+
+/**
  * Compute the execArgv for a plugin child process and prepare its temp dir.
  *
  * The temp dir is created here, in the main process, because the child cannot
@@ -105,6 +128,14 @@ function planSandbox({
     if (!execArgv.includes(`--allow-fs-read=${resolved}`)) {
       execArgv.push(`--allow-fs-read=${resolved}`);
     }
+  }
+
+  // Packaged builds keep the plugin and its deps inside app.asar. Allow the
+  // archive's real parent so Node's package-type lookup above it terminates
+  // instead of tripping the permission model (see asarParentDirs()).
+  for (const dir of asarParentDirs([pluginDir, projectRoot, __dirname, ...(extraRead || [])])) {
+    const flag = `--allow-fs-read=${dir}`;
+    if (!execArgv.includes(flag)) execArgv.push(flag);
   }
 
   return { execArgv, tmpDir, supported: true };
