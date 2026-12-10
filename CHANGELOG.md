@@ -11,7 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Installing the example plugins failed in packaged builds** with "3 plugins
+  failed to install". `fs.cpSync` is not asar-aware, so copying
+  `ext-plugins-example/<id>` out of `app.asar` hit ENOENT; the install now walks
+  the tree with the asar-aware fs calls. Covered by `pluginHandler.spec.js` and
+  the plugin-manager e2e.
 
 ## [8.1.0] - 2026-12-10
 

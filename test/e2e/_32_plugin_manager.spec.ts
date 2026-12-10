@@ -173,6 +173,31 @@ test.describe('32. plugin manager states', () => {
     await expect(row.locator('.plugin-status')).toHaveClass(/running/);
     await expect(row.locator('.plugin-state-icon')).toHaveClass(/running/);
   });
+
+  test('installs the shipped example plugins as disabled', async ({mainWindow}) => {
+    await openPluginsTab(mainWindow);
+
+    await mainWindow.locator('button').filter({hasText: /Install Example Plugins/}).click();
+    const dialog = mainWindow.locator('app-example-plugin-install');
+    await expect(dialog).toBeVisible({timeout: 5000});
+    // Loading finished when the select-all checkbox renders.
+    await expect(dialog.locator('mat-checkbox').first()).toBeVisible({timeout: 10000});
+
+    await dialog.locator('button').filter({hasText: /Install/}).click();
+
+    // The toast must report success, not the "3 plugins failed" the packaged
+    // app showed when fs.cpSync could not read app.asar (pluginHandler.spec.js
+    // covers the copy helper itself).
+    const snackbar = mainWindow.locator('mat-snack-bar-container');
+    await expect(snackbar).toContainText(/Installed \d+ example plugin/i, {timeout: 15000});
+    await expect(snackbar).not.toContainText(/failed/i);
+
+    for (const id of ['s3-file-explorer', 'spice-remote-desktop', 'webdav-file-explorer']) {
+      const row = mainWindow.locator(`.plugin-row[data-plugin-id="${id}"]`);
+      await expect(row).toBeVisible({timeout: 10000});
+      await expect(row.locator('.plugin-status')).toHaveText(/Disabled/);
+    }
+  });
 });
 
 test.describe('32. plugin manager idle reap', () => {

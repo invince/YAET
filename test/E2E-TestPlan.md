@@ -38,7 +38,7 @@ run on `master-2027` (`03337a1`): **170 passed · 1 flaky · 2 skipped · 0 fail
 | `_17_remote_desktop.spec.ts` | 2 | VNC via x11vnc and RDP via xrdp — **needs containers, gated** (see §2) |
 | `_18_ssh_tab.spec.ts` | 3 | SSH tab against real sshd: prompt renders, random marker round-trips, 4–8 KiB paste is byte-identical, vi edits a remote file — **needs container, gated** (see §2) |
 | `_31_custom_command.spec.ts` | 1 | Custom command profile: the configured command really launches, with `$login`/`$password` substituted (verified by a marker file) |
-| `_32_plugin_manager.spec.ts` | 4 | Plugin manager: disabled (red, no green check), enable toast with the real name, On demand stays after reload, Running on first use, idle reap back to On demand |
+| `_32_plugin_manager.spec.ts` | 5 | Plugin manager: disabled (red, no green check), enable toast with the real name, On demand stays after reload, Running on first use, idle reap back to On demand, example-plugin install succeeds |
 
 ## 2. Gating rule: anything that needs a real server
 

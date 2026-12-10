@@ -45,6 +45,33 @@ function discoverExamples() {
   return out;
 }
 
+/**
+ * Recursively copy a plugin directory.
+ *
+ * `fs.cpSync` is not asar-aware: in a packaged build the source lives inside
+ * app.asar and cpSync's internal syscalls see no such directory (ENOENT from
+ * Electron's asar layer), so installing the example plugins failed with
+ * "3 plugins failed to install". readdirSync/readFileSync/writeFileSync ARE
+ * asar-aware, so walk the tree ourselves.
+ */
+function copyDirRecursive(src, dest) {
+  const stat = fs.lstatSync(src);
+  if (stat.isSymbolicLink()) {
+    fs.symlinkSync(fs.readlinkSync(src), dest);
+    return;
+  }
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const name of fs.readdirSync(src)) {
+      copyDirRecursive(path.join(src, name), path.join(dest, name));
+    }
+    return;
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, fs.readFileSync(src));
+  try { fs.chmodSync(dest, stat.mode); } catch { /* mode is best-effort */ }
+}
+
 function readMergedManifest() {
     const bundledPath = path.join(__dirname, '..', '..', '..', '..', 'plugins', 'generated-plugin-manifest.json');
     const externalPath = path.join(getAppConfigPath(), 'plugins', 'generated-plugin-manifest.json');
@@ -187,7 +214,7 @@ function initPluginHandler(log, platform, options = {}) {
         continue;
       }
       try {
-        fs.cpSync(src, dest, { recursive: true });
+        copyDirRecursive(src, dest);
         log.info(`[PluginHandler] Installed example plugin: ${id}`);
         installed.push({ id, ok: true });
       } catch (err) {
@@ -241,4 +268,4 @@ function initPluginHandler(log, platform, options = {}) {
   return pluginManager;
 }
 
-module.exports = { initPluginHandler };
+module.exports = { initPluginHandler, copyDirRecursive };
