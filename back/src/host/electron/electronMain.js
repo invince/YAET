@@ -102,22 +102,16 @@ if (process.argv.includes('--mcp') || process.argv.slice(1).includes('mcp')) {
     return; // parent only proxies until the child exits
   }
 
-  const { MCPServer } = require('../../adapter/mcp/server');
-  const { registerAll } = require('../../adapter/mcp/setup');
-  const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
-  const { Logger } = require('../../runtime/platform/logger');
-
-  const log = new Logger('mcp-server');
-  const server = new MCPServer({ name: 'YAET MCP Server', version: '5.0.0' });
-  const getMasterKey = () => resolveMasterKey();
-
-  registerAll(server, getMasterKey, log, undefined);
-
-  log.info('Starting MCP server (stdio transport)...');
-  server.runStdio().then(() => process.exit(0)).catch((err) => {
-    log.error('MCP server error: ' + err.message);
-    process.exit(1);
-  });
+  // Everything else goes through the same entry point the Windows branch
+  // re-execs: `adapter/cli` -> `adapter/mcp/index`, which bootstraps the plugin
+  // connectors and loads `policy.json`. This block used to spin up its own
+  // MCP server plus `registerAll()`, and that copy silently drifted: it never
+  // loaded the policy store, so on Linux and macOS the shipped binary ran agent
+  // tool calls with the builtin rule table only — `~/.yaet/policy.json` was
+  // honoured by the GUI and by ACP and ignored here. One startup path, or the
+  // next change to the MCP bootstrap lands in one of them and not the other.
+  const { runCommand } = require('../../adapter/cli');
+  runCommand(['mcp']);
   return; // skip all Electron GUI initialization
 }
 // ── End MCP mode ───────────────────────────────────────────────────────

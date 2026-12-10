@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--mcp` on Linux and macOS ignored `~/.yaet/policy.json`.** `electronMain.js`
+  intercepted `--mcp` and started its own MCP server (`new MCPServer` +
+  `registerAll`) instead of going through `adapter/cli` → `adapter/mcp/index`,
+  which is where the policy store is loaded and the plugin connectors are
+  bootstrapped. The two copies drifted after the v8 policy work landed in one of
+  them, so the shipped binary enforced only the builtin rule table on the MCP
+  surface while the GUI and ACP honoured the file: a `deny` rule written in
+  `policy.json` was silently a no-op for any agent talking MCP — the surface with
+  the highest privilege and nobody watching. Windows was unaffected (it re-execs
+  the CLI) and `--acp` already used the CLI entry. The inline block is gone;
+  `--mcp` now delegates like every other entry, so `ask` also fails closed with
+  `APPROVAL_DENIED` / `via: headless` there instead of running, and
+  `headless: "allow"` without `acknowledgeRisk` now refuses to start instead of
+  leaving the whole surface unpoliced. A spec
+  (`electronMain.headless.spec.js`) fails if a second `new MCPServer` appears
+  anywhere but `adapter/mcp/index.js`.
+
 ### Added
 
 - **Stable and beta update channels.** Settings now offers an update channel:
