@@ -447,7 +447,9 @@ class PluginRuntimeHost {
   _writeLog(level, parts) {
     const fn = this.log && (this.log[level] || this.log.info);
     if (typeof fn === 'function') {
-      fn(...(Array.isArray(parts) ? parts : [parts]));
+      // Call through the logger so `this._log` resolves (unbound calls crash
+      // the whole MCP/ACP process with "Cannot read properties of undefined").
+      fn.apply(this.log, Array.isArray(parts) ? parts : [parts]);
     }
   }
 

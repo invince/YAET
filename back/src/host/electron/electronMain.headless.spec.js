@@ -51,3 +51,29 @@ test('the MCP entry loads the policy store and bootstraps plugin connectors', ()
   assert.ok(/bootstrapPlugins\(/.test(src),
     'adapter/mcp/index.js must bootstrap the plugin connectors');
 });
+
+test('the yaet shim runs --mcp/--acp as pure Node and execs instead of spawning', () => {
+  const repo = path.join(BACK, '..', '..');
+  const shim = fs.readFileSync(path.join(repo, 'scripts', 'yaet'), 'utf8');
+  assert.ok(/--mcp\|mcp/.test(shim) && /--acp\|acp/.test(shim),
+    'the shim must special-case both stdio servers, not only --mcp');
+  // `exec env ELECTRON_RUN_AS_NODE=1 …` replaces the shell, so the Electron
+  // parent (Chromium baseline) does not stay resident under the MCP client.
+  assert.ok(/exec env ELECTRON_RUN_AS_NODE=1/.test(shim),
+    'the shim must exec into pure Node — spawning keeps the Chromium parent alive and costs more than in-process');
+});
+
+test('install.sh inline shim stays in sync with scripts/yaet', () => {
+  const repo = path.join(BACK, '..', '..');
+  const shim = fs.readFileSync(path.join(repo, 'scripts', 'yaet'), 'utf8');
+  const install = fs.readFileSync(path.join(repo, 'install.sh'), 'utf8');
+  const marker = 'cat > "$HOME/.local/bin/yaet" <<\'EOF\'';
+  const start = install.indexOf(marker);
+  assert.ok(start !== -1, 'install.sh must inline the yaet shim');
+  const body = install.slice(start + marker.length);
+  const end = body.indexOf('\nEOF');
+  const inline = body.slice(0, end);
+  const tail = (src) => src.slice(src.indexOf('set -u')).trim();
+  assert.strictEqual(tail(inline), tail(shim),
+    'the install.sh shim body drifted from scripts/yaet — update both together');
+});

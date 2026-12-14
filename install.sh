@@ -109,31 +109,43 @@ cat > "$HOME/.local/bin/yaet" <<'EOF'
 #   yaet cloud setup --url <git-url> --login <user> --password-stdin
 #   yaet cloud download
 #   yaet --mcp
+#   yaet --acp
 set -u
 
 FLAGS="--no-sandbox --ozone-platform=headless --disable-gpu --disable-logging"
 
-# MCP stdio server runs as pure Node — skips the Chromium boot entirely
-# (zygotes/GPU/network service), saving ~4 processes and more per session.
+# MCP/ACP stdio servers must run as *pure Node*: the Electron binary's main
+# process is Chromium and, even when it returns before `require('electron')`, it
+# has already paid for the zygote / network-service / GPU children. Measured on
+# Linux a Chromium-hosted MCP server is ~78 MB PSS while the same server under
+# ELECTRON_RUN_AS_NODE is ~44 MB. `exec` replaces this shell with that process,
+# so nothing Chromium stays resident for the client to keep alive.
 # The asar is readable under ELECTRON_RUN_AS_NODE, so pass cli.js directly.
-# AppImage installs fall back to the re-exec in electronMain.js.
+#
+# AppImage installs have no stable path into the mounted squashfs, so they fall
+# through to the GUI binary, whose early --mcp/--acp handler re-execs as Node.
+MODE=""
+for arg in "$@"; do
+  case "$arg" in
+    --mcp|mcp) MODE=mcp; break ;;
+    --acp|acp) MODE=acp; break ;;
+  esac
+done
+
 for BIN in /opt/YetAnotherElectronTerm/yet-another-electron-term \
            "$HOME/.local/bin/YetAnotherElectronTerm.AppImage"; do
   [ -x "$BIN" ] || continue
-  case " $* " in
-    *" --mcp "*)
-      CLI=/opt/YetAnotherElectronTerm/resources/app.asar/back/src/adapter/cli/index.js
-      BUILD_ROOT=/opt/YetAnotherElectronTerm
-      [ "$BIN" = "$BUILD_ROOT/yet-another-electron-term" ] || BUILD_ROOT=""
-      if [ -n "$BUILD_ROOT" ] && [ -r "$BUILD_ROOT/resources/app.asar" ]; then
-        # Translate `--mcp` to the subcommand cli.js expects; drop other args
-        # — MCP clients invoke the bare binary with only --mcp.
-        exec env ELECTRON_RUN_AS_NODE=1 "$BIN" "$CLI" mcp
-      fi
-      # cli.js not resolvable here — fall through to GUI path + re-exec in electronMain.js
-      ;;
-    *) exec "$BIN" $FLAGS "$@" ;;
-  esac
+  if [ -n "$MODE" ]; then
+    CLI=/opt/YetAnotherElectronTerm/resources/app.asar/back/src/adapter/cli/index.js
+    BUILD_ROOT=/opt/YetAnotherElectronTerm
+    [ "$BIN" = "$BUILD_ROOT/yet-another-electron-term" ] || BUILD_ROOT=""
+    if [ -n "$BUILD_ROOT" ] && [ -r "$BUILD_ROOT/resources/app.asar" ]; then
+      exec env ELECTRON_RUN_AS_NODE=1 "$BIN" "$CLI" "$MODE"
+    fi
+    # cli.js not resolvable here — fall through to the GUI path; the binary's
+    # own --mcp/--acp handler re-execs it as Node.
+  fi
+  exec "$BIN" $FLAGS "$@"
 done
 
 echo "yaet: no installed YAET binary found (looked in /opt/YetAnotherElectronTerm and ~/.local/bin)." >&2
