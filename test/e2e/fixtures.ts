@@ -92,7 +92,17 @@ export const test = base.extend<E2EFixtures>({
       }
     }
     await use(electronApp);
-    await electronApp.close();
+    // A real PTY (or a renderer that never unloads) can keep the Electron main
+    // process alive until Playwright's test timeout expires, which turns a
+    // passing spec into a flaky one. Close politely, then kill the process so
+    // teardown is bounded.
+    const closed = await Promise.race([
+      electronApp.close().then(() => true, () => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15000)),
+    ]);
+    if (!closed) {
+      try { electronApp.process().kill('SIGKILL'); } catch { /* already gone */ }
+    }
   },
 
   mainWindow: async ({ electronApp }, use) => {
