@@ -1,7 +1,9 @@
 name: Nightly Beta
 
-# Publishes a beta (prerelease) build of the develop branch every night.
-# Manual runs can pick another ref or an explicit version.
+# Builds a beta (prerelease) of the develop branch every night. It publishes
+# only when develop has new commits since the last published beta (the
+# `nightly-beta-latest` marker tag); a quiet night still builds and tests but
+# publishes nothing. Manual runs can pick another ref or an explicit version.
 #
 # GitHub only runs `schedule` workflows from the default branch, so this file
 # must live on the default branch. The job checks out `develop` explicitly.
@@ -63,6 +65,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+    outputs:
+      # Every matrix leg computes the same value; the tag below records what was
+      # actually published so a quiet night can build without a new beta.
+      publish: ${{ steps.changes.outputs.publish }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +79,31 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || 'develop' }}
+
+      # A nightly with no new commit on develop still builds and runs the tests,
+      # but must not publish another beta: the version would only differ by
+      # run_number. The marker tag is moved by the `mark-published` job below
+      # only after every platform published successfully.
+      - name: Check for new commits since the last beta
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          REF="${{ inputs.ref || 'develop' }}"
+          if [ "$REF" != "develop" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Non-develop ref ($REF): always publish."
+            exit 0
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          LAST_SHA="$(git ls-remote --tags origin refs/tags/nightly-beta-latest | awk '{print $1}')"
+          if [ -n "$LAST_SHA" ] && [ "$LAST_SHA" = "$HEAD_SHA" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "No new commits since the last beta ($LAST_SHA) - building without publishing."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "New commits since ${LAST_SHA:-no marker} - will publish a beta."
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -134,28 +165,55 @@ jobs:
 
       - name: Build and Publish beta (Windows)
         if: matrix.os == 'windows-latest'
-        run: npx electron-builder --windows --publish always
+        run: npx electron-builder --windows --publish "$PUBLISH"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_PRE_RELEASE: 'true'
+          PUBLISH: ${{ steps.changes.outputs.publish == 'true' && 'always' || 'never' }}
 
       - name: Build and Publish beta (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: npx electron-builder --linux --publish always
+        run: npx electron-builder --linux --publish "$PUBLISH"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_PRE_RELEASE: 'true'
+          PUBLISH: ${{ steps.changes.outputs.publish == 'true' && 'always' || 'never' }}
 
       - name: Build and Publish beta (Linux ARM64)
         if: matrix.os == 'ubuntu-24.04-arm'
-        run: npx electron-builder --linux --arm64 --publish always
+        run: npx electron-builder --linux --arm64 --publish "$PUBLISH"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_PRE_RELEASE: 'true'
+          PUBLISH: ${{ steps.changes.outputs.publish == 'true' && 'always' || 'never' }}
 
       - name: Build and Publish beta (macOS)
         if: matrix.os == 'macos-latest'
-        run: npx electron-builder --mac --publish always
+        run: npx electron-builder --mac --publish "$PUBLISH"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_PRE_RELEASE: 'true'
+          PUBLISH: ${{ steps.changes.outputs.publish == 'true' && 'always' || 'never' }}
+
+  mark-published:
+    # Move the marker only after every platform published successfully: a
+    # partial nightly must be retried tomorrow, not considered done.
+    needs: release
+    if: ${{ needs.release.result == 'success' && needs.release.outputs.publish == 'true' && (inputs.ref == '' || inputs.ref == 'develop') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'develop' }}
+          fetch-depth: 1
+
+      - name: Move the nightly-beta-latest marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          git tag -f nightly-beta-latest HEAD
+          git push -f origin refs/tags/nightly-beta-latest
+          echo "nightly-beta-latest -> $(git rev-parse HEAD)"
