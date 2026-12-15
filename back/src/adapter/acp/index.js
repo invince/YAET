@@ -8,16 +8,13 @@ const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { createSshPool } = require('../../runtime/session/sshPool');
 const { PolicyStore, policyContextFor } = require('../../runtime/policy/policyConfig');
 
+const { installHostSurvivalGuards } = require('../../runtime/platform/hostGuards');
+
 const log = new Logger('acp-server');
 
 // #339: same host-survival floor as the MCP entry - a plugin runtime
 // rejection is logged and the server keeps serving tools/call.
-process.on('unhandledRejection', (reason) => {
-  log.error(`unhandledRejection (kept serving): ${(reason && reason.message) || reason}`);
-});
-process.on('uncaughtException', (err) => {
-  log.error(`uncaughtException (kept serving): ${err && err.message}`);
-});
+installHostSurvivalGuards(log);
 
 async function main() {
   const getMasterKey = async () => resolveMasterKey();

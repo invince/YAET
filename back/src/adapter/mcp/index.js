@@ -6,19 +6,13 @@ const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { Logger } = require('../../runtime/platform/logger');
 const { bootstrapPlugins } = require('../../host/plugins/loader');
 
+const { installHostSurvivalGuards } = require('../../runtime/platform/hostGuards');
+
 const log = new Logger('mcp-server');
 
 // #339: a plugin runtime failure must become a tool error, never a dead
-// server. Session/event paths are hardened at their sources (sessionAttach,
-// pluginRuntime host dispatch), but a fire-and-forget promise from plugin
-// infrastructure can still reject with nobody awaiting it - record it and
-// keep serving instead of letting Node terminate the stdio process.
-process.on('unhandledRejection', (reason) => {
-  log.error(`unhandledRejection (kept serving): ${(reason && reason.message) || reason}`);
-});
-process.on('uncaughtException', (err) => {
-  log.error(`uncaughtException (kept serving): ${err && err.message}`);
-});
+// server; see runtime/platform/hostGuards.js (and its spec).
+installHostSurvivalGuards(log);
 
 function getMasterKey() {
   return resolveMasterKey();
