@@ -6,8 +6,8 @@ We provide security updates for the latest stable release.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 7.3.x   | :white_check_mark: |
-| < 7.3   | :x:                |
+| 8.2.x   | :white_check_mark: |
+| < 8.2   | :x:                |
 
 ## Reporting a Vulnerability
 

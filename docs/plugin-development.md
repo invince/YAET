@@ -40,8 +40,8 @@ Electron app starts
   │       └─ merges plugin IPC channels into whitelist (fail-closed: core only)
   │
   ├─ initHandlerBeforeSettingLoad()       ← core IPC handlers
-  └─ PluginManager.loadAll(context)       ← plugin backends register their IPC handlers
-      └─ context.projectRequire available for external plugin npm deps
+  └─ PluginManager.loadAll(context)       ← prepares only: registers lazy connector proxies + forwarding IPC placeholders, forks nothing (#317)
+      └─ first real need (IPC message, connector method call, or first HTTP request under a manifest `expressPrefix`) forks the child; context.projectRequire available for external plugin npm deps
 ```
 
 ### Runtime Flow
@@ -88,9 +88,9 @@ electronMain.js
   │   │
   │   ├─ initHandlerBeforeSettingLoad()   ← core handlers (non-plugin)
   │   │
-  │   └─ pluginManager.loadAll(context)
-  │       └─ for each enabled plugin:
-  │           └─ PluginRuntimeHost.start()
+  │   └─ pluginManager.loadAll(context)        ← forks nothing: lazy connector proxy + IPC placeholders per enabled plugin (#317)
+  │       └─ first real need for a plugin (IPC message / createConnector() method call / first HTTP request under its `expressPrefix`, #320):
+  │           └─ PluginRuntimeHost.start()      ← single-flight: concurrent first needs share one fork
   │               └─ child_process.fork(... --permission ...)
   │                   └─ in the child:
   │                       ├─ require(<plugin dir>/backend/index.js)   ← Node.js dynamic require
@@ -108,6 +108,7 @@ electronMain.js
 - A channel is refused unless the manifest declares it (`PLUGIN_CHANNEL_DENIED`) or the app process already has a listener for it (`PLUGIN_CHANNEL_TAKEN`) — one plugin cannot receive another plugin's traffic.
 - If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws in the child and that plugin is skipped (other plugins continue loading); the child is SIGKILLed and the reason is logged.
 - A child that has not reported `ready` within 10 s fails with `PLUGIN_RUNTIME_TIMEOUT` and is SIGKILLed (`host.js`); if it dies later, every in-flight call rejects with `PLUGIN_RUNTIME_EXITED` and its terminals/sessions are released.
+- A backend that stays **completely idle** — no session, no in-flight IPC/session/terminal/express/connector request, no renderer subscription beyond the lazy placeholder — for `general.pluginIdleReapSeconds` (default 300 s, `0` or negative disables) is stopped through the same `stop()` path (shutdown → 2 s grace → SIGKILL) and forked again on the next need (#319). The lazy placeholders stay installed and the connector type is re-armed behind a lazy proxy, so the same channel wakes the plugin; **nothing is replayed** — old sessions are unregistered first. Do not keep authoritative state only in backend memory across idle periods: after a reap the new child starts from registration-time inputs. Measured before/after numbers: [`plugin-startup-baseline.md`](plugin-startup-baseline.md).
 
 **What each context key actually is in the child** (measured against `pluginRuntime/child.js`, `host.js`, `sandbox.js`):
 
@@ -132,7 +133,8 @@ Context key order matches `PluginManager._externalPluginContext()`; there is no 
 PluginManager.loadAll(context)
   │
   ├─ plugins/ssh-terminal (bundled)
-  │   └─ PluginRuntimeHost.start()  → child_process.fork(--permission …)
+  │   └─ loadAll registers a lazy connector proxy + IPC placeholders (no fork, #317)
+  │       └─ first need → PluginRuntimeHost.start()  → child_process.fork(--permission …)
   │       ├─ require('<repo>/plugins/ssh-terminal/backend/index.js')  (in the child)
   │       └─ createRoutes({ ipcMain: <shim>, logger, projectRequire, … })
   │           └─ ipcMain.on('session.open.terminal.ssh', handler)
@@ -433,6 +435,7 @@ Both runtime (`dependencies`) and build-time (`devDependencies`) packages are in
 | `ipc.on` | No | IPC channels the plugin sends (main → renderer) |
 | `secretTypes` | No | Which secret types this plugin supports |
 | `supportedAuthTypes` | No | `N/A`, `login`, `secret` |
+| `expressPrefix` | No | Optional `/api/...` subtree (no params/wildcards, unique across plugins) whose **first HTTP request starts the lazy backend** (#320); without it, HTTP-only entry points must be woken by an IPC/connector need first |
 
 ### Step 2: Write the Backend
 
