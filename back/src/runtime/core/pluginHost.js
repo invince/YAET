@@ -995,6 +995,10 @@ class PluginManager {
       // #311: ssh verifies host keys against the store main owns; the child only
       // gets a capability proxy, never the file.
       knownHosts: () => context.knownHostsService,
+      // #339-B: proxied connections are opened by main's ProxyService; the
+      // child only ever receives a local forwarding endpoint to dial.
+      proxyTunnel: () => context.proxyTunnel,
+      proxyService: () => context.proxyService,
       // #317: the host must know which channels this plugin already owns via
       // the lazy placeholders, so the child's own registration is absorbed
       // rather than double-registered or refused as taken.

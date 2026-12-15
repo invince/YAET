@@ -16,7 +16,7 @@ const path = require('node:path');
 
 const { PluginRuntimeHost } = require('./pluginRuntime/host');
 const { createForkTransport } = require('./pluginRuntime/transport');
-const { planSandbox, probe } = require('./pluginRuntime/sandbox');
+const { planSandbox, probe, supportsAllowNet } = require('./pluginRuntime/sandbox');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
 
@@ -233,6 +233,24 @@ test('lets the plugin write its own temp directory but not the config directory'
   });
   assert.equal(denied.ok, false);
   assert.equal(denied.code, 'ERR_ACCESS_DENIED');
+});
+
+test('plans --allow-net exactly when the runtime supports it (Node 26 gates the network behind it)', async (t) => {
+  const plan = planSandbox({
+    pluginId: 'net-flag-fixture',
+    pluginDir: path.join(PROJECT_ROOT, 'plugins', 'ssh-terminal'),
+    projectRoot: PROJECT_ROOT,
+  });
+  t.after(() => fs.rmSync(path.join(os.tmpdir(), 'yaet-plugins', 'net-flag-fixture'), { recursive: true, force: true }));
+  // Node 22: no --allow-net option at all (and net is not gated).
+  // Node 26: net is gated, so the flag must be there.
+  assert.equal(
+    plan.execArgv.includes('--allow-net'),
+    supportsAllowNet(),
+    `execArgv=${plan.execArgv.join(' ')}`,
+  );
+  // Whatever the runtime, the sandbox must not take the network away from a
+  // plugin: `still allows network access` below fails on Node 26 without this.
 });
 
 test('still allows network access', async (t) => {

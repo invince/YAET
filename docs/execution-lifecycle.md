@@ -331,10 +331,5 @@ stdio subprocess and asserts both the JSON-RPC response and the audit lines.
 
 ## 9. Known gaps (tracked)
 
-- **#279** — UI to review and revoke the persistent grants written to
-  `~/.yaet/policy.grants.json`.
-- **#312** — no performance baseline or gate for the child-process runtime
-  (terminal throughput, VNC frame latency, reconnect after a crash). The
-  isolation work is done; the cost of it is not measured yet.
 - Plugin channels audit as verb `unknown` unless they are listed in
   `ENTRY_VERBS`, so an effect-aware decision is unavailable for them (see §1).

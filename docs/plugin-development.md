@@ -40,8 +40,8 @@ Electron app starts
   │       └─ merges plugin IPC channels into whitelist (fail-closed: core only)
   │
   ├─ initHandlerBeforeSettingLoad()       ← core IPC handlers
-  └─ PluginManager.loadAll(context)       ← plugin backends register their IPC handlers
-      └─ context.projectRequire available for external plugin npm deps
+  └─ PluginManager.loadAll(context)       ← prepares only: registers lazy connector proxies + forwarding IPC placeholders, forks nothing (#317)
+      └─ first real need (IPC message, connector method call, or first HTTP request under a manifest `expressPrefix`) forks the child; context.projectRequire available for external plugin npm deps
 ```
 
 ### Runtime Flow
@@ -88,9 +88,9 @@ electronMain.js
   │   │
   │   ├─ initHandlerBeforeSettingLoad()   ← core handlers (non-plugin)
   │   │
-  │   └─ pluginManager.loadAll(context)
-  │       └─ for each enabled plugin:
-  │           └─ PluginRuntimeHost.start()
+  │   └─ pluginManager.loadAll(context)        ← forks nothing: lazy connector proxy + IPC placeholders per enabled plugin (#317)
+  │       └─ first real need for a plugin (IPC message / createConnector() method call / first HTTP request under its `expressPrefix`, #320):
+  │           └─ PluginRuntimeHost.start()      ← single-flight: concurrent first needs share one fork
   │               └─ child_process.fork(... --permission ...)
   │                   └─ in the child:
   │                       ├─ require(<plugin dir>/backend/index.js)   ← Node.js dynamic require
@@ -108,6 +108,7 @@ electronMain.js
 - A channel is refused unless the manifest declares it (`PLUGIN_CHANNEL_DENIED`) or the app process already has a listener for it (`PLUGIN_CHANNEL_TAKEN`) — one plugin cannot receive another plugin's traffic.
 - If a plugin's `backend/index.js` has syntax errors or missing dependencies, `require()` throws in the child and that plugin is skipped (other plugins continue loading); the child is SIGKILLed and the reason is logged.
 - A child that has not reported `ready` within 10 s fails with `PLUGIN_RUNTIME_TIMEOUT` and is SIGKILLed (`host.js`); if it dies later, every in-flight call rejects with `PLUGIN_RUNTIME_EXITED` and its terminals/sessions are released.
+- A backend that stays **completely idle** — no session, no in-flight IPC/session/terminal/express/connector request, no renderer subscription beyond the lazy placeholder — for `general.pluginIdleReapSeconds` (default 300 s, `0` or negative disables) is stopped through the same `stop()` path (shutdown → 2 s grace → SIGKILL) and forked again on the next need (#319). The lazy placeholders stay installed and the connector type is re-armed behind a lazy proxy, so the same channel wakes the plugin; **nothing is replayed** — old sessions are unregistered first. Do not keep authoritative state only in backend memory across idle periods: after a reap the new child starts from registration-time inputs. Measured before/after numbers: [`plugin-startup-baseline.md`](plugin-startup-baseline.md).
 
 **What each context key actually is in the child** (measured against `pluginRuntime/child.js`, `host.js`, `sandbox.js`):
 
@@ -124,7 +125,7 @@ electronMain.js
 | `runtimeAPI` | child-side (`createRuntimeAPI`), module-gated | `registerConnector`, `registerConfigResolver`, `createConnector` | reach the app-process object |
 | `knownHostsService` | proxy with a local snapshot (`knownHostsMatch.js`) | synchronous `verify()` against the snapshot; `add` / `list` / `filePath` over RPC | decide on an address you have not pinned yet — until the first snapshot lands `verify()` answers `UNKNOWN`, and the ssh connector treats that as fail-closed |
 | `expressApp` | child-side express app; routes are registered in the app process under the plugin's `/api/` prefix | `get` / `post` / … on the child app | serve HTTP itself, register an unprefixed route |
-| `proxyService`, `proxyTunnel` | **not implemented in the process runtime** — a `Proxy` that throws `CAPABILITY_NOT_IMPLEMENTED` on any access | — | anything. A plugin that needs a proxy cannot work in the child yet; say so rather than shipping a stub that looks alive |
+| `proxyService`, `proxyTunnel` | capability RPC to the host (#339-B) | `proxyTunnel(log)` / instance with `createProxyConnection(proxy, host, port, secretRepo)` returning a real socket in the child (main opens the tunnel via ProxyService and forwards it on a one-shot local endpoint); `proxyService.proxies` config list (snapshot refreshed at boot/between opens) | reach the host's ProxyService object, pass a live socket across the boundary, or resolve proxy credentials in the child — main resolves the proxy secret from its own manifest-filtered list; with no ProxyService injected the tunnel call rejects cleanly with `PLUGIN_CAPABILITY_NOT_IMPLEMENTED` |
 
 Context key order matches `PluginManager._externalPluginContext()`; there is no `appRoot` in the child.
 
@@ -132,7 +133,8 @@ Context key order matches `PluginManager._externalPluginContext()`; there is no 
 PluginManager.loadAll(context)
   │
   ├─ plugins/ssh-terminal (bundled)
-  │   └─ PluginRuntimeHost.start()  → child_process.fork(--permission …)
+  │   └─ loadAll registers a lazy connector proxy + IPC placeholders (no fork, #317)
+  │       └─ first need → PluginRuntimeHost.start()  → child_process.fork(--permission …)
   │       ├─ require('<repo>/plugins/ssh-terminal/backend/index.js')  (in the child)
   │       └─ createRoutes({ ipcMain: <shim>, logger, projectRequire, … })
   │           └─ ipcMain.on('session.open.terminal.ssh', handler)
@@ -263,8 +265,9 @@ bounded (#306 D1 + D2)**: every plugin backend, bundled included, runs in its
 own child process under Node's `--permission` model, so it can read only its own
 directory, the project's `node_modules`, the runtime and its own temp dir, write
 only that temp dir, and cannot spawn processes. It still runs as the same OS user
-as the app. It is **not** a full sandbox: Node's permission model does not cover
-the network, so a plugin can still send out whatever it is allowed to read —
+as the app. It is **not** a full sandbox: the network stays open on purpose
+(`--allow-net`, plugins are network clients), so a plugin can still send out
+whatever it is allowed to read —
 which for a remote-desktop plugin includes live session data. When the permission
 model is not in effect (for example a Node build without the flags), the plugin is
 reported as `sandboxed: false` in `getPluginList()` and the main process writes an
@@ -433,6 +436,7 @@ Both runtime (`dependencies`) and build-time (`devDependencies`) packages are in
 | `ipc.on` | No | IPC channels the plugin sends (main → renderer) |
 | `secretTypes` | No | Which secret types this plugin supports |
 | `supportedAuthTypes` | No | `N/A`, `login`, `secret` |
+| `expressPrefix` | No | Optional `/api/...` subtree (no params/wildcards, unique across plugins) whose **first HTTP request starts the lazy backend** (#320); without it, HTTP-only entry points must be woken by an IPC/connector need first |
 
 ### Step 2: Write the Backend
 
@@ -554,8 +558,8 @@ module.exports = { id: ID, profileTypes: PROFILE_TYPES, createConnector, createR
 | `terminalMap` | child-local map + resizer, mirrored into main as a proxy | Shared terminal session map (for resize/input routing) |
 | `sessionRegistry` | child-local proxy; `register()` installs a proxy session in main | Session tracking for AI tools |
 | `runtimeAPI` | child-local registry, gated by the manifest's `profileType` | `registerConnector()` / `registerConfigResolver()` only for the manifest's declared `profileType` |
-| `proxyService` | **not implemented in the child** — throws `CAPABILITY_NOT_IMPLEMENTED` | Proxy **repository** getter (config entries) |
-| `proxyTunnel` | **not implemented in the child** — throws `CAPABILITY_NOT_IMPLEMENTED` | Tunnelling service (SOCKS/HTTP CONNECT) |
+| `proxyService` | child-side object with a `proxies` list fetched from the host at boot and refreshed in the background between opens (#339-B) | Proxy **repository** (config entries) |
+| `proxyTunnel` | `(log) => service` factory (also usable as an instance) whose `createProxyConnection(proxy, host, port, secretRepo)` returns a real socket in the child; main opens the tunnel and forwards it locally (#339-B). No ProxyService in the host ⇒ rejects `PLUGIN_CAPABILITY_NOT_IMPLEMENTED` | Tunnelling service (SOCKS/HTTP CONNECT) |
 | `knownHostsService` | proxy with a local snapshot: sync `verify()`, RPC `add`/`list`/`filePath` | Pinned host-key store |
 | `secretService` | `() => {secrets, findSecretById, findSecretByName}` — snapshot filtered by the manifest's declared `secretTypes` (**empty if you declare none**) | Secrets |
 | `expressApp` | child-local `express()` app; routes must live under `/api/` | Backend REST API (for file explorers) |
@@ -1046,10 +1050,11 @@ plugins/ssh-terminal/backend/index.js:166:  ipcMain.handle('session.metrics.ssh'
 plugins/vnc-remote-desktop/backend/index.js:35:  ipcMain.handle('session.open.rd.vnc', …
 ```
 
-If your plugin truly needs something the child does not have (a proxy, the app's
+If your plugin truly needs something the child does not have (the app's
 own windows, a path outside the read list), that is a capability the runtime
-does not offer yet — see `proxyService` / `proxyTunnel` in the table. File it
-rather than reaching around the boundary.
+does not offer yet. File it rather than reaching around the boundary.
+(Proxies are covered: `proxyService` / `proxyTunnel` ride capability RPCs —
+see the table above.)
 
 ---
 
@@ -1066,7 +1071,7 @@ rather than reaching around the boundary.
       — note this is a **declaration, not a boundary**: the backend runs in its
       own child process under Node's `--permission`, which can only read its own
       directory, `node_modules`, the runtime and its tmp dir, and cannot spawn
-      processes (it can still use the network)
+      processes (the network stays open on purpose: `--allow-net`)
 - [ ] `manifest.json` with correct `id`, `category`, `profileType`
 - [ ] Directory name matches `manifest.id`
 - [ ] `backend/index.js` exports `id`, `profileTypes`, `createConnector(ctx)` (or `createDesktop(ctx)`) and `createRoutes(ctx)` (`register` is only the legacy alias)

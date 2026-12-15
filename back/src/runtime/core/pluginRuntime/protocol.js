@@ -53,6 +53,18 @@
  *     {t:'connector.create', callId, type, config}
  *     {t:'connector.call', callId, handleId, method, args}
  *
+ * #337: error envelopes carry `details` (and `cause` when present) so a
+ * connector failure such as HOST_KEY_UNKNOWN keeps the host/port/fingerprint
+ * payload it was thrown with. An `Error`'s custom fields are not enumerable
+ * own properties, so they are serialized explicitly here instead of relying
+ * on structured clone. `details`/`cause` are encoded recursively like every
+ * other value (a `cause` that is itself an Error becomes a nested __err).
+ *
+ * #338: connector session events (append-only):
+ *
+ *   child -> main
+ *     {t:'connector.event', handleId, name, payload:{data,error,code,...}}
+ *
  * #306 D2 added the permission-model status report (append-only). The new
  * message is:
  *
@@ -72,14 +84,15 @@ function encode(value) {
     return { __buf: value.toString('base64') };
   }
   if (value instanceof Error) {
-    return {
-      __err: {
-        name: value.name,
-        message: value.message,
-        code: value.code,
-        stack: value.stack,
-      },
+    const err = {
+      name: value.name,
+      message: value.message,
+      code: value.code,
+      stack: value.stack,
     };
+    if (value.details !== undefined) err.details = encode(value.details);
+    if (value.cause !== undefined) err.cause = encode(value.cause);
+    return { __err: err };
   }
   if (Array.isArray(value)) {
     return value.map(encode);
@@ -107,6 +120,8 @@ function decode(value) {
       if (value.__err.name) err.name = value.__err.name;
       if (value.__err.code !== undefined) err.code = value.__err.code;
       if (value.__err.stack) err.stack = value.__err.stack;
+      if (value.__err.details !== undefined) err.details = decode(value.__err.details);
+      if (value.__err.cause !== undefined) err.cause = decode(value.__err.cause);
       return err;
     }
     const out = {};
@@ -118,4 +133,35 @@ function decode(value) {
   return value;
 }
 
-module.exports = { VERSION, encode, decode };
+/**
+ * Plain-object error envelope for the `{code, message}` call sites. Built
+ * explicitly (never spread from an Error: `message`/`code`/`details` are not
+ * enumerable): code falls back to `fallbackCode`, `details` and `cause` are
+ * carried through untouched when the thrown error has them (#337).
+ */
+function serializeError(err, fallbackCode) {
+  const out = {
+    code: (err && err.code) || fallbackCode || 'PLUGIN_CALL_FAILED',
+    message: (err && err.message) || String(err),
+  };
+  if (err && err.details !== undefined) out.details = err.details;
+  if (err && err.cause !== undefined) out.cause = err.cause;
+  return out;
+}
+
+/**
+ * Inverse of serializeError on the receiving side. An already-decoded Error
+ * (from a __err marker) is returned as-is - protocol.decode re-attached its
+ * details/cause. A plain envelope becomes an Error with code/details/cause
+ * copied over verbatim (no deep-copy special-casing).
+ */
+function rebuildError(value, fallbackMessage, fallbackCode) {
+  if (value instanceof Error) return value;
+  const err = new Error((value && value.message) || fallbackMessage);
+  err.code = (value && value.code) || fallbackCode;
+  if (value && value.details !== undefined) err.details = value.details;
+  if (value && value.cause !== undefined) err.cause = value.cause;
+  return err;
+}
+
+module.exports = { VERSION, encode, decode, serializeError, rebuildError };

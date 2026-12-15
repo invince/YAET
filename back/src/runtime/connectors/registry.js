@@ -61,10 +61,50 @@ function listConnectors() {
  * factory (registered by the plugin's `ConnectorBridge`) builds the session and
  * every call is forwarded to it.
  */
+const { EventEmitter } = require('events');
+
+const LAZY_EMITTER_METHODS = new Set([
+  'on', 'once', 'off', 'addListener', 'removeListener', 'removeAllListeners',
+  'prependListener', 'prependOnceListener', 'emit',
+  'listenerCount', 'listeners', 'rawListeners', 'eventNames',
+  'setMaxListeners', 'getMaxListeners',
+]);
+
+const SESSION_EVENT_NAMES = ['output', 'disconnect', 'error', 'shellClose'];
+
 function createLazySession({ type, kind, starter, log, config }) {
-  const target = { _type: type, _lazy: true };
+  const emitter = new EventEmitter();
+  const target = { _type: type, _lazy: true, _emitter: emitter };
   let session = null;
   let inflight = null;
+
+  // #338: subscriptions made on this cold proxy (before the child exists)
+  // must survive the swap to the real session. Forward the real session's
+  // events onto the local emitter; `error` with no local listener is dropped
+  // instead of thrown (EventEmitter special case) so a session event can
+  // never take the host down (#339).
+  function forwardEvents(real) {
+    if (!real || typeof real.on !== 'function') return;
+    // A remote connector's `on` used to be undefined; it is an emitter now,
+    // and an in-process session may be a genuine EventEmitter. Either way a
+    // synchronous `.on` here is the subscription, not an RPC.
+    for (const name of SESSION_EVENT_NAMES) {
+      try {
+        const ret = real.on(name, (payload) => {
+          try {
+            if (name === 'error' && emitter.listenerCount('error') === 0) return;
+            emitter.emit(name, payload);
+          } catch (_) {
+            // A throwing local subscriber must not propagate into the real
+            // session's emitter (and from there into whoever emitted).
+          }
+        });
+        if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+      } catch (_) {
+        // Real session refuses event subscription; method RPCs still work.
+      }
+    }
+  }
 
   const ensure = () => {
     if (session) return Promise.resolve(session);
@@ -81,6 +121,7 @@ function createLazySession({ type, kind, starter, log, config }) {
             );
           }
           session = factory(log, config);
+          forwardEvents(session);
           return session;
         })
         .catch((err) => {
@@ -94,10 +135,14 @@ function createLazySession({ type, kind, starter, log, config }) {
   return new Proxy(target, {
     get(obj, prop) {
       if (prop === 'then' || typeof prop === 'symbol') return undefined;
-      if (prop === '_type' || prop === '_lazy') return obj[prop];
-      // Connector RPC cannot transport event listener callbacks. Event-capable
-      // terminal sessions use RemoteSession instead.
-      if (['on', 'once', 'off', 'addListener', 'removeListener'].includes(prop)) return undefined;
+      if (prop === '_type' || prop === '_lazy' || prop === '_emitter') return obj[prop];
+      // #338: serve the EventEmitter interface locally. Subscriptions made
+      // while cold are replayed onto the real session by forwardEvents();
+      // the methods themselves never become RPCs to the child.
+      if (LAZY_EMITTER_METHODS.has(prop)) {
+        return (...args) => emitter[prop](...args);
+      }
+      if (prop === 'stream') return session ? session.stream : null;
       if (prop === 'isAlive') return () => {
         if (!session) return false;
         if (typeof session.isAlive === 'function') return session.isAlive();

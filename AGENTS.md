@@ -173,5 +173,4 @@ applied to human routes by design.
 - `docs/plugin-development.md` — writing a connector plugin
 - `docs/headless-cli.md` — CLI/scripting surface and its guarantees
 - `CHANGELOG.md` — what changed and why, per release
-- Open work with design context: issues #279 (policy UI), #312 (child-process
-  performance baseline), #313 (plugin author docs / migration)
+- `docs/plugin-runtime-performance.md` — child-process runtime perf baseline/gate

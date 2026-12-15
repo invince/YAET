@@ -7,8 +7,15 @@
  * `child_process` is denied by the permission model.
  *
  * This narrows the file and process-creation surface. It is **not** a sandbox:
- * Node's permission model does not cover network access (`net`, `http`, …),
- * so a plugin can still open sockets.
+ * network access is opened explicitly (`--allow-net`) because plugins are
+ * network clients by nature (ssh, telnet, docker, remote desktop).
+ *
+ * `--allow-net` is required from Node 26 on: the permission model there gates
+ * `net.connect`/`server.listen` behind it, so a child started with only the fs
+ * flags fails every connection with `ERR_ACCESS_DENIED … Use --allow-net`
+ * (measured: 22.23.1 still allows net and *rejects* the flag as a bad option,
+ * 26.12.1 denies net without it). So the flag is planned only when the runtime
+ * accepts it - see `supportsAllowNet()`.
  *
  * The child performs its own check at bootstrap and reports the result; when
  * the flags are missing or ignored it reports `sandboxed: false` and the host
@@ -16,6 +23,7 @@
  */
 
 const fs = require('fs');
+const { spawnSync } = require('child_process');
 const os = require('os');
 const path = require('path');
 
@@ -63,6 +71,24 @@ function asarParentDirs(paths) {
   return out;
 }
 
+let allowNetCache = null;
+
+/**
+ * Whether `process.execPath` accepts `--allow-net` (Node >= 26; 22.x answers
+ * `bad option` and exits 9, and does not gate the network at all). Cached: the
+ * answer depends on the interpreter, not on the plugin.
+ */
+function supportsAllowNet() {
+  if (allowNetCache !== null) return allowNetCache;
+  try {
+    const r = spawnSync(process.execPath, ['--permission', '--allow-net', '-e', ''], { timeout: 10000 });
+    allowNetCache = r.status === 0;
+  } catch {
+    allowNetCache = false;
+  }
+  return allowNetCache;
+}
+
 /**
  * Compute the execArgv for a plugin child process and prepare its temp dir.
  *
@@ -85,6 +111,7 @@ function planSandbox({
   const projectModules = path.join(path.resolve(projectRoot), 'node_modules');
   const execArgv = [
     '--permission',
+    ...(supportsAllowNet() ? ['--allow-net'] : []),
     `--allow-fs-read=${path.resolve(pluginDir)}`,
     `--allow-fs-read=${projectModules}`,
     `--allow-fs-read=${__dirname}`,
@@ -166,4 +193,4 @@ function probe(execArgv = []) {
   };
 }
 
-module.exports = { planSandbox, probe };
+module.exports = { planSandbox, probe, supportsAllowNet };

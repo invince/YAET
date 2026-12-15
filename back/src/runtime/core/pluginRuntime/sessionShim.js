@@ -10,6 +10,8 @@
  * approval manager does — approvals must be decided in the main process.
  */
 
+const { serializeError } = require('./protocol');
+
 const SESSION_EVENTS = ['output', 'disconnect', 'error', 'shellClose'];
 
 function eventPayload(name, value) {
@@ -25,6 +27,12 @@ function eventPayload(name, value) {
       out.error = value.error instanceof Error ? value.error.message : value.error;
     }
     if (value.code !== undefined) out.code = value.code;
+    // #338: shellClose/disconnect consumers (sessionAttach) read the exit
+    // status off the event - dropping these made every remote shell exit
+    // look like exitCode null.
+    if (value.exitCode !== undefined) out.exitCode = value.exitCode;
+    if (value.signal !== undefined) out.signal = value.signal;
+    if (value.hadError !== undefined) out.hadError = value.hadError;
     return out;
   }
   if (typeof value === 'string' && name === 'error') out.error = value;
@@ -143,10 +151,9 @@ function createSessionRegistry({ send, manifest } = {}) {
           id,
           callId,
           ok: false,
-          error: {
-            code: 'SESSION_CALL_FAILED',
-            message: (err && err.message) || String(err),
-          },
+          // #337: keep the thrown code/details instead of flattening every
+          // failure into SESSION_CALL_FAILED with only a message.
+          error: serializeError(err, 'SESSION_CALL_FAILED'),
         });
       }
     },
@@ -225,9 +232,26 @@ function createConnectorHost({ send, log, factories } = {}) {
   const table = factories instanceof Map ? factories : new Map();
   let nextHandle = 0;
 
-  const fail = (callId, code, message) => send({
-    t: 'connector.call.result', callId, ok: false, error: { code, message },
+  const fail = (callId, code, message, err) => send({
+    t: 'connector.call.result',
+    callId,
+    ok: false,
+    // #337: a factory that throws a coded error keeps its code/details.
+    error: err ? serializeError(err, code) : { code, message },
   });
+
+  // #338: a connector session is an EventEmitter in this process (PTY output,
+  // shellClose, ...). Mirror its events to main as `connector.event` so the
+  // main-side proxy can re-emit them - without this, `session_attach` has no
+  // output stream to read and the session looks permanently silent.
+  function attachEvents(handleId, session) {
+    if (!session || typeof session.on !== 'function') return;
+    for (const name of SESSION_EVENTS) {
+      session.on(name, (value) => {
+        send({ t: 'connector.event', handleId, name, payload: eventPayload(name, value) });
+      });
+    }
+  }
 
   return {
     handleCreate(msg = {}) {
@@ -241,9 +265,10 @@ function createConnectorHost({ send, log, factories } = {}) {
         const session = factory(log, msg.config);
         const handleId = String(nextHandle++);
         sessions.set(handleId, session);
+        attachEvents(handleId, session);
         send({ t: 'connector.created', callId, handleId });
       } catch (err) {
-        fail(callId, 'CONNECTOR_CREATE_FAILED', (err && err.message) || String(err));
+        fail(callId, 'CONNECTOR_CREATE_FAILED', (err && err.message) || String(err), err);
       }
     },
 
@@ -267,7 +292,9 @@ function createConnectorHost({ send, log, factories } = {}) {
           t: 'connector.call.result',
           callId,
           ok: false,
-          error: { code: (err && err.code) || 'CONNECTOR_CALL_FAILED', message: (err && err.message) || String(err) },
+          // #337: code/message alone dropped `err.details` for every
+          // connector failure (host-key errors above all).
+          error: serializeError(err, 'CONNECTOR_CALL_FAILED'),
         });
       }
     },

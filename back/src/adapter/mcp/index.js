@@ -6,7 +6,13 @@ const { resolveMasterKey } = require('../../runtime/credentials/masterKey');
 const { Logger } = require('../../runtime/platform/logger');
 const { bootstrapPlugins } = require('../../host/plugins/loader');
 
+const { installHostSurvivalGuards } = require('../../runtime/platform/hostGuards');
+
 const log = new Logger('mcp-server');
+
+// #339: a plugin runtime failure must become a tool error, never a dead
+// server; see runtime/platform/hostGuards.js (and its spec).
+installHostSurvivalGuards(log);
 
 function getMasterKey() {
   return resolveMasterKey();

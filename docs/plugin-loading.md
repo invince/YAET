@@ -100,7 +100,7 @@ electronMain.js → app.on('ready')
       └─ For each enabled plugin:
           register lazy connector proxy for manifest.profileType
           install forwarding IPC placeholders for declared channels
-          └─ first real need (IPC message / createConnector() method call):
+          └─ first real need (IPC message / createConnector() method call / first HTTP request under the plugin's `expressPrefix`, #320):
               PluginRuntimeHost.start() → child_process.fork(... --permission ...)
               └─ in the child:
                   require(backend/index.js) → createRoutes(context)   (`register` is the legacy alias)
@@ -108,6 +108,22 @@ electronMain.js → app.on('ready')
                     (undeclared channels are refused in the app process)
               (concurrent first needs share one start promise — single-flight)
 ```
+
+#### Idle reaping (#319)
+
+A started backend that has been completely idle for `general.pluginIdleReapSeconds`
+(default **300 s**; `0` or a negative value disables) is stopped through the ordinary
+`stop()` path — shutdown → 2 s grace → `SIGKILL` — and forked again on the next need.
+"Completely idle" is judged at the moment the timer fires: no session registered for
+the plugin, no in-flight IPC/session/terminal/express/connector request, and no
+renderer listener beyond the lazy placeholder. A request that arrives while the reap
+is running waits for it and then starts a fresh child (single-flight, as above) instead
+of hanging on the dying one. The forwarding placeholders remain installed during a
+reap (removing them would make the plugin unreachable), the connector type is re-armed
+behind a lazy proxy (`rearmLazyConnector`), and the old child's sessions are
+unregistered first — a restarted backend starts clean, with **no replay** of old
+session state. There is no in-process fallback after a reap. Before/after RSS/PSS
+numbers: [`plugin-startup-baseline.md`](plugin-startup-baseline.md).
 
 #### Frontend loading flow (Angular renderer)
 

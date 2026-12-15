@@ -16,9 +16,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const net = require('node:net');
+
 const registry = require('../connectors/registry');
 const { PluginManager } = require('./pluginHost');
 const { resetConnectorOwners } = require('./pluginRuntime/connectorBridge');
+const { ProxyService } = require('../services/proxyService');
 
 // ── fixtures ───────────────────────────────────────────────────────────
 function makeSandbox() {
@@ -106,6 +109,19 @@ class FakeExplorer {
   async listFiles(p) { return [{ name: p, type: 'file' }]; }
   async readFile(p) { return Buffer.from('bytes:' + p); }
   async boom() { throw Object.assign(new Error('nope'), { code: 'EXPLODED' }); }
+  async hostKeyBoom() {
+    throw Object.assign(new Error('Unknown SSH host key'), {
+      code: 'HOST_KEY_UNKNOWN',
+      details: { status: 'UNKNOWN', leg: 'target', host: '10.0.0.9', port: 2222, keyType: 'ssh-ed25519', sha256: 'SHA256:abc', md5: 'aa:bb' },
+      cause: Object.assign(new Error('handshake failed'), { code: 'ERR_HANDSHAKE' }),
+    });
+  }
+  async capabilityBoom() {
+    throw Object.assign(new Error('Plugin capability "proxyTunnel" is not available'), {
+      code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED',
+      details: { capability: 'proxyTunnel' },
+    });
+  }
   async configValue() { return this.config; }
 }
 
@@ -145,7 +161,7 @@ function makeManifest(id = 'connector-fixture', over = {}) {
   };
 }
 
-async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver = {}, processRuntime = true } = {}) {
+async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver = {}, processRuntime = true, contextOver = {} } = {}) {
   const sandbox = makeSandbox();
   const pluginManifest = makeManifest(id, manifestOver);
   writeExternalPlugin(sandbox, pluginManifest, backend);
@@ -169,6 +185,7 @@ async function boot({ id = 'connector-fixture', backend = BACKEND, manifestOver 
     secretService: () => ({ secrets: [] }),
     expressApp: () => ({}),
     settings: () => ({}),
+    ...contextOver,
   };
 
   const teardown = async () => {
@@ -250,6 +267,220 @@ test('propagates a child error with its code', async (t) => {
   await assert.rejects(
     () => session.boom(),
     (err) => err.message === 'nope' && err.code === 'EXPLODED',
+  );
+});
+
+test('propagates err.details and err.cause across the real child boundary (#337)', async (t) => {
+  const h = await boot();
+  t.after(() => h.teardown());
+  await waitFor(() => registry.hasConnector('S3_FILE_EXPLORER'));
+
+  const session = registry.createConnector('S3_FILE_EXPLORER', h.log, {});
+  await assert.rejects(
+    () => session.hostKeyBoom(),
+    (err) => {
+      assert.equal(err.message, 'Unknown SSH host key');
+      assert.equal(err.code, 'HOST_KEY_UNKNOWN');
+      assert.deepEqual(err.details, {
+        status: 'UNKNOWN', leg: 'target', host: '10.0.0.9', port: 2222,
+        keyType: 'ssh-ed25519', sha256: 'SHA256:abc', md5: 'aa:bb',
+      });
+      assert.ok(err.cause instanceof Error, 'cause must be rebuilt as an Error');
+      assert.equal(err.cause.message, 'handshake failed');
+      assert.equal(err.cause.code, 'ERR_HANDSHAKE');
+      return true;
+    },
+  );
+});
+
+test('propagates PLUGIN_CAPABILITY_NOT_IMPLEMENTED as a coded rejection, not a crash (#339)', async (t) => {
+  const h = await boot();
+  t.after(() => h.teardown());
+  await waitFor(() => registry.hasConnector('S3_FILE_EXPLORER'));
+
+  const session = registry.createConnector('S3_FILE_EXPLORER', h.log, {});
+  await assert.rejects(
+    () => session.capabilityBoom(),
+    (err) => err.code === 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED'
+      && err.details && err.details.capability === 'proxyTunnel',
+  );
+  // The host survived the coded error: a following call still works.
+  assert.deepEqual(await session.listFiles('/alive'), [{ name: '/alive', type: 'file' }]);
+});
+
+// ── #338: connector session events over the real child ──────────────────
+const TERMINAL_BACKEND = `${CHILD_PRELUDE}
+const { EventEmitter } = require('events');
+class FakeTerm extends EventEmitter {
+  constructor(log, config) { super(); this.log = log; this.config = config || null; this._connected = false; }
+  async connect() {
+    this._connected = true;
+    this.emit('output', { data: 'ready$ ' });
+  }
+  async write(text) {
+    if (!this._connected) return false;
+    const line = String(text).trim();
+    if (line === 'exit') {
+      this._connected = false;
+      this.emit('output', { data: 'bye\\r\\n' });
+      this.emit('shellClose', { exitCode: 7 });
+      return true;
+    }
+    this.emit('output', { data: 'echo:' + line + '\\r\\n' });
+    return true;
+  }
+  async close() {
+    if (this._connected) {
+      this._connected = false;
+      this.emit('shellClose', { exitCode: 0 });
+    }
+  }
+  isAlive() { return this._connected; }
+}
+module.exports = {
+  createRoutes(ctx) {
+    ctx.runtimeAPI.registerConnector('S3_FILE_EXPLORER', (log, config) => new FakeTerm(log, config));
+  },
+};
+`;
+
+function nextEvent(emitter, name, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for '${name}'`)), timeoutMs);
+    emitter.once(name, (payload) => {
+      clearTimeout(timer);
+      resolve(payload);
+    });
+  });
+}
+
+test('re-emits child session events (output/shellClose) on the remote connector (#338)', async (t) => {
+  const h = await boot({ id: 'connector-terminal', backend: TERMINAL_BACKEND });
+  t.after(() => h.teardown());
+  await waitFor(() => registry.hasConnector('S3_FILE_EXPLORER'));
+
+  const session = registry.createConnector('S3_FILE_EXPLORER', h.log, {});
+  assert.equal(typeof session.on, 'function', 'the remote connector must expose .on (#338)');
+
+  const firstOutput = nextEvent(session, 'output');
+  await session.connect({});
+  assert.deepEqual(await firstOutput, { data: 'ready$ ' });
+
+  const echo = nextEvent(session, 'output');
+  assert.equal(await session.write('hello\n'), true);
+  assert.deepEqual(await echo, { data: 'echo:hello' + String.fromCharCode(13, 10) });
+
+  const closed = nextEvent(session, 'shellClose');
+  assert.equal(await session.write('exit\n'), true);
+  // shellClose payload rides the fixed wire shape {exitCode, signal} via eventPayload
+  const payload = await closed;
+  assert.equal(payload.exitCode, 7);
+});
+
+// ── #339-B: proxyTunnel through a real ProxyService + CONNECT proxy ─────
+const TUNNEL_BACKEND = `${CHILD_PRELUDE}
+class TunnelExplorer {
+  constructor(log, config, proxyTunnel) { this.log = log; this.config = config || null; this._proxyTunnel = proxyTunnel; }
+  _svc() {
+    const injected = this._proxyTunnel;
+    return typeof injected === 'function' ? injected(this.log) : injected;
+  }
+  async tunnelEcho(proxy, host, port) {
+    const svc = this._svc();
+    const sock = await svc.createProxyConnection(proxy, host, port, () => ({ secrets: [] }));
+    try {
+      const received = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('echo timed out')), 5000);
+        sock.once('data', (chunk) => { clearTimeout(timer); resolve(String(chunk)); });
+        sock.once('error', (err) => { clearTimeout(timer); reject(err); });
+      });
+      sock.write('ping');
+      return await received;
+    } finally {
+      try { sock.end(); } catch {}
+    }
+  }
+}
+module.exports = {
+  createRoutes(ctx) {
+    const proxyTunnel = ctx.proxyTunnel;
+    ctx.runtimeAPI.registerConnector('S3_FILE_EXPLORER', (log, config) => new TunnelExplorer(log, config, proxyTunnel));
+  },
+};
+`;
+
+async function listen(server) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return server.address().port;
+}
+
+function startEchoServer() {
+  const server = net.createServer((sock) => sock.pipe(sock));
+  return listen(server).then((port) => ({ server, port }));
+}
+
+function startConnectProxy() {
+  const server = net.createServer((client) => {
+    let head = '';
+    const onData = (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes(String.fromCharCode(13, 10, 13, 10))) return;
+      client.removeListener('data', onData);
+      const match = head.match(/^CONNECT ([^:\s]+):(\d+) /);
+      if (!match) { client.destroy(); return; }
+      const upstream = net.connect(Number(match[2]), match[1], () => {
+        client.write('HTTP/1.1 200 Connection Established' + String.fromCharCode(13, 10, 13, 10));
+        client.pipe(upstream);
+        upstream.pipe(client);
+      });
+      upstream.on('error', () => client.destroy());
+      client.on('error', () => upstream.destroy());
+    };
+    client.on('data', onData);
+  });
+  return listen(server).then((port) => ({ server, port }));
+}
+
+test('opens a real proxy tunnel through main ProxyService to a child socket (#339-B)', async (t) => {
+  const echo = await startEchoServer();
+  const proxy = await startConnectProxy();
+  t.after(async () => {
+    echo.server.close();
+    proxy.server.close();
+  });
+
+  const h = await boot({
+    id: 'connector-tunnel',
+    backend: TUNNEL_BACKEND,
+    contextOver: {
+      // The composition-root shape: a (log) => ProxyService factory.
+      proxyTunnel: (log) => new ProxyService(log),
+    },
+  });
+  t.after(() => h.teardown());
+  await waitFor(() => registry.hasConnector('S3_FILE_EXPLORER'));
+
+  const session = registry.createConnector('S3_FILE_EXPLORER', h.log, {});
+  const echoed = await session.tunnelEcho(
+    { type: 'HTTP', host: '127.0.0.1', port: proxy.port },
+    '127.0.0.1',
+    echo.port,
+  );
+  assert.equal(echoed, 'ping');
+});
+
+test('fails a proxied connect with a clean PLUGIN_CAPABILITY_NOT_IMPLEMENTED when the host has no ProxyService (#339-B fallback)', async (t) => {
+  const h = await boot({ id: 'connector-tunnel-off', backend: TUNNEL_BACKEND });
+  t.after(() => h.teardown());
+  await waitFor(() => registry.hasConnector('S3_FILE_EXPLORER'));
+
+  const session = registry.createConnector('S3_FILE_EXPLORER', h.log, {});
+  await assert.rejects(
+    () => session.tunnelEcho({ type: 'HTTP', host: '127.0.0.1', port: 1 }, '127.0.0.1', 22),
+    (err) => err.code === 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED',
   );
 });
 

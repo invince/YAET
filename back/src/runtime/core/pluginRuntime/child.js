@@ -10,6 +10,7 @@
  * net, …) or becomes a `cap` request the main process decides on.
  */
 
+const net = require('net');
 const path = require('path');
 const Module = require('module');
 const { encode, decode } = require('./protocol');
@@ -56,6 +57,9 @@ function normalizeError(value) {
   if (value instanceof Error) return value;
   const err = new Error((value && value.message) || String(value || 'Plugin capability failed'));
   if (value && value.code !== undefined) err.code = value.code;
+  // #337: capability failures keep their structured payload on the way back.
+  if (value && value.details !== undefined) err.details = value.details;
+  if (value && value.cause !== undefined) err.cause = value.cause;
   return err;
 }
 
@@ -303,6 +307,85 @@ function createKnownHostsProxy() {
   };
 }
 
+/**
+ * #339-B: real `proxyTunnel` for the process runtime. The plugin contract is
+ * `(log) => ProxyService`-shaped (or a ready instance), and ssh/telnet call
+ * `createProxyConnection(proxy, host, port, secretRepo)` expecting a socket
+ * they can hand to ssh2 as `sock`. A socket cannot cross the boundary, so
+ * main opens the tunnel through its ProxyService and listens on a one-shot
+ * local forwarding endpoint; this side dials that endpoint and returns the
+ * real socket, transparent to the plugin. The `secretRepo` argument is a
+ * child-side function main cannot call - main resolves proxy credentials
+ * from its own secret list instead. When the host has no ProxyService the
+ * capability round-trip rejects with PLUGIN_CAPABILITY_NOT_IMPLEMENTED, a
+ * clean coded error the caller turns into a tool result.
+ */
+function createProxyTunnelCapability() {
+  const svc = {
+    async createProxyConnection(proxy, targetHost, targetPort) {
+      const tunnel = await capRequest('proxyTunnel', 'createProxyConnection', [proxy, targetHost, targetPort]);
+      if (!tunnel || !tunnel.port) {
+        throw Object.assign(
+          new Error('proxyTunnel is not available in this host'),
+          { code: CAPABILITY_NOT_IMPLEMENTED },
+        );
+      }
+      return new Promise((resolve, reject) => {
+        const sock = net.connect(tunnel.port, tunnel.host);
+        const onError = (err) => {
+          sock.removeListener('connect', onConnect);
+          reject(err);
+        };
+        const onConnect = () => {
+          sock.removeListener('error', onError);
+          resolve(sock);
+        };
+        sock.once('error', onError);
+        sock.once('connect', onConnect);
+      });
+    },
+  };
+  const factory = () => svc;
+  factory.createProxyConnection = svc.createProxyConnection;
+  return factory;
+}
+
+/**
+ * #339-B: `proxyService` in the host context is the proxy-config repo
+ * (`{proxies: [...]}`), which the ssh plugin reads synchronously to resolve
+ * a profile's proxyId. A capability round-trip cannot answer synchronously,
+ * so the stub is a plain object whose list is fetched at startup (awaited
+ * before routes run) and refreshed in the background between opens. With no
+ * repo in the host the list is simply empty and the open fails closed
+ * upstream (no proxy found) rather than throwing capability errors.
+ */
+function createProxyServiceStub() {
+  let proxies = [];
+  let inflight = null;
+  function refresh() {
+    if (inflight) return inflight;
+    inflight = capRequest('proxyService', 'proxies', [])
+      .then((res) => {
+        proxies = res && Array.isArray(res.proxies) ? res.proxies : [];
+        return proxies;
+      })
+      .catch(() => proxies)
+      .finally(() => { inflight = null; });
+    return inflight;
+  }
+  const stub = {};
+  Object.defineProperty(stub, 'proxies', {
+    enumerable: true,
+    get() {
+      if (!inflight && proxies.length === 0) refresh();
+      return proxies;
+    },
+    set(value) { proxies = Array.isArray(value) ? value : []; },
+  });
+  Object.defineProperty(stub, 'refresh', { enumerable: false, value: refresh });
+  return stub;
+}
+
 async function fetchCapSafe(cap) {
   try {
     return await capRequest(cap);
@@ -371,8 +454,8 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     platform,
     terminalMap,
     sessionRegistry,
-    proxyService: capabilityStub('proxyService'),
-    proxyTunnel: capabilityStub('proxyTunnel'),
+    proxyService: createProxyServiceStub(),
+    proxyTunnel: createProxyTunnelCapability(),
     knownHostsService: createKnownHostsProxy(),
     expressApp,
     settings: () => settings,
@@ -422,6 +505,11 @@ async function bootstrap(init) {
   const ctx = buildContext(init, {
     projectRequire, secrets, settings, platform, expressApp: express.app,
   });
+  // #339-B: populate the proxy-config list before routes run (open handlers
+  // read it synchronously). A host without a proxy repo answers [] fast.
+  if (ctx.proxyService && typeof ctx.proxyService.refresh === 'function') {
+    await ctx.proxyService.refresh().catch(() => {});
+  }
 
   const backendPath = path.resolve(init.pluginDir, init.manifest.backend || './backend/index.js');
   const backendModule = require(backendPath);
