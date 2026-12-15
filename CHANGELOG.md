@@ -9,6 +9,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [8.2.3] - 2026-12-10
+
+Patch release fixing three regressions the real-machine headless regression
+found in the out-of-process plugin runtime, plus one that only shows up on
+Node 26.
+
+### Fixed
+
+- **Plugin errors keep their `details` across the child boundary (#337).**
+  `connectorBridge` rebuilt plugin errors with `message` + `code` only, so the
+  payload on `HOST_KEY_UNKNOWN` (`host`, `port`, `fingerprint`, …) was lost:
+  `known_hosts probe/pin` printed `undefined` in headless and the GUI host-key
+  prompt had no fields. `protocol.serializeError`/`encode` now carry `details`
+  and `cause` recursively, and `rebuildError` restores them.
+- **`session_attach` works under the process runtime (#338).** The session the
+  registry hands out is a proxy, not an `EventEmitter`, so `watchSession`'s
+  `entry.session.on(...)` threw `not a function` and the whole
+  `session_attach / send / read / close` line was unusable. The remote
+  connector is now an `EventEmitter` view over child events
+  (`connector.event`), and `sessionAttach` also accepts a `subscribe()` seam.
+- **A plugin runtime failure no longer kills the MCP/ACP process (#339).**
+  `PLUGIN_CAPABILITY_NOT_IMPLEMENTED: proxyTunnel` escaped through an async
+  path and terminated the stdio server (exit 1). Every async callback and timer
+  in `sessionAttach` is guarded, and both headless entries install a
+  host-survival guard (`runtime/platform/hostGuards.js`) that logs an
+  `unhandledRejection`/`uncaughtException` and keeps serving.
+- **`proxyTunnel` is really wired for out-of-process plugins (#339-B).** The
+  child asks main, main opens the tunnel through its `ProxyService` and listens
+  on a one-shot loopback endpoint, the child dials it and gets a real socket
+  (the plugin contract is unchanged). Without a `ProxyService` the call rejects
+  with a clean `PLUGIN_CAPABILITY_NOT_IMPLEMENTED`.
+- **Plugin children keep their network on Node 26.** Node 26 gates
+  `net.connect`/`server.listen` behind `--allow-net` under `--permission`
+  (Node 22.23.1 does not gate net and rejects the flag as a bad option), so a
+  sandboxed child could not open any socket there. `sandbox.planSandbox` now
+  adds `--allow-net` only when the runtime accepts it (`supportsAllowNet()`).
+
+### Testing
+
+- `npm run test:main` **907/907** on Node 22.23.1 and Node 26.12.1.
+- New specs: `mcpPluginErrorSoak.spec.js` (real stdio MCP spawn, 30 failing
+  `session_attach` calls, process stays alive, stdin EOF exits 0),
+  `hostGuards.spec.js` (real node process survives an unhandled rejection and
+  an uncaught exception; dropping the handlers reds 3 of 4 cases),
+  `pluginConnector.spec.js` (`details`/`cause`, event re-emit, proxy tunnel,
+  no-`ProxyService` fallback, capability rejection),
+  `sessionAttach.spec.js` (real-child attach), `pluginSandbox.spec.js`
+  (`--allow-net` plan).
+- Mutation-verified: dropping `details` in `serializeError`, dropping the
+  `connector.event` forward, stubbing `_createProxyTunnelEndpoint`, and
+  removing the host-survival handlers each turn their regression case red.
+
 ## [8.2.0] - 2026-12-10
 
 v8 is the release where the plugin runtime stopped being a library inside the app,
