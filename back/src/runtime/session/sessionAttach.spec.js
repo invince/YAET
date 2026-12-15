@@ -10,6 +10,9 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
 const { createSessionAttachTools } = require('./sessionAttach');
+const connectorRegistry = require('../connectors/registry');
+const { PluginManager } = require('../core/pluginHost');
+const { resetConnectorOwners } = require('../core/pluginRuntime/connectorBridge');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-session-'));
 
@@ -458,5 +461,185 @@ describe('session unification', () => {
     const { by } = tools({ createProfileSession: async () => new FakeSession() });
     const res = await by.session_attach({ target: 'profile', waitSeconds: 0 });
     assert.equal(res.code, 'PROFILE_ID_REQUIRED');
+  });
+});
+
+describe('#339 sessionAttach async-path hardening', () => {
+  it('does not leak an unhandled rejection when removeAllListeners rejects (#339)', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const { by } = tools({
+        createLocalSession: () => {
+          const session = new FakeSession({ initialOutput: 'x' });
+          // Pre-#338 connector proxies returned an RPC promise from
+          // removeAllListeners; its rejection used to escape closeSession's
+          // synchronous try/catch and kill the headless process.
+          session.removeAllListeners = async () => {
+            throw Object.assign(new Error('proxyTunnel not available'), {
+              code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED',
+            });
+          };
+          return session;
+        },
+      });
+      const attach = await by.session_attach({ waitSeconds: 0 });
+      assert.equal(attach.ok, true);
+      const closed = await by.session_close({ sessionId: attach.sessionId });
+      assert.equal(closed.ok, true);
+      assert.equal(closed.closed, true);
+      await sleep(50);
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('subscribes through session.subscribe when .on is absent (#338 fallback)', async () => {
+    let handlers = null;
+    const session = new FakeSession({ initialOutput: '' });
+    session.on = undefined;
+    session.subscribe = (map) => { handlers = map; };
+    session.connect = async () => { handlers.output({ data: 'via-subscribe\n' }); };
+    session.write = async (text) => { handlers.output({ data: `got:${String(text).trim()}\n` }); return true; };
+    const { by } = tools({ createLocalSession: () => session });
+    const attach = await by.session_attach({ waitSeconds: 0 });
+    assert.equal(attach.ok, true);
+    assert.equal(attach.stdout, 'via-subscribe\n');
+    const sent = await by.session_send({ sessionId: attach.sessionId, input: 'hi', waitSeconds: 0 });
+    assert.equal(sent.stdout, 'got:hi\n');
+  });
+});
+
+// ── #338: real out-of-process terminal session through the connector registry ──
+function makeChildSandbox() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-attach-child-'));
+  const home = path.join(root, 'home');
+  const appRoot = path.join(root, 'app', 'back');
+  const bundledDir = path.join(root, 'app', 'plugins');
+  const externalDir = path.join(home, '.yaet', 'plugins');
+  fs.mkdirSync(appRoot, { recursive: true });
+  fs.mkdirSync(bundledDir, { recursive: true });
+  fs.mkdirSync(externalDir, { recursive: true });
+  process.env.YAET_HOME = home;
+  return { root, home, appRoot, bundledDir, externalDir };
+}
+
+const ATTACH_FIXTURE_BACKEND = `
+const { EventEmitter } = require('events');
+class FakeTerm extends EventEmitter {
+  constructor(log, config) { super(); this.log = log; this.config = config || null; this._connected = false; }
+  async connect() {
+    this._connected = true;
+    this.emit('output', { data: 'ready$ ' });
+  }
+  async write(text) {
+    if (!this._connected) return false;
+    const line = String(text).trim();
+    if (line === 'exit') {
+      this._connected = false;
+      this.emit('output', { data: 'bye' + String.fromCharCode(10) });
+      this.emit('shellClose', { exitCode: 7 });
+      return true;
+    }
+    this.emit('output', { data: 'echo:' + line + String.fromCharCode(10) });
+    return true;
+  }
+  async close() {
+    if (this._connected) {
+      this._connected = false;
+      this.emit('shellClose', { exitCode: 0 });
+    }
+  }
+  isAlive() { return this._connected; }
+}
+module.exports = {
+  createRoutes(ctx) {
+    ctx.runtimeAPI.registerConnector('TTY_TYPE', (log, config) => new FakeTerm(log, config));
+  },
+};
+`;
+
+describe('#338 session_attach over a real plugin child', () => {
+  it('streams real output through session_send/read and records shellClose exitCode', async () => {
+    connectorRegistry.resetConnectors();
+    resetConnectorOwners();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    const sandbox = makeChildSandbox();
+    const pluginDir = path.join(sandbox.externalDir, 'attach-fixture');
+    fs.mkdirSync(path.join(pluginDir, 'backend'), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'manifest.json'), JSON.stringify({
+      id: 'attach-fixture', name: 'Attach Fixture', version: '1.0.0', category: 'TERMINAL',
+      profileType: 'TTY_TYPE', enabled: true, ipc: { invoke: [], send: [], on: [] },
+    }));
+    fs.writeFileSync(path.join(pluginDir, 'backend', 'index.js'), ATTACH_FIXTURE_BACKEND);
+    fs.writeFileSync(path.join(sandbox.externalDir, 'enabled.json'), JSON.stringify({ 'attach-fixture': true }));
+
+    const log = { info() {}, warn() {}, error() {}, debug() {} };
+    const ipc = {
+      handle() {}, on() {}, removeHandler() {}, removeAllListeners() {}, listenerCount() { return 0; },
+    };
+    const pm = new PluginManager(sandbox.appRoot, log, { ipc, bundledDir: sandbox.bundledDir, externalDir: sandbox.externalDir });
+    pm.discover();
+
+    try {
+      // loadAll only prepares the lazy connector - no child forked yet, so the
+      // session sessionAttach receives is the cold lazy proxy (#338 locus).
+      await pm.loadAll({
+        logger: log,
+        platform: {},
+        terminalMap: new Map(),
+        sessionRegistry: () => null,
+        runtimeAPI: () => ({ registerConnector: (t, f) => connectorRegistry.registerConnector(t, f) }),
+        proxyService: () => ({}),
+        proxyTunnel: () => null,
+        knownHostsService: () => null,
+        secretService: () => ({ secrets: [] }),
+        expressApp: () => ({}),
+        settings: () => ({}),
+      });
+
+      const by = Object.fromEntries(createSessionAttachTools({
+        registry: new Map(),
+        createProfileSession: async () => connectorRegistry.createConnector('TTY_TYPE', log, {}),
+      }).map((t) => [t.name, t.handler]));
+
+      const attach = await by.session_attach({ target: 'profile', profileId: 'p1', waitSeconds: 0.5, idleMs: 50 });
+      assert.equal(attach.ok, true, JSON.stringify(attach));
+      assert.match(attach.stdout, /ready\$ /);
+      assert.equal(attach.closed, false);
+
+      const sent = await by.session_send({ sessionId: attach.sessionId, input: 'hello', waitSeconds: 0.5, idleMs: 50 });
+      assert.equal(sent.ok, true, JSON.stringify(sent));
+      assert.match(sent.stdout, /echo:hello/);
+
+      const exited = await by.session_send({ sessionId: attach.sessionId, input: 'exit', waitSeconds: 0.5, idleMs: 50 });
+      assert.equal(exited.closed, true, JSON.stringify(exited));
+      assert.equal(exited.exitCode, 7, JSON.stringify(exited));
+
+      // Second attach runs hot (remote connector proxy registered by the
+      // started child) - the same event contract must hold there.
+      const attach2 = await by.session_attach({ target: 'profile', profileId: 'p1', waitSeconds: 0.5, idleMs: 50 });
+      assert.equal(attach2.ok, true, JSON.stringify(attach2));
+      const sent2 = await by.session_send({ sessionId: attach2.sessionId, input: 'again', waitSeconds: 0.5, idleMs: 50 });
+      assert.match(sent2.stdout, /echo:again/);
+      const closed2 = await by.session_close({ sessionId: attach2.sessionId });
+      assert.equal(closed2.ok, true);
+
+      await sleep(50);
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      for (const [, plugin] of pm.plugins) {
+        if (plugin.runtime) { try { await plugin.runtime.stop(); } catch {} }
+      }
+      connectorRegistry.resetConnectors();
+      resetConnectorOwners();
+      fs.rmSync(sandbox.root, { recursive: true, force: true });
+    }
   });
 });

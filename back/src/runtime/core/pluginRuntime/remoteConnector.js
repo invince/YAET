@@ -8,7 +8,19 @@
  *
  * After the child dies every call rejects with PLUGIN_RUNTIME_GONE instead of
  * hanging: the registry has no unregister, so the factory stays visible.
+ *
+ * #338: the proxy is also an EventEmitter view. Terminal sessions emit
+ * `output`/`shellClose`/`disconnect`/`error` inside the child; the connector
+ * host mirrors them as `connector.event` and ConnectorBridge re-emits them on
+ * the local emitter registered for the handle. `session_attach` subscribes
+ * through `.on(...)` exactly like it does for an in-process session, so the
+ * contract no longer depends on which side of the process boundary the
+ * session object lives on. The emitter methods are served locally and are
+ * never RPC'd to the child (an RPC `removeAllListeners` used to round-trip
+ * the whole session object back through the encoder).
  */
+
+const { EventEmitter } = require('events');
 
 const RUNTIME_GONE = 'PLUGIN_RUNTIME_GONE';
 
@@ -19,15 +31,23 @@ function goneError() {
   );
 }
 
+const EMITTER_METHODS = new Set([
+  'on', 'once', 'off', 'addListener', 'removeListener', 'removeAllListeners',
+  'prependListener', 'prependOnceListener', 'emit',
+  'listenerCount', 'listeners', 'rawListeners', 'eventNames',
+  'setMaxListeners', 'getMaxListeners',
+]);
+
 /**
  * @param {object} deps
  * @param {string} deps.type profile type (e.g. 'S3_FILE_EXPLORER')
  * @param {object} [deps.config]
- * @param {{create:Function, call:Function, alive:Function}} deps.host
- * @returns {Proxy} session-like object: every method is an RPC
+ * @param {{create:Function, call:Function, alive:Function, registerEmitter?:Function}} deps.host
+ * @returns {Proxy} session-like object: every method is an RPC, events are local
  */
 function createRemoteConnector({ type, config, host }) {
-  const target = { _type: type, _config: config, _handle: null, _creating: null };
+  const emitter = new EventEmitter();
+  const target = { _type: type, _config: config, _handle: null, _creating: null, _emitter: emitter };
 
   function ensure() {
     if (!host.alive()) return Promise.reject(goneError());
@@ -36,6 +56,7 @@ function createRemoteConnector({ type, config, host }) {
       target._creating = host.create(type, config)
         .then((handleId) => {
           target._handle = handleId;
+          if (typeof host.registerEmitter === 'function') host.registerEmitter(handleId, emitter);
           return handleId;
         })
         .catch((err) => {
@@ -53,9 +74,14 @@ function createRemoteConnector({ type, config, host }) {
     get(obj, prop) {
       // Never a thenable: `await connector` must not try to resolve it.
       if (prop === 'then' || typeof prop === 'symbol') return undefined;
-      if (prop === '_type' || prop === '_config' || prop === '_handle') return obj[prop];
+      if (prop === '_type' || prop === '_config' || prop === '_handle' || prop === '_emitter') return obj[prop];
       if (prop === '__remoteConnector') return true;
-      if (['on', 'once', 'off', 'addListener', 'removeListener'].includes(prop)) return undefined;
+      if (EMITTER_METHODS.has(prop)) {
+        return (...args) => emitter[prop](...args);
+      }
+      // `sessionAttach` reads `session.stream && session.stream.destroyed`;
+      // keep the property present and null so liveness is decided by isAlive().
+      if (prop === 'stream') return null;
       if (prop === 'isAlive') return () => host.alive() && !closed;
       return async (...args) => {
         if (!host.alive()) throw goneError();

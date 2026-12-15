@@ -188,45 +188,105 @@ function waitForOutput(entry, waitMs, idleMs, startBytes) {
     }
 
     timer = setInterval(() => {
-      const now = Date.now();
-      if (!isEntryAlive(entry)) {
+      // #339: a timer callback has no caller to catch it - an uncaught throw
+      // here kills the host process. Settle as closed and record instead.
+      try {
+        const now = Date.now();
+        if (!isEntryAlive(entry)) {
+          finish({ closed: true });
+          return;
+        }
+        const hasNew = entry.outputBytes > startBytes;
+        if (hasNew && now - entry.lastOutputAt >= idleMs) {
+          finish({ idle: true });
+          return;
+        }
+        if (now - started >= waitMs) {
+          finish({ timedOut: true });
+        }
+      } catch (err) {
+        entry.lastError = (err && err.message) || String(err);
         finish({ closed: true });
-        return;
-      }
-      const hasNew = entry.outputBytes > startBytes;
-      if (hasNew && now - entry.lastOutputAt >= idleMs) {
-        finish({ idle: true });
-        return;
-      }
-      if (now - started >= waitMs) {
-        finish({ timedOut: true });
       }
     }, Math.min(POLL_INTERVAL_MS, Math.max(1, Math.floor(idleMs / 2) || POLL_INTERVAL_MS)));
   });
 }
 
 function watchSession(entry) {
-  entry.session.on('output', (event = {}) => appendOutput(entry, event.data));
-  entry.session.on('shellClose', (event = {}) => {
-    if (entry.closing) return;
-    entry.closed = true;
-    entry.exitCode = event.exitCode == null ? null : event.exitCode;
-    entry.exitSignal = event.signal || null;
-    entry.endedAt = Date.now();
-    void closeSession(entry);
-  });
-  entry.session.on('disconnect', (event = {}) => {
-    entry.closed = true;
-    if (entry.exitCode == null && event && Object.prototype.hasOwnProperty.call(event, 'exitCode')) {
+  const session = entry.session;
+  // #339: every callback below runs inside somebody else's emit() (a plugin
+  // child's forwarded event, a RemoteSession, a lazy proxy). A throw here
+  // would propagate into that emitter and - for the process runtime - into
+  // the transport dispatch that ultimately owned the MCP stdio process.
+  // Record and swallow instead; the failure surface is entry.lastError.
+  const guard = (fn) => (event = {}) => {
+    try {
+      fn(event);
+    } catch (err) {
+      entry.lastError = (err && err.message) || String(err);
+    }
+  };
+
+  const handlers = {
+    output: guard((event = {}) => appendOutput(entry, event.data)),
+    shellClose: guard((event = {}) => {
+      if (entry.closing) return;
+      entry.closed = true;
       entry.exitCode = event.exitCode == null ? null : event.exitCode;
       entry.exitSignal = event.signal || null;
+      entry.endedAt = Date.now();
+      // closeSession never rejects (it settles internally); the catch is
+      // belt-and-braces so this fire-and-forget path can never become an
+      // unhandledRejection.
+      void closeSession(entry).catch((err) => {
+        entry.lastError = (err && err.message) || String(err);
+      });
+    }),
+    disconnect: guard((event = {}) => {
+      entry.closed = true;
+      if (entry.exitCode == null && event && Object.prototype.hasOwnProperty.call(event, 'exitCode')) {
+        entry.exitCode = event.exitCode == null ? null : event.exitCode;
+        entry.exitSignal = event.signal || null;
+      }
+      entry.disconnectHadError = Boolean(event.hadError || event.error);
+      entry.endedAt = Date.now();
+    }),
+    error: guard((event = {}) => {
+      entry.lastError = event && event.error ? String(event.error) : String(event);
+    }),
+  };
+
+  const subscribeOne = (name, fn) => {
+    const ret = session.on(name, fn);
+    // A proxy session's `.on` may be an async RPC in disguise: its rejection
+    // must be handled here, not left as an unhandledRejection (#339).
+    if (ret && typeof ret.catch === 'function') {
+      ret.catch((err) => {
+        entry.lastError = (err && err.message) || String(err);
+      });
     }
-    entry.disconnectHadError = Boolean(event.hadError || event.error);
-    entry.endedAt = Date.now();
-  });
-  entry.session.on('error', (event = {}) => {
-    entry.lastError = event && event.error ? String(event.error) : String(event);
-  });
+  };
+
+  if (session && typeof session.on === 'function') {
+    for (const [name, fn] of Object.entries(handlers)) subscribeOne(name, fn);
+    return;
+  }
+  // #338: sessions that expose an explicit subscription interface instead of
+  // EventEmitter semantics subscribe through it. The process-runtime proxies
+  // provide `.on`, so this is the fallback for other session kinds.
+  if (session && typeof session.subscribe === 'function') {
+    const ret = session.subscribe(handlers);
+    if (ret && typeof ret.catch === 'function') {
+      ret.catch((err) => {
+        entry.lastError = (err && err.message) || String(err);
+      });
+    }
+    return;
+  }
+  throw Object.assign(
+    new Error('Session does not expose an event interface (on/subscribe)'),
+    { code: 'SESSION_ATTACH_FAILED' },
+  );
 }
 
 async function closeSession(entry) {
@@ -240,7 +300,13 @@ async function closeSession(entry) {
   entry.closed = true;
   entry.endedAt = Date.now();
   try {
-    entry.session.removeAllListeners();
+    // #339: `removeAllListeners` on a proxy session may return a promise
+    // (an RPC in the old connector proxy). Awaiting inside the try turns
+    // its rejection into lastError instead of an unhandledRejection that
+    // used to kill the headless server process.
+    if (entry.session && typeof entry.session.removeAllListeners === 'function') {
+      await entry.session.removeAllListeners();
+    }
   } catch {
     /* best effort */
   }
@@ -303,7 +369,7 @@ function pruneRegistry(registry, now = Date.now(), opts = {}) {
     if (!entry.closed) continue;
     const age = now - (entry.endedAt || entry.createdAt || now);
     if (age < retentionMs) continue;
-    void closeSession(entry);
+    void closeSession(entry).catch(() => {});
     registry.delete(id);
     removed++;
   }
@@ -313,7 +379,7 @@ function pruneRegistry(registry, now = Date.now(), opts = {}) {
       .filter(([, entry]) => entry.closed)
       .sort((a, b) => (a[1].endedAt || a[1].createdAt || 0) - (b[1].endedAt || b[1].createdAt || 0))[0];
     if (!oldestClosed) break;
-    void closeSession(oldestClosed[1]);
+    void closeSession(oldestClosed[1]).catch(() => {});
     registry.delete(oldestClosed[0]);
     removed++;
   }
@@ -638,19 +704,25 @@ function createSessionAttachTools(options = {}) {
           };
         }
 
-        const waitMs = parseWaitMs(args.waitSeconds, DEFAULT_READ_WAIT_MS);
-        const idleMs = parseIdleMs(args.idleMs, DEFAULT_IDLE_MS);
-        const offset = args.offset == null ? entry.lastOffset : Number(args.offset);
-        const startBytes = entry.outputBytes;
-        const waited = await waitForOutput(entry, waitMs, idleMs, startBytes);
-        const read = readOutput(entry, offset, args.limitBytes);
-        entry.lastOffset = read.nextOffset;
-        return outputResult(entry, read, waited.closed ? 'closed' : 'read', waitMs, idleMs, {
-          idle: waited.idle,
-          timedOut: !!waited.timedOut,
-          outputBytes: waited.outputDelta,
-          closed: entry.closed,
-        });
+        try {
+          const waitMs = parseWaitMs(args.waitSeconds, DEFAULT_READ_WAIT_MS);
+          const idleMs = parseIdleMs(args.idleMs, DEFAULT_IDLE_MS);
+          const offset = args.offset == null ? entry.lastOffset : Number(args.offset);
+          const startBytes = entry.outputBytes;
+          const waited = await waitForOutput(entry, waitMs, idleMs, startBytes);
+          const read = readOutput(entry, offset, args.limitBytes);
+          entry.lastOffset = read.nextOffset;
+          return outputResult(entry, read, waited.closed ? 'closed' : 'read', waitMs, idleMs, {
+            idle: waited.idle,
+            timedOut: !!waited.timedOut,
+            outputBytes: waited.outputDelta,
+            closed: entry.closed,
+          });
+        } catch (err) {
+          // #339: read failures land as a SESSION_* result, never a bare
+          // rejection travelling up through the tool runner.
+          return classifySessionError(err, { sessionId });
+        }
       },
     },
     {

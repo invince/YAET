@@ -14,6 +14,7 @@
  */
 
 const { createRemoteConnector } = require('./remoteConnector');
+const { rebuildError } = require('./protocol');
 
 // type -> { pluginId, bridge }. Shared across instances so a reload (old bridge
 // disposed, new child spawned) can reclaim its own type, while another plugin
@@ -33,6 +34,7 @@ class ConnectorBridge {
     this.log = log || { info() {}, warn() {}, error() {} };
 
     this._pending = new Map(); // callId -> {resolve, reject}
+    this._emitters = new Map(); // handleId -> EventEmitter-like (remote connector proxy)
     this._nextId = 0;
     this._dead = false;
     this.types = new Set();
@@ -115,6 +117,13 @@ class ConnectorBridge {
       create: (connectorType, config) => this._create(connectorType, config),
       call: (handleId, method, args) => this._call(handleId, method, args),
       alive: () => !this._dead,
+      // #338: the remote connector proxy registers its local EventEmitter
+      // under the child handle id so `connector.event` can be re-emitted on it.
+      registerEmitter: (handleId, emitter) => {
+        if (handleId != null && emitter && typeof emitter.emit === 'function') {
+          this._emitters.set(String(handleId), emitter);
+        }
+      },
     };
     try {
       // The registry factory signature is (log, config); the proxy is lazy, so
@@ -135,6 +144,7 @@ class ConnectorBridge {
 
   dispose() {
     this._dead = true;
+    this._emitters.clear();
     for (const [, pending] of this._pending) {
       pending.reject(Object.assign(
         new Error(`Plugin '${this.pluginId}' exited`),
@@ -162,13 +172,30 @@ class ConnectorBridge {
       pending.resolve(msg.value === undefined ? null : msg.value);
       return;
     }
-    const error = msg.error instanceof Error
-      ? msg.error
-      : Object.assign(
-        new Error((msg.error && msg.error.message) || 'Plugin connector call failed'),
-        { code: (msg.error && msg.error.code) || 'CONNECTOR_CALL_FAILED' },
-      );
+    // #337: rebuildError copies code + details (+ cause) back onto the Error.
+    // The old inline rebuild kept only message/code, so every details payload
+    // (host/port/fingerprint for HOST_KEY_UNKNOWN) died at this boundary.
+    const error = rebuildError(msg.error, 'Plugin connector call failed', 'CONNECTOR_CALL_FAILED');
     pending.reject(error);
+  }
+
+  /**
+   * #338: `connector.event` from the child, re-emitted on the proxy session
+   * that owns this handle. A throwing subscriber (or an `error` event with
+   * no listener, which EventEmitter special-cases into a throw) must never
+   * propagate back into the transport dispatch and kill the host (#339):
+   * log it and drop the event instead.
+   */
+  handleEvent(msg) {
+    const emitter = this._emitters.get(String(msg.handleId));
+    if (!emitter) return;
+    try {
+      emitter.emit(msg.name, msg.payload);
+    } catch (err) {
+      this.log.warn(
+        `[pluginRuntime] connector session ${msg.handleId} '${msg.name}' handler failed: ${(err && err.message) || err}`,
+      );
+    }
   }
 
   _request(message, expect = 'connector.call.result') {

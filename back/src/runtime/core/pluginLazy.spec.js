@@ -178,7 +178,11 @@ module.exports = {
 
   const cold = registry.createConnector('LAZY_TYPE', h.log, {});
   assert.equal(cold._lazy, true);
-  assert.equal(typeof cold.on, 'undefined');
+  // #338: the cold proxy exposes a local EventEmitter view (subscriptions made
+  // before the child exists are forwarded to the real session on start). The
+  // old assertion (`typeof on === 'undefined'`) encoded the contract that
+  // made session_attach fail with "entry.session.on is not a function".
+  assert.equal(typeof cold.on, 'function', 'cold proxy serves .on locally (#338)');
   assert.equal(cold.isAlive(), false, 'status does not start a cold connector');
   await assert.rejects(
     () => cold.nonexistent(),
@@ -190,7 +194,7 @@ module.exports = {
   // Hot: the plugin registered for real, so a fresh lookup is the remote proxy.
   const hot = registry.createConnector('LAZY_TYPE', h.log, {});
   assert.equal(hot.__remoteConnector, true, 'the started type is served by the remote proxy');
-  assert.equal(typeof hot.on, 'undefined', 'same capability answer as the cold proxy');
+  assert.equal(typeof hot.on, 'function', 'same EventEmitter answer as the cold proxy (#338)');
   await assert.rejects(
     () => hot.nonexistent(),
     (err) => err.code === 'CONNECTOR_METHOD_MISSING',

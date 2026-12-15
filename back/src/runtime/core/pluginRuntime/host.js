@@ -9,7 +9,9 @@
  * crown-jewel denial) and adds the privilege check from the policy action table.
  */
 
+const net = require('net');
 const path = require('path');
+const { rebuildError, serializeError } = require('./protocol');
 const { checkChannel } = require('../pluginChannels');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../../policy/action');
 const { ExpressBridge } = require('./expressBridge');
@@ -47,6 +49,8 @@ class PluginRuntimeHost {
    * @param {object|Function} [deps.terminalMap] - shared Map or getter
    * @param {object|Function} [deps.sessionRegistry] - registry or getter
    * @param {object|Function} [deps.knownHosts] - pinned host-key store or getter (#311)
+   * @param {object|Function} [deps.proxyTunnel] - ProxyService instance/factory (#339-B)
+   * @param {object|Function} [deps.proxyService] - proxy-config repo getter ({proxies}) (#339-B)
    * @param {Function} [deps.sandboxPlanner] - (opts) => {execArgv, tmpDir, supported}
    */
   constructor({
@@ -61,6 +65,8 @@ class PluginRuntimeHost {
     terminalMap,
     sessionRegistry,
     knownHosts,
+    proxyTunnel,
+    proxyService,
     connectorRegistry,
     sandboxPlanner,
     ownsPlaceholder,
@@ -80,6 +86,8 @@ class PluginRuntimeHost {
       ? sessionRegistry
       : () => sessionRegistry || null;
     this.getKnownHosts = typeof knownHosts === 'function' ? knownHosts : () => knownHosts || null;
+    this.getProxyTunnel = typeof proxyTunnel === 'function' ? proxyTunnel : () => proxyTunnel || null;
+    this.getProxyService = typeof proxyService === 'function' ? proxyService : () => proxyService || null;
     this.connectorRegistry = connectorRegistry || null;
     this.planSandbox = typeof sandboxPlanner === 'function' ? sandboxPlanner : planSandbox;
     // #317: with lazy loading the host installs forwarding placeholders before
@@ -105,6 +113,8 @@ class PluginRuntimeHost {
     this._sessions = new Map(); // id -> RemoteSession
     this._sessionCalls = new Map(); // callId -> {resolve, reject}
     this._nextSessionCall = 0;
+    this._tunnels = new Map(); // tunnelId -> {server, upstream, clients:Set, destroy()}
+    this._nextTunnel = 0;
 
     this._readyResolve = null;
     this._readyReject = null;
@@ -301,6 +311,7 @@ class PluginRuntimeHost {
     }
 
     try { transport.kill('SIGKILL'); } catch {}
+    this._destroyAllTunnels();
     this._cleanupChannels();
     if (this._expressBridge) {
       this._expressBridge.dispose();
@@ -363,6 +374,22 @@ class PluginRuntimeHost {
   // ── inbound messages ─────────────────────────────────────────────────
   _onMessage(msg) {
     this._touch();
+    // #339: a plugin must never take the host down. Anything thrown while
+    // handling a child message (a subscriber callback, a bridge) is logged
+    // here at the boundary instead of becoming an uncaughtException in the
+    // transport's `message` listener - the difference between a dropped
+    // event and a dead MCP/ACP stdio process.
+    try {
+      this._onMessageInner(msg);
+    } catch (err) {
+      this.log.warn(
+        `[pluginRuntime] ${(this.plugin && this.plugin.manifest && this.plugin.manifest.id) || 'unknown'} `
+        + `message handler failed for '${msg && msg.t}': ${(err && err.message) || err}`,
+      );
+    }
+  }
+
+  _onMessageInner(msg) {
     switch (msg.t) {
       case 'ready':
         this._settleReady();
@@ -377,7 +404,11 @@ class PluginRuntimeHost {
         this._onFatal(msg);
         break;
       case 'cap':
-        this._onCap(msg);
+        // _onCap handles its own errors and replies; this catch is the last
+        // resort so a cap failure can never surface as unhandledRejection.
+        this._onCap(msg).catch((err) => {
+          this.log.warn(`[pluginRuntime] cap handler failed: ${(err && err.message) || err}`);
+        });
         break;
       case 'ipc.register':
         this._onRegister(msg);
@@ -422,6 +453,9 @@ class PluginRuntimeHost {
       case 'connector.call.result':
         if (this._connectorBridge) this._connectorBridge.handleCallResult(msg);
         break;
+      case 'connector.event':
+        if (this._connectorBridge) this._connectorBridge.handleEvent(msg);
+        break;
       case 'express.result':
       case 'express.chunk':
       case 'express.chunkEnd':
@@ -465,9 +499,7 @@ class PluginRuntimeHost {
   }
 
   _onFatal(msg) {
-    const error = msg.error instanceof Error
-      ? msg.error
-      : new Error((msg.error && msg.error.message) || 'Plugin bootstrap failed');
+    const error = rebuildError(msg.error, 'Plugin bootstrap failed', 'PLUGIN_RUNTIME_START_FAILED');
     const code = (msg.error && msg.error.code) === 'PLUGIN_RUNTIME_TIMEOUT'
       ? 'PLUGIN_RUNTIME_TIMEOUT'
       : 'PLUGIN_RUNTIME_START_FAILED';
@@ -533,6 +565,31 @@ class PluginRuntimeHost {
           return reply(true, value);
         }
 
+        // #339-B: a plugin that needs a proxied connection asks main to open
+        // the tunnel. ProxyService returns a live socket, which cannot cross
+        // the process boundary, so main terminates it on a one-shot local
+        // forwarding endpoint and hands the child {host, port} - the child
+        // dials its own socket to that endpoint and ssh2/telnet use it as
+        // `sock` exactly as they would the in-process socket.
+        case 'proxyTunnel': {
+          if (msg.method !== 'createProxyConnection') {
+            return reply(false, undefined, {
+              code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED',
+              message: `proxyTunnel has no method '${msg.method}' in the process runtime`,
+            });
+          }
+          const [proxy, targetHost, targetPort] = args;
+          const value = await this._createProxyTunnelEndpoint(proxy, targetHost, targetPort);
+          return reply(true, value);
+        }
+
+        case 'proxyService': {
+          const raw = this.getProxyService();
+          const svc = typeof raw === 'function' ? raw() : raw;
+          const proxies = svc && Array.isArray(svc.proxies) ? svc.proxies : [];
+          return reply(true, { proxies: jsonSnapshot(proxies) || [] });
+        }
+
         case 'settings.get':
           return reply(true, jsonSnapshot(this.getSettings()));
 
@@ -552,11 +609,93 @@ class PluginRuntimeHost {
         }
       }
     } catch (err) {
-      return reply(false, undefined, {
-        code: err.code || 'PLUGIN_CAPABILITY_FAILED',
-        message: err.message,
-      });
+      // #337: cap failures keep their code/details on the way back too.
+      return reply(false, undefined, serializeError(err, 'PLUGIN_CAPABILITY_FAILED'));
     }
+  }
+
+  _resolveProxyTunnelService() {
+    const raw = this.getProxyTunnel();
+    const svc = typeof raw === 'function' ? raw(this.log) : raw;
+    if (!svc || typeof svc.createProxyConnection !== 'function') {
+      throw Object.assign(
+        new Error('proxyTunnel is not available in this host (no ProxyService injected)'),
+        { code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED' },
+      );
+    }
+    return svc;
+  }
+
+  async _createProxyTunnelEndpoint(proxy, targetHost, targetPort) {
+    const svc = this._resolveProxyTunnelService();
+    if (!proxy || !targetHost || !targetPort) {
+      throw Object.assign(
+        new Error('proxyTunnel.createProxyConnection requires proxy, targetHost and targetPort'),
+        { code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED' },
+      );
+    }
+    // The child cannot hand main its secretRepo function; main resolves the
+    // proxy secret from its own (manifest-filtered) secret list instead.
+    const secretRepo = () => ({ secrets: this._filteredSecrets() });
+    const upstream = await svc.createProxyConnection(proxy, targetHost, targetPort, secretRepo);
+    if (!upstream || typeof upstream.pipe !== 'function') {
+      throw Object.assign(
+        new Error('ProxyService did not return a usable tunnel socket'),
+        { code: 'PLUGIN_CAPABILITY_NOT_IMPLEMENTED' },
+      );
+    }
+
+    const tunnelId = String(this._nextTunnel++);
+    const clients = new Set();
+    let destroyed = false;
+    const destroy = () => {
+      if (destroyed) return;
+      destroyed = true;
+      this._tunnels.delete(tunnelId);
+      try { server.close(); } catch {}
+      for (const client of clients) { try { client.destroy(); } catch {} }
+      clients.clear();
+      try { upstream.destroy(); } catch {}
+    };
+    const server = net.createServer((client) => {
+      clients.add(client);
+      client.pipe(upstream);
+      upstream.pipe(client);
+      const done = () => {
+        clients.delete(client);
+        destroy();
+      };
+      client.once('close', done);
+      client.once('error', done);
+      upstream.once('close', done);
+      upstream.once('error', done);
+    });
+    this._tunnels.set(tunnelId, { server, upstream, clients, destroy });
+
+    await new Promise((resolve, reject) => {
+      const onError = (err) => {
+        server.removeListener('listening', onListening);
+        destroy();
+        reject(err);
+      };
+      const onListening = () => {
+        server.removeListener('error', onError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(0, '127.0.0.1');
+    });
+
+    const address = server.address();
+    return { tunnelId, host: address.address, port: address.port };
+  }
+
+  _destroyAllTunnels() {
+    for (const tunnel of [...this._tunnels.values()]) {
+      try { tunnel.destroy(); } catch {}
+    }
+    this._tunnels.clear();
   }
 
   _sendToWebContents(channel, payload, reply) {
@@ -778,12 +917,7 @@ class PluginRuntimeHost {
       pending.resolve(msg.value);
       return;
     }
-    const error = msg.error instanceof Error
-      ? msg.error
-      : Object.assign(
-        new Error((msg.error && msg.error.message) || 'Plugin session call failed'),
-        { code: msg.error && msg.error.code },
-      );
+    const error = rebuildError(msg.error, 'Plugin session call failed', undefined);
     pending.reject(error);
   }
 
@@ -817,12 +951,7 @@ class PluginRuntimeHost {
       pending.resolve(msg.value);
       return;
     }
-    const error = msg.error instanceof Error
-      ? msg.error
-      : Object.assign(
-        new Error((msg.error && msg.error.message) || 'Plugin call failed'),
-        { code: msg.error && msg.error.code },
-      );
+    const error = rebuildError(msg.error, 'Plugin call failed', undefined);
     pending.reject(error);
   }
 
@@ -833,6 +962,7 @@ class PluginRuntimeHost {
     // A shutdown we asked for is info; anything else is an error worth seeing.
     const logAt = this._stopping ? (this.log.info || this.log.error) : this.log.error;
     logAt.call(this.log, `[pluginRuntime] ${pluginId} exited: ${code}`);
+    this._destroyAllTunnels();
     this._cleanupChannels();
     if (this._expressBridge) {
       this._expressBridge.dispose();
