@@ -217,4 +217,4 @@ async function listSSHProfiles(getMasterKey) {
     }));
 }
 
-module.exports = { resolveConfig, resolveAgentProfileConfig, assertProfileConnectionArgs, listSSHProfiles, findProfileByRef, findProfileByName, isSSHProfile };
+module.exports = { resolveConfig, resolveAgentProfileConfig, assertProfileConnectionArgs, listSSHProfiles, findProfileByRef, findProfileByName, isSSHProfile, loadProfiles };

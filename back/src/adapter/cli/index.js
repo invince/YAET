@@ -20,6 +20,7 @@ Commands:
                 --channel stable|beta; /opt deb installs print the apt
                 command and exit 2)
   known-hosts   Host-key management (probe|pin|import|list)
+  profiles      OpenSSH migration (import-ssh-config|export-ssh-config)
 
 Options:
   --transport <type>   Transport type: stdio (default)
@@ -97,6 +98,14 @@ function runCommand(args) {
       require('../../host/plugins/loader').bootstrapPlugins({ ctx: {} });
       const { runHostkey } = require('./commands/hostkey');
       runAuditedCommand('known-hosts', args.slice(1), () => runHostkey(args.slice(1))).then(
+        (code = 0) => process.exit(code),
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
+      );
+      break;
+    }
+    case 'profiles': {
+      const { runProfiles } = require('./commands/profiles');
+      runAuditedCommand('profiles', args.slice(1), () => runProfiles(args.slice(1))).then(
         (code = 0) => process.exit(code),
         (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );
