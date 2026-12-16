@@ -1,4 +1,6 @@
 import {expect, test} from './fixtures';
+import fs from 'fs';
+import path from 'path';
 
 const DEFAULT_TERMINAL_TYPE = process.platform === 'win32' ? 'cmd' : 'bash';
 
@@ -89,7 +91,7 @@ test.describe('5b. Local Terminal — real PTY smoke', () => {
 
   test.use({ useRealPty: true });
 
-  test('opens real terminal, sends command, receives output', async ({ mainWindow }) => {
+  test('opens real terminal, sends command, receives output', async ({ mainWindow, tempUserData }) => {
     const btn = mainWindow.locator('app-sidebar button[aria-label="Local Terminal"]');
     await expect(btn).toBeVisible();
     await btn.click();
@@ -126,6 +128,36 @@ test.describe('5b. Local Terminal — real PTY smoke', () => {
     }, marker);
 
     expect(hasMarker).toBeTruthy();
+
+    // C1: record the same real session, then prove the .cast captured the
+    // command's output (the recording is the byte stream the PTY produced).
+    const recordBtn = mainWindow.locator('app-terminal button[title="Record session"]');
+    await expect(recordBtn).toBeVisible();
+    await recordBtn.click();
+
+    const marker2 = `yaet-rec-${Date.now()}`;
+    await xterm.click();
+    await mainWindow.keyboard.type(`echo ${marker2}`, { delay: 30 });
+    await mainWindow.keyboard.press('Enter');
+    await mainWindow.waitForTimeout(1500);
+
+    await mainWindow.locator('app-terminal button[title="Stop recording"]').click();
+
+    const recordingsDir = path.join(tempUserData, '.yaet', 'recordings');
+    let castText = '';
+    for (let i = 0; i < 50; i++) {
+      const files = fs.existsSync(recordingsDir) ? fs.readdirSync(recordingsDir) : [];
+      if (files.length > 0) {
+        castText = fs.readFileSync(path.join(recordingsDir, files[0]), 'utf8');
+        if (castText.includes(marker2)) break;
+      }
+      await mainWindow.waitForTimeout(100);
+    }
+    const lines = castText.trim().split('\n').map((l) => JSON.parse(l));
+    const header = lines[0];
+    const output = lines.slice(1).filter((e) => e[1] === 'o').map((e) => e[2]).join('');
+    expect(header.version).toBe(2);
+    expect(output).toContain(marker2);
   });
 
 });

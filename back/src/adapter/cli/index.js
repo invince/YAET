@@ -21,6 +21,7 @@ Commands:
                 command and exit 2)
   known-hosts   Host-key management (probe|pin|import|list)
   profiles      OpenSSH migration (import-ssh-config|export-ssh-config)
+  replay        Replay an asciinema v2 recording (.cast) to stdout
 
 Options:
   --transport <type>   Transport type: stdio (default)
@@ -106,6 +107,14 @@ function runCommand(args) {
     case 'profiles': {
       const { runProfiles } = require('./commands/profiles');
       runAuditedCommand('profiles', args.slice(1), () => runProfiles(args.slice(1))).then(
+        (code = 0) => process.exit(code),
+        (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
+      );
+      break;
+    }
+    case 'replay': {
+      const { runReplay } = require('./commands/replay');
+      runAuditedCommand('replay', args.slice(1), () => runReplay(args.slice(1))).then(
         (code = 0) => process.exit(code),
         (err) => { console.error(`Error: ${err.message}`); process.exit(err.exitCode || 1); }
       );

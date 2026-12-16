@@ -52,6 +52,7 @@ class PluginRuntimeHost {
    * @param {object|Function} [deps.knownHosts] - pinned host-key store or getter (#311)
    * @param {object|Function} [deps.proxyTunnel] - ProxyService instance/factory (#339-B)
    * @param {object|Function} [deps.proxyService] - proxy-config repo getter ({proxies}) (#339-B)
+   * @param {object|Function} [deps.sessionRecorder] - terminal recording registry (C1)
    * @param {Function} [deps.sandboxPlanner] - (opts) => {execArgv, tmpDir, supported}
    */
   constructor({
@@ -68,6 +69,7 @@ class PluginRuntimeHost {
     knownHosts,
     proxyTunnel,
     proxyService,
+    sessionRecorder,
     connectorRegistry,
     sandboxPlanner,
     ownsPlaceholder,
@@ -89,6 +91,7 @@ class PluginRuntimeHost {
     this.getKnownHosts = typeof knownHosts === 'function' ? knownHosts : () => knownHosts || null;
     this.getProxyTunnel = typeof proxyTunnel === 'function' ? proxyTunnel : () => proxyTunnel || null;
     this.getProxyService = typeof proxyService === 'function' ? proxyService : () => proxyService || null;
+    this.getSessionRecorder = typeof sessionRecorder === 'function' ? sessionRecorder : () => sessionRecorder || null;
     this.connectorRegistry = connectorRegistry || null;
     this.planSandbox = typeof sandboxPlanner === 'function' ? sandboxPlanner : planSandbox;
     // #317: with lazy loading the host installs forwarding placeholders before
@@ -732,6 +735,12 @@ class PluginRuntimeHost {
         code: 'PLUGIN_WEB_CONTENTS_UNAVAILABLE',
         message: 'No webContents available to send to',
       });
+    }
+    // C1: a terminal plugin streams what the user sees on this channel, so a
+    // recording started for the session id captures it here.
+    if (channel === 'terminal.output' && payload && payload.id != null) {
+      const recorder = this.getSessionRecorder();
+      if (recorder) recorder.output(String(payload.id), payload.data);
     }
     webContents.send(channel, payload);
     return reply(true, null);

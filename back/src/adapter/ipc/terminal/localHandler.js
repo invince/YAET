@@ -9,7 +9,7 @@ const { openLocal, closeRegistered } = require('../../../runtime/ops/sessions');
  * only what is transport-specific: forwarding output to the renderer and the
  * id -> {process, callback, resize} map used by terminalHandler.js.
  */
-function initLocalTerminalIpcHandler(settings, log, terminalMap, registry) {
+function initLocalTerminalIpcHandler(settings, log, terminalMap, registry, recorder) {
 
   ipcMain.on('session.open.terminal.local', async (event, data) => {
     try {
@@ -22,6 +22,7 @@ function initLocalTerminalIpcHandler(settings, log, terminalMap, registry) {
       });
 
       session.on('output', ({ data: output }) => {
+        if (recorder) recorder.output(data.id, output); // C1
         event.sender.send('terminal.output', { id: data.id, data: output });
       });
 

@@ -47,6 +47,9 @@ const CORE_SEND_CHANNELS = [
 const CORE_INVOKE_CHANNELS = [
   'settings.get',
   'terminal.notify',
+  'session.record.start',
+  'session.record.stop',
+  'session.record.status',
   'app.startup-error',
   'plugins.list',
   'plugins.getMergedManifest',

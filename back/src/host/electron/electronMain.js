@@ -213,6 +213,13 @@ let pluginManager = null;
 let platform = null;
 
 const log = require("electron-log")
+// C1: live terminal recording. One registry for local PTYs, plugin terminals
+// and the renderer's input/resize, so every terminal type records the same
+// byte stream the user sees.
+const sessionRecorder = new (require('../../runtime/session/sessionRecorder').SessionRecorderRegistry)({
+  dir: () => require('path').join(getAppConfigPath(), 'recordings'),
+  log,
+});
 const configService = new ConfigService(log);
 const { initCommonIpc } = require("../../adapter/ipc/commonIpc");
 const { installIpcAudit } = require("../../runtime/execution/entries/ipc");
@@ -341,6 +348,7 @@ app.on('ready', () => {
     platform,
     terminalMap,
     sessionRegistry: () => sessionRegistry,
+    sessionRecorder: () => sessionRecorder,
     runtimeAPI: () => runtime,
     proxyService: () => allProxies,
     // Capability injection, not a repo getter: plugins must not require
@@ -435,7 +443,8 @@ function initHandlerBeforeSettingLoad() {
   initCloudIpcHandler(log, () => allProxies, () => allSecrets);
   initSettingBackupIpcHandler(log, mainWindow);
   initSecurityIpcHandler(log, platform);
-  initTerminalIpcHandler(log, terminalMap);
+  initTerminalIpcHandler(log, terminalMap, sessionRecorder);
+  require("../../adapter/ipc/sessionRecord").initSessionRecordIpc(ipcMain, sessionRecorder);
 
 
 
@@ -552,7 +561,7 @@ function initHandlerAfterSettingLoad(settings) {
     if (autoUpdate) {
       initAutoUpdater(log, settings, () => allProxies, () => allSecrets, () => lastSettings);
     }
-    initLocalTerminalIpcHandler(settings, log, terminalMap, sessionRegistry);
+    initLocalTerminalIpcHandler(settings, log, terminalMap, sessionRegistry, sessionRecorder);
     initialized = true;
   }
 

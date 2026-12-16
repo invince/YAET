@@ -1001,6 +1001,10 @@ class PluginManager {
       // child only ever receives a local forwarding endpoint to dial.
       proxyTunnel: () => context.proxyTunnel,
       proxyService: () => context.proxyService,
+      // C1: terminal recording registry, injected like the other capabilities.
+      sessionRecorder: typeof context.sessionRecorder === 'function'
+        ? context.sessionRecorder
+        : () => context.sessionRecorder,
       // #317: the host must know which channels this plugin already owns via
       // the lazy placeholders, so the child's own registration is absorbed
       // rather than double-registered or refused as taken.

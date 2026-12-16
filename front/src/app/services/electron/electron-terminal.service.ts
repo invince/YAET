@@ -48,6 +48,18 @@ export class ElectronTerminalService extends AbstractElectronService {
     this.ipc.send(SESSION_OPEN_LOCAL_TERMINAL, { id: session.id, terminalExec: localProfile.execPath });
   }
 
+  /** Start recording this terminal session to an asciinema .cast file (C1). */
+  startRecording(terminalId: string, cols: number, rows: number, title?: string): Promise<any> {
+    if (!this.ipc) return Promise.resolve(null);
+    return this.ipc.invoke('session.record.start', {id: terminalId, cols, rows, title}).catch(() => null);
+  }
+
+  /** Stop recording and return {file, path} for the saved .cast (C1). */
+  stopRecording(terminalId: string): Promise<any> {
+    if (!this.ipc) return Promise.resolve(null);
+    return this.ipc.invoke('session.record.stop', {id: terminalId}).catch(() => null);
+  }
+
   /** Forward a completion signal to main for OS notification + webhook (C3). */
   notifyCompletion(payload: { title: string; text: string; session: string }): Promise<any> {
     if (!this.ipc) return Promise.resolve(null);

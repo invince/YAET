@@ -48,6 +48,8 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('scrollbarThumb', { static: false }) scrollbarThumbRef!: ElementRef;
 
   private isViewInitialized = false;
+  /** C1: a recording is in progress for this session. */
+  isRecording = false;
 
   private xtermUnderlying: Terminal;
   private fitAddon = new FitAddon();
@@ -282,6 +284,27 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
    * shows an in-app notification, 'full' also forwards to main for an OS
    * notification + webhook POST (renderer CSP forbids arbitrary connects).
    */
+  /**
+   * Roadmap C1: record this terminal to an asciinema .cast. Output/input/
+   * resize are captured in the main process; this only toggles the session id.
+   */
+  async toggleRecording(): Promise<void> {
+    if (this.isRecording) {
+      const res = await this.electron.stopRecording(this.session.id);
+      this.isRecording = false;
+      if (res?.path) this.notification.success(`Recording saved: ${res.path}`);
+      else this.notification.info('Recording stopped');
+      return;
+    }
+    const cols = this.xtermUnderlying?.cols || 80;
+    const rows = this.xtermUnderlying?.rows || 24;
+    const label = this.session?.profile?.name || this.session?.id || 'terminal';
+    const res = await this.electron.startRecording(this.session.id, cols, rows, label);
+    this.isRecording = !!res?.recording;
+    if (this.isRecording) this.notification.info(`Recording ${label} → ${res.file}`);
+    else this.notification.error('Could not start recording');
+  }
+
   private maybeNotifyCompletion(raw: string): void {
     const mode = normalizeNotifyMode(this.settingStorage.settings?.terminal?.completionNotifyMode);
     if (mode === 'off') return;
@@ -303,6 +326,11 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
   }
 
   ngOnDestroy() {
+    // C1: never leave a recording stream open when the tab goes away.
+    if (this.isRecording) {
+      this.electron.stopRecording(this.session.id);
+      this.isRecording = false;
+    }
     this.stopResizeRetry();
     // Cleanup contextmenu listener
     if (this.contextMenuHandler && this.termContainer?.nativeElement) {
