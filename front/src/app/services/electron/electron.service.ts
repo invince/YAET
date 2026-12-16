@@ -403,7 +403,7 @@ export class ElectronService extends AbstractElectronService {
         return undefined;
       }
 
-      return this.ipc.invoke(CLOUD_DOWNLOAD, { data: cloud, strategy });
+      return this.ipc.invoke(CLOUD_DOWNLOAD, strategy ? { data: cloud, strategy } : { data: cloud });
     }
     return undefined;
   }
@@ -416,7 +416,7 @@ export class ElectronService extends AbstractElectronService {
         this.log({ level: 'error', message: "Invalid Cloud Settings" });
         return undefined;
       }
-      return await this.ipc.invoke(CLOUD_UPLOAD, { data: cloud, strategy });
+      return await this.ipc.invoke(CLOUD_UPLOAD, strategy ? { data: cloud, strategy } : { data: cloud });
     }
     return undefined;
   }
