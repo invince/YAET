@@ -80,6 +80,7 @@
     "SECRET_LABEL_LENGTH_DROPDOWN": "Longueur du label de secret (menu déroulant)",
     "STARTUP": "Démarrage",
     "OPEN_LOCAL_TERMINAL_STARTUP": "Ouvrir un terminal local au démarrage",
+    "RECORD_SESSIONS": "Autoriser l’enregistrement des sessions de terminal",
     "CONFIGURATION": "Configuration",
     "TERMINAL_TYPE": "Type de terminal",
     "EXEC_PATH": "Chemin d'exécution",

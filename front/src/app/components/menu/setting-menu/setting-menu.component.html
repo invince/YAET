@@ -217,6 +217,9 @@
                 </mat-select>
               </mat-form-field>
 
+              <mat-checkbox formControlName="recordingEnabled">{{ 'SETTINGS.RECORD_SESSIONS' | translate
+                }}</mat-checkbox>
+
               <mat-form-field class="field" appearance="outline"
                 [class.cdk-visually-hidden]="terminalForm.get('localTerminalType')?.value != 'custom'">
                 <mat-label>{{ 'SETTINGS.EXEC_PATH' | translate }}</mat-label>

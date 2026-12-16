@@ -80,6 +80,7 @@
     "SECRET_LABEL_LENGTH_DROPDOWN": "Secret Label Length (Dropdown)",
     "STARTUP": "Startup",
     "OPEN_LOCAL_TERMINAL_STARTUP": "Open a local terminal at startup",
+    "RECORD_SESSIONS": "Allow recording terminal sessions",
     "CONFIGURATION": "Configuration",
     "TERMINAL_TYPE": "Terminal Type",
     "EXEC_PATH": "Exec Path",

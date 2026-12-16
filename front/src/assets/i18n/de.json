@@ -80,6 +80,7 @@
     "SECRET_LABEL_LENGTH_DROPDOWN": "Geheimnis-Label-Länge (Dropdown)",
     "STARTUP": "Start",
     "OPEN_LOCAL_TERMINAL_STARTUP": "Lokales Terminal beim Start öffnen",
+    "RECORD_SESSIONS": "Terminal-Sitzungen aufzeichnen erlauben",
     "CONFIGURATION": "Konfiguration",
     "TERMINAL_TYPE": "Terminal-Typ",
     "EXEC_PATH": "Ausführungspfad",

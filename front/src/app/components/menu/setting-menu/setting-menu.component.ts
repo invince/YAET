@@ -358,7 +358,11 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   }
 
   private initTerminalForm() {
-    return this.mfcLocalTerminal.onInitForm(this.fb);
+    const form = this.mfcLocalTerminal.onInitForm(this.fb);
+    // Not part of LocalTerminalProfile: the recording switch belongs to
+    // TerminalSettings, so it rides on the same group as an extra control.
+    form.addControl('recordingEnabled', this.fb.control(true));
+    return form;
   }
 
   private initAiForm() {
@@ -624,6 +628,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         value.terminal.localTerminal = new LocalTerminalProfile();
       }
       this.mfcLocalTerminal.refreshForm(value.terminal.localTerminal, this.terminalForm);
+      this.terminalForm.get('recordingEnabled')?.setValue(value.terminal.recordingEnabled !== false);
     }
 
     if (this.fileExplorerForm) {
@@ -663,6 +668,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   private termFormToModel() {
     let term = new TerminalSettings();
     term.localTerminal = this.mfcLocalTerminal.formToModel(new LocalTerminalProfile(), this.terminalForm);
+    term.recordingEnabled = this.terminalForm.get('recordingEnabled')?.value !== false;
     return term;
   }
 

@@ -51,6 +51,11 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
   /** C1: a recording is in progress for this session. */
   isRecording = false;
 
+  /** C1: the user can turn recording off entirely in Settings > Terminal. */
+  get recordingAllowed(): boolean {
+    return this.settingStorage.settings?.terminal?.recordingEnabled !== false;
+  }
+
   private xtermUnderlying: Terminal;
   private fitAddon = new FitAddon();
   private searchAddon = new SearchAddon({ highlightLimit: 5000 });

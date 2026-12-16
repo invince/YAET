@@ -80,6 +80,7 @@
     "SECRET_LABEL_LENGTH_DROPDOWN": "Longitud de etiqueta de secreto (menú desplegable)",
     "STARTUP": "Inicio",
     "OPEN_LOCAL_TERMINAL_STARTUP": "Abrir terminal local al iniciar",
+    "RECORD_SESSIONS": "Permitir grabar sesiones de terminal",
     "CONFIGURATION": "Configuración",
     "TERMINAL_TYPE": "Tipo de terminal",
     "EXEC_PATH": "Ruta de ejecución",

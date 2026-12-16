@@ -87,6 +87,24 @@ test.describe('5. Local Terminal (UI only)', () => {
 
 });
 
+test.describe('5c. Recording switch', () => {
+
+  test.use({
+    seedConfig: {
+      'settings.json': JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        terminal: {...DEFAULT_SETTINGS.terminal, recordingEnabled: false},
+      }),
+    },
+  });
+
+  test('the record button is hidden when recording is disabled in settings', async ({ mainWindow }) => {
+    await mainWindow.locator('app-sidebar button[aria-label="Local Terminal"]').click();
+    await mainWindow.waitForTimeout(1000);
+    await expect(mainWindow.locator('app-terminal button[title="Record session"]')).toHaveCount(0);
+  });
+});
+
 test.describe('5b. Local Terminal — real PTY smoke', () => {
 
   test.use({ useRealPty: true });

@@ -10,6 +10,10 @@ export class TerminalSettings {
   /** Webhook URL POSTed (by main) on completion when mode is 'full'. */
   public completionNotifyWebhookUrl: string = '';
 
+  /** Allow recording terminal sessions to .cast files (roadmap C1). When
+   *  false the record button is hidden and main refuses to start one. */
+  public recordingEnabled: boolean = true;
+
   constructor() {
     this.localTerminal = new LocalTerminalProfile();
   }

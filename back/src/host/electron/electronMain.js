@@ -444,7 +444,7 @@ function initHandlerBeforeSettingLoad() {
   initSettingBackupIpcHandler(log, mainWindow);
   initSecurityIpcHandler(log, platform);
   initTerminalIpcHandler(log, terminalMap, sessionRecorder);
-  require("../../adapter/ipc/sessionRecord").initSessionRecordIpc(ipcMain, sessionRecorder);
+  require("../../adapter/ipc/sessionRecord").initSessionRecordIpc(ipcMain, sessionRecorder, () => lastSettings);
 
 
 

@@ -80,6 +80,7 @@
     "SECRET_LABEL_LENGTH_DROPDOWN": "密钥标签长度（下拉菜单）",
     "STARTUP": "启动",
     "OPEN_LOCAL_TERMINAL_STARTUP": "启动时打开本地终端",
+    "RECORD_SESSIONS": "允许录制终端会话",
     "CONFIGURATION": "配置",
     "TERMINAL_TYPE": "终端类型",
     "EXEC_PATH": "执行路径",
