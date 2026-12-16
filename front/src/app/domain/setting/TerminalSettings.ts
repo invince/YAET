@@ -4,8 +4,9 @@ export class TerminalSettings {
   public localTerminal: LocalTerminalProfile;
 
   /** Command-completion notification (roadmap C3): 'off' | 'toast' | 'full'.
-   *  'full' also forwards to main for an OS notification + webhook POST. */
-  public completionNotifyMode: string = 'toast';
+   *  Off by default - notifications are opt-in. 'full' also forwards to main
+   *  for an OS notification + webhook POST. */
+  public completionNotifyMode: string = 'off';
 
   /** Webhook URL POSTed (by main) on completion when mode is 'full'. */
   public completionNotifyWebhookUrl: string = '';

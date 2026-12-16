@@ -347,7 +347,7 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     if (mode === 'off') return;
     const signal = extractCompletionSignal(typeof raw === 'string' ? raw : '');
     if (!signal) return;
-    const label = this.session?.profile?.name || this.session?.id || 'terminal';
+    const label = this.session?.profile?.name || this.session?.profileType || 'terminal';
     const payload = buildWebhookPayload(label, signal);
     this.notification.info(signal.text ? `${label}: ${signal.text}` : `${label}: command finished`);
     if (mode === 'full') {

@@ -362,7 +362,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
     // Not part of LocalTerminalProfile: the recording switch belongs to
     // TerminalSettings, so it rides on the same group as an extra control.
     form.addControl('recordingEnabled', this.fb.control(true));
-    form.addControl('completionNotifyMode', this.fb.control('toast'));
+    form.addControl('completionNotifyMode', this.fb.control('off'));
     form.addControl('completionNotifyWebhookUrl', this.fb.control(''));
     return form;
   }
@@ -717,7 +717,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
       }
       this.mfcLocalTerminal.refreshForm(value.terminal.localTerminal, this.terminalForm);
       this.terminalForm.get('recordingEnabled')?.setValue(value.terminal.recordingEnabled !== false);
-      this.terminalForm.get('completionNotifyMode')?.setValue(value.terminal.completionNotifyMode || 'toast');
+      this.terminalForm.get('completionNotifyMode')?.setValue(value.terminal.completionNotifyMode || 'off');
       this.terminalForm.get('completionNotifyWebhookUrl')?.setValue(value.terminal.completionNotifyWebhookUrl || '');
     }
 
@@ -760,7 +760,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
     let term = new TerminalSettings();
     term.localTerminal = this.mfcLocalTerminal.formToModel(new LocalTerminalProfile(), this.terminalForm);
     term.recordingEnabled = this.terminalForm.get('recordingEnabled')?.value !== false;
-    term.completionNotifyMode = this.terminalForm.get('completionNotifyMode')?.value || 'toast';
+    term.completionNotifyMode = this.terminalForm.get('completionNotifyMode')?.value || 'off';
     term.completionNotifyWebhookUrl = (this.terminalForm.get('completionNotifyWebhookUrl')?.value || '').trim();
     return term;
   }

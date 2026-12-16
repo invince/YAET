@@ -38,10 +38,31 @@ export function extractCompletionSignal(chunk: string): CompletionSignal | null 
     return { kind: 'osc9', text: osc9[1].trim() };
   }
 
-  if (chunk.includes(BEL)) {
+  if (hasBareBell(chunk)) {
     return { kind: 'bell', text: '' };
   }
   return null;
+}
+
+/**
+ * True only for a BEL that is NOT the terminator of an OSC sequence. Shells
+ * set the window title with `ESC ] 0 ; title BEL` on every prompt/startup -
+ * treating that BEL as "command finished" made opening a terminal pop a
+ * notification. Walk the string, skipping OSC bodies, and look for a
+ * standalone BEL.
+ */
+function hasBareBell(chunk: string): boolean {
+  for (let i = 0; i < chunk.length; i++) {
+    if (chunk[i] === ESC && chunk[i + 1] === ']') {
+      i += 2;
+      while (i < chunk.length && chunk[i] !== BEL && !(chunk[i] === ESC && chunk[i + 1] === '\\')) i++;
+      if (chunk[i] === BEL) continue; // OSC terminator, not a bell (for-loop skips it)
+      if (chunk[i] === ESC) i++; // ST: skip the backslash on the next iteration
+      continue;
+    }
+    if (chunk[i] === BEL) return true;
+  }
+  return false;
 }
 
 export interface CompletionWebhookPayload {
@@ -73,5 +94,6 @@ export function buildWebhookPayload(
 export type CompletionNotifyMode = 'off' | 'toast' | 'full';
 
 export function normalizeNotifyMode(value: unknown): CompletionNotifyMode {
-  return value === 'off' || value === 'toast' || value === 'full' ? value : 'toast';
+  // Missing (old settings / never configured) means off: no surprise popups.
+  return value === 'toast' || value === 'full' ? value : 'off';
 }

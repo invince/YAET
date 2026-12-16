@@ -24,6 +24,16 @@ describe('extractCompletionSignal', () => {
     expect(extractCompletionSignal('\x1b]9;done\x1b\\')?.kind).toBe('osc9');
   });
 
+  it('does not treat an OSC title terminator as a bell', () => {
+    // bash/zsh set the window title on startup and every prompt
+    expect(extractCompletionSignal('\x1b]0;user@host: ~\x07$ ')).toBeNull();
+    expect(extractCompletionSignal('\x1b]2;title\x07')).toBeNull();
+  });
+
+  it('still detects a real bell after an OSC title', () => {
+    expect(extractCompletionSignal('\x1b]0;t\x07done\x07')).toEqual({kind: 'bell', text: ''});
+  });
+
   it('returns null for ordinary output', () => {
     expect(extractCompletionSignal('hello world\n$ ')).toBeNull();
     expect(extractCompletionSignal('')).toBeNull();
@@ -49,10 +59,11 @@ describe('buildWebhookPayload', () => {
 });
 
 describe('normalizeNotifyMode', () => {
-  it('defaults unknown values to toast and keeps off/full', () => {
-    expect(normalizeNotifyMode(undefined)).toBe('toast');
+  it('defaults unknown values to off and keeps toast/full', () => {
+    expect(normalizeNotifyMode(undefined)).toBe('off');
     expect(normalizeNotifyMode('off')).toBe('off');
+    expect(normalizeNotifyMode('toast')).toBe('toast');
     expect(normalizeNotifyMode('full')).toBe('full');
-    expect(normalizeNotifyMode('bogus')).toBe('toast');
+    expect(normalizeNotifyMode('bogus')).toBe('off');
   });
 });
