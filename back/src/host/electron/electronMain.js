@@ -360,7 +360,7 @@ app.on('ready', () => {
   // window.electronAPI (#289). Installed after the backends so the channels they
   // registered are in the index, and after installIpcAudit so each forwarded call
   // is recorded with caller: plugin:<id>.
-  initPluginRpc(ipcMain, { log });
+  initPluginRpc(ipcMain, { log, onDeny: (d) => require("../../runtime/audit/auditLog").recordCapabilityDeny(d) });
   // Plugin frontends are served from yaet-plugin://<id>/<token>/… — a real origin
   // per plugin, because srcdoc inherits the app CSP and its inline scripts are
   // blocked. Needs `frame-src 'self' yaet-plugin:` in index.html.

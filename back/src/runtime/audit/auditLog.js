@@ -261,6 +261,28 @@ function recordApproval({ requestId, parentRequestId, caller, agent, tool, decis
   }));
 }
 
+/**
+ * A plugin asked the host for a channel/capability it is not entitled to and
+ * the host refused. There is no agent requestId to correlate with (the plugin
+ * child / iframe is the caller), so the entry is a standalone decision line
+ * keyed by caller `plugin:<id>` — the same caller installIpcAudit uses for
+ * plugins.rpc — carrying the refusal code as policyId and the requested
+ * channel/capability name in args. Payload is never included.
+ */
+function recordCapabilityDeny({ pluginId, surface, name, code, message } = {}) {
+  const id = String(pluginId || 'unknown');
+  return recordDecision({
+    caller: `plugin:${id}`,
+    tool: `plugin:${id}`,
+    decision: 'deny',
+    policyId: String(code || 'PLUGIN_CHANNEL_DENIED'),
+    reason: message ? String(message) : undefined,
+    verb: surface ? String(surface) : undefined,
+    target: id,
+    args: { name: name == null ? null : String(name) },
+  });
+}
+
 function recordResult({ requestId, parentRequestId, caller, agent, tool, ok, exitCode, errorCode, durationMs } = {}) {
   return writeEntry(baseEntry('result', {
     requestId,
@@ -319,6 +341,7 @@ module.exports = {
   recordDecision,
   recordResult,
   recordApproval,
+  recordCapabilityDeny,
   getAuditHealth,
   MAX_ARGS_BYTES,
   MAX_BYTES: MAX_ARGS_BYTES,

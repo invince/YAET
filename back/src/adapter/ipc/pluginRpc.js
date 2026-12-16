@@ -54,8 +54,13 @@ function readExternalManifest(pluginId, { dir = null } = {}) {
  * Build the dispatcher. Dependencies are injected so this is testable without
  * Electron: `getHandler(kind, channel)` returns the registered listener.
  */
-function createPluginRpc({ getManifest = readExternalManifest, getHandler, log = console } = {}) {
+function createPluginRpc({ getManifest = readExternalManifest, getHandler, log = console, onDeny = null } = {}) {
   function refuse(pluginId, kind, channel, verdict) {
+    // Audit writing is owned by the lifecycle/host (hard rule 1: adapters
+    // never import runtime/audit), so the composition root injects onDeny.
+    if (typeof onDeny === 'function') {
+      try { onDeny({ pluginId, surface: 'channel', name: `${kind}:${channel}`, code: verdict.code, message: verdict.message }); } catch {}
+    }
     log.warn?.(`[plugin-rpc] ${pluginId || '?'} ${kind} ${channel || '?'} → ${verdict.code}`);
     return { ok: false, error: { code: verdict.code, message: verdict.message } };
   }
@@ -130,9 +135,10 @@ function createPluginRpc({ getManifest = readExternalManifest, getHandler, log =
  * an ingress/result pair with `caller: plugin:<id>`, and it is what the handler
  * lookup reads from.
  */
-function initPluginRpc(ipcMain, { log = console, getManifest } = {}) {
+function initPluginRpc(ipcMain, { log = console, getManifest, onDeny } = {}) {
   const rpc = createPluginRpc({
     getManifest,
+    onDeny,
     getHandler: (kind, channel) => getRegisteredHandler(ipcMain, kind, channel),
     log,
   });

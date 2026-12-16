@@ -19,6 +19,7 @@ const { RemoteSession } = require('./remoteSession');
 const { ConnectorBridge } = require('./connectorBridge');
 const { installTerminalBridge } = require('./terminalBridge');
 const { planSandbox } = require('./sandbox');
+const { recordCapabilityDeny } = require('../../audit/auditLog');
 
 function jsonSnapshot(value) {
   if (value === undefined) return null;
@@ -598,6 +599,7 @@ class PluginRuntimeHost {
 
         default: {
           const pluginId = this.plugin && this.plugin.manifest ? this.plugin.manifest.id : 'unknown';
+          recordCapabilityDeny({ pluginId, surface: 'capability', name: msg.cap, code: 'PLUGIN_CAPABILITY_UNKNOWN', message: `Unknown plugin capability: ${msg.cap}` });
           this.log.warn(
             `[pluginRuntime] ${pluginId} requested unknown capability '${msg.cap}' `
             + '(PLUGIN_CAPABILITY_UNKNOWN)',
@@ -762,6 +764,7 @@ class PluginRuntimeHost {
       verdict = checkChannel({ pluginId, manifest, kind: 'send', channel });
     }
     if (!verdict.ok) {
+      recordCapabilityDeny({ pluginId, surface: 'channel', name: `${kind}:${channel}`, code: verdict.code, message: verdict.message });
       this.log.warn(
         `[pluginRuntime] ${pluginId} refused ${kind}:${channel} (${verdict.code})`,
       );
@@ -771,6 +774,7 @@ class PluginRuntimeHost {
 
     const verb = ENTRY_VERBS[channel] || TOOL_VERBS[channel];
     if (effectForVerb(verb) === 'privilege') {
+      recordCapabilityDeny({ pluginId, surface: 'channel', name: `${kind}:${channel}`, code: 'PLUGIN_CHANNEL_FORBIDDEN', message: `Channel '${channel}' is a privilege action` });
       this.log.warn(
         `[pluginRuntime] ${pluginId} refused ${kind}:${channel}: privilege channel`,
       );
