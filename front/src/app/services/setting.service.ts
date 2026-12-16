@@ -12,7 +12,7 @@ import {ProfileService} from './profile.service';
 import {Group} from '../domain/Group';
 import packageJson from '../../../../package.json';
 import {RemoteDesktopSettings} from '../domain/setting/RemoteDesktopSettings';
-import {AiSettings} from '../domain/setting/AiSettings';
+import {AiSettings, migrateAiProviders} from '../domain/setting/AiSettings';
 import {FileExplorerSettings} from '../domain/setting/FileExplorerSettings';
 import {TerminalSettings} from '../domain/setting/TerminalSettings';
 import {LogService} from './log.service';
@@ -132,6 +132,9 @@ export class SettingService extends ConfigStoreService<MySettings> {
     if (!ai.contextOptimization) {
       ai.contextOptimization = { enabled: true, level: 2, idleSummary: true, maxContextTokens: 4000 };
     }
+    // D2: upgrade the single-provider config into a provider list (idempotent)
+    // and keep the mirror fields in sync with the active provider.
+    migrateAiProviders(ai);
   }
 
   private validateFileExplorerSettings(fileExplorer: FileExplorerSettings) {

@@ -5,6 +5,7 @@ const path = require('path');
 const { fetchModels, callChat, callChatStream } = require('../../ai/aiClient');
 const { getToolDefinitions } = require('../../ai/toolDefinitions');
 const { functionCallLoop } = require('../../ai/functionLoop');
+const { allowedToolNames, filterToolDefinitions } = require('../../../runtime/ai/providerTools');
 
 const lastSentTimestamps = new Map();
 
@@ -102,9 +103,11 @@ function initAiChatIpcHandler(log, getSettings) {
 }
 
 function initAiToolsIpcHandler(log, runtime, getSettings) {
-  ipcMain.handle('ai.send-with-tools', async (event, { apiUrl, token, model, messages, crossSessionAccess, useContext, chatSessionId, activeTabId }) => {
-    const toolDefs = getToolDefinitions();
+  ipcMain.handle('ai.send-with-tools', async (event, { apiUrl, token, model, messages, crossSessionAccess, useContext, chatSessionId, activeTabId, providerId }) => {
     const settings = getSettings ? getSettings() : null;
+    // D2: a provider's tool whitelist is enforced here, in main - the renderer
+    // cannot widen its own tool set.
+    const toolDefs = filterToolDefinitions(getToolDefinitions(), allowedToolNames(settings?.ai, providerId));
     const useContextSetting = useContext !== false && settings?.ai?.useContext !== false;
     if (useContextSetting) {
       injectSessionContext(runtime, messages, getSettings, crossSessionAccess, chatSessionId, activeTabId);

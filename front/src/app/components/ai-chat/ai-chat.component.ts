@@ -23,6 +23,7 @@ import {AiChatService} from '../../services/ai-chat.service';
 import {AiService} from '../../services/ai.service';
 import {ElectronTerminalService} from '../../services/electron/electron-terminal.service';
 import {SettingStorageService} from '../../services/setting-storage.service';
+import {recordAiUsage} from '../../domain/setting/AiSettings';
 import {TabService} from '../../services/tab.service';
 import {TerminalInstanceService} from '../../services/terminal-instance.service';
 import {ElectronService} from '../../services/electron/electron.service';
@@ -1113,7 +1114,17 @@ export class AiChatComponent implements OnInit, AfterViewInit {
     this.sessionTokens.completion += c;
     this.sessionTokens.total += t;
     this.historyService.addSessionTokens(this.currentSessionId, usage);
+    // D2: per-provider lifetime totals; persisted at most every 5s.
+    if (recordAiUsage(this.settingStorage.settings?.ai, usage)) this.persistUsageThrottled();
     this.cdr.detectChanges();
+  }
+
+  private lastUsageSave = 0;
+  private persistUsageThrottled(): void {
+    const now = Date.now();
+    if (now - this.lastUsageSave < 5000) return;
+    this.lastUsageSave = now;
+    try { this.settingService.save(); } catch { /* usage is best-effort */ }
   }
 
   formatTokens(n: number): string {
