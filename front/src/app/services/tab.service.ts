@@ -1,5 +1,6 @@
 import {Injectable} from '@angular/core';
 import {TabInstance} from '../domain/TabInstance';
+import {ProfileCategory} from '../domain/profile/Profile';
 
 @Injectable({
   providedIn: 'root'
@@ -14,6 +15,10 @@ export class TabService {
   public splitRatio: number = 50;
   public splitDirection: 'vertical' | 'horizontal' = 'vertical';
   public activePane: number = 0;
+  /** C2: mirror keystrokes from the active terminal into every other
+   *  connected terminal tab (both split panes). Runtime-only on purpose:
+   *  a broadcast mode must never survive a restart silently. */
+  public broadcastInput: boolean = false;
 
   constructor() { }
 
@@ -24,6 +29,18 @@ export class TabService {
 
   getTabsForPane(paneId: number): TabInstance[] {
     return this._tabs.filter(t => t.paneId === paneId);
+  }
+
+  /**
+   * Connected terminal tabs that should receive a broadcast keystroke:
+   * every terminal session except the source. File explorers and remote
+   * desktops are excluded - they have no keystroke stream to mirror.
+   */
+  broadcastTargets(sourceId: string): TabInstance[] {
+    return this._tabs.filter(t =>
+      t.id !== sourceId
+      && t.category === ProfileCategory.TERMINAL
+      && t.connected);
   }
 
   connected(id: string) {

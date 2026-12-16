@@ -12,6 +12,12 @@
       <mat-icon [class.recording-active]="isRecording">{{ isRecording ? 'stop_circle' : 'fiber_manual_record' }}</mat-icon>
     </button>
     }
+    <button mat-icon-button (click)="toggleBroadcast()" [title]="broadcastInput ? 'Stop broadcasting input' : 'Broadcast input to all terminals'" class="toolbar-button">
+      <mat-icon [class.recording-active]="broadcastInput">cell_tower</mat-icon>
+    </button>
+    <button mat-icon-button (click)="cloneSession()" title="Clone session" class="toolbar-button">
+      <mat-icon>content_copy</mat-icon>
+    </button>
   </div>
   }
   @if (!isSsh) {
@@ -23,6 +29,12 @@
     <mat-icon>{{ isRecording ? 'stop_circle' : 'fiber_manual_record' }}</mat-icon>
   </button>
   }
+  <button mat-icon-button (click)="toggleBroadcast()" [title]="broadcastInput ? 'Stop broadcasting input' : 'Broadcast input to all terminals'" class="terminal-search-fab" style="right: 112px;">
+    <mat-icon>cell_tower</mat-icon>
+  </button>
+  <button mat-icon-button (click)="cloneSession()" title="Clone session" class="terminal-search-fab" style="right: 168px;">
+    <mat-icon>content_copy</mat-icon>
+  </button>
   }
   @if (searchVisible) {
   <div class="terminal-search" (keydown)="onSearchKeydown($event)">

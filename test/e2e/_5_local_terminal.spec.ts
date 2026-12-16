@@ -109,6 +109,53 @@ test.describe('5b. Local Terminal — real PTY smoke', () => {
 
   test.use({ useRealPty: true });
 
+  test('clones a terminal into an independent tab', async ({ mainWindow }) => {
+    await mainWindow.locator('app-sidebar button[aria-label="Local Terminal"]').click();
+    await expect(mainWindow.locator('app-terminal .xterm')).toBeVisible({timeout: 10000});
+    await mainWindow.waitForTimeout(1000);
+
+    const tabs = mainWindow.locator('.mat-mdc-tab-labels .mat-mdc-tab');
+    await expect(tabs).toHaveCount(1);
+    await mainWindow.locator('app-terminal button[title="Clone session"]').click();
+    await expect(tabs).toHaveCount(2, {timeout: 10000});
+  });
+
+  test('broadcasts input to the other terminal when enabled', async ({ mainWindow }) => {
+    await mainWindow.locator('app-sidebar button[aria-label="Local Terminal"]').click();
+    const xterm = mainWindow.locator('app-terminal .xterm');
+    await expect(xterm).toBeVisible({timeout: 10000});
+    await mainWindow.waitForTimeout(1500);
+
+    // second, independent shell
+    await mainWindow.locator('app-terminal button[title="Clone session"]').click();
+    await mainWindow.waitForTimeout(1500);
+
+    await mainWindow.locator('app-terminal button[title="Broadcast input to all terminals"]').click();
+
+    const marker = `bcast-${Date.now()}`;
+    await xterm.click();
+    await mainWindow.keyboard.type(`echo ${marker}`, {delay: 30});
+    await mainWindow.keyboard.press('Enter');
+    await mainWindow.waitForTimeout(1500);
+
+    // Switch to the first shell and read its history: the broadcast command
+    // ran there too, which a lost keystroke would not show.
+    await mainWindow.locator('.mat-mdc-tab-labels .mat-mdc-tab').nth(0).click();
+    await mainWindow.waitForTimeout(1500);
+    await xterm.click();
+    await mainWindow.keyboard.type('history | tail -4');
+    await mainWindow.keyboard.press('Enter');
+    await mainWindow.waitForTimeout(1500);
+
+    const seen = await mainWindow.evaluate((m) => {
+      const rows = document.querySelector('app-terminal')?.shadowRoot?.querySelectorAll('.xterm-rows > div');
+      if (!rows) return false;
+      for (const row of Array.from(rows)) if (row.textContent?.includes(m)) return true;
+      return false;
+    }, marker);
+    expect(seen).toBeTruthy();
+  });
+
   test('opens real terminal, sends command, receives output', async ({ mainWindow, tempUserData }) => {
     const btn = mainWindow.locator('app-sidebar button[aria-label="Local Terminal"]');
     await expect(btn).toBeVisible();

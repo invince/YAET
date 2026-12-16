@@ -253,7 +253,7 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     // Send user input back to Electron main process (dispose previous:
     // initTab runs on every session switch, onData would stack otherwise).
     this.terminalOnDataDisposable?.dispose();
-    this.terminalOnDataDisposable = this.xtermUnderlying.onData(data => this.electron.sendTerminalInput(this.session.id, data));
+    this.terminalOnDataDisposable = this.xtermUnderlying.onData(data => this.sendInput(data));
 
     // Push current pty size immediately: the SSH backend defaults to 80x24
     // when cols/rows are absent, which desyncs wrapping (long lines overwrite
@@ -289,6 +289,38 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
    * shows an in-app notification, 'full' also forwards to main for an OS
    * notification + webhook POST (renderer CSP forbids arbitrary connects).
    */
+  /** C2: send a keystroke to this terminal, and to every other connected
+   *  terminal when broadcast is on (split panes / cluster-wide commands). */
+  private sendInput(data: string): void {
+    this.electron.sendTerminalInput(this.session.id, data);
+    if (!this.tabService.broadcastInput) return;
+    for (const target of this.tabService.broadcastTargets(this.session.id)) {
+      this.electron.sendTerminalInput(target.id, data);
+    }
+  }
+
+  /** C2: toggle input broadcast; runtime-only, resets on restart. */
+  toggleBroadcast(): void {
+    this.tabService.broadcastInput = !this.tabService.broadcastInput;
+    if (this.tabService.broadcastInput) {
+      this.notification.warn('Input broadcast ON: keystrokes go to every connected terminal');
+    } else {
+      this.notification.info('Input broadcast off');
+    }
+  }
+
+  get broadcastInput(): boolean {
+    return this.tabService.broadcastInput;
+  }
+
+  /** C2: open an independent session for the same profile (no shared state:
+   *  a new Session means a new terminal id and a new backend connection). */
+  cloneSession(): void {
+    if (!this.session) return;
+    const cloned = this.sessionService.cloneSession(this.session);
+    if (!cloned) this.notification.error('Could not clone this session');
+  }
+
   /**
    * Roadmap C1: record this terminal to an asciinema .cast. Output/input/
    * resize are captured in the main process; this only toggles the session id.

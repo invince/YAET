@@ -1,5 +1,5 @@
 import {Injectable, Injector} from '@angular/core';
-import {CUSTOM_PROFILE, LOCAL_TERMINAL, Profile} from '../domain/profile/Profile';
+import {CUSTOM_PROFILE, LOCAL_TERMINAL, Profile, ProfileCategory} from '../domain/profile/Profile';
 import {LocalTerminalSession} from '../domain/session/LocalTerminalSession';
 import {PluginSession} from '../domain/session/PluginSession';
 import {Session} from '../domain/session/Session';
@@ -178,6 +178,21 @@ export class SessionService {
         this.electronTerm.openCustomSession(customProfile);
       }
     }
+  }
+
+  /**
+   * C2: clone a session into a new tab. The new Session comes from the same
+   * factory as a fresh open, so it gets its own id/connection - the clone
+   * never shares the original's PTY or state.
+   */
+  cloneSession(session: Session): Session | null {
+    if (!session?.profile) return null;
+    const tab = this.tabService.tabs.find(t => t.id === session.id);
+    const cloned = this.create(session.profile, session.profileType);
+    const newTab = new TabInstance(tab ? tab.category : ProfileCategory.TERMINAL, cloned);
+    if (tab) newTab.name = tab.name;
+    this.tabService.addTab(newTab);
+    return cloned;
   }
 
   reconnect(i: number) {
