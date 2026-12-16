@@ -92,6 +92,7 @@ const CORE_INVOKE_CHANNELS = [
   'cloud.upload',
   'cloud.download',
   'setting.backup',
+  'setting.backup.restore',
   'local-file.save-temp',
   'local-file.open',
   'local-file.read',

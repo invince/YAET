@@ -263,6 +263,24 @@ export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {
     });
   }
 
+  restore() {
+    this.spinner.show();
+    this.processing = true;
+    this.cloudService.restore().then((response) => {
+      this.spinner.hide();
+      if (response.succeed) {
+        this.notification.info(this.translate.instant('CLOUD.RESTORED') + ': ' + response.ok.join(', '));
+      } else {
+        this.notification.error(this.translate.instant('CLOUD.RESTORE_FAILED') + ': ' + response.ko);
+      }
+      this.processing = false;
+    }).catch((err) => {
+      this.spinner.hide();
+      this.processing = false;
+      this.notification.error(this.translate.instant('CLOUD.RESTORE_FAILED') + ': ' + err.message);
+    });
+  }
+
   getItemControlName(item: string) {
     return 'items_' + item;
   }

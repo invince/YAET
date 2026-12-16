@@ -52,6 +52,7 @@ import {
   SETTINGS_RELOAD,
   SETTINGS_SAVE,
   SETTING_BACKUP,
+  SETTING_BACKUP_RESTORE,
   TUNNELS_LIST,
   TUNNELS_START,
   TUNNELS_STATUS_CHANGED,
@@ -424,6 +425,13 @@ export class ElectronService extends AbstractElectronService {
   async backupSettings(items: string[]): Promise<CloudResponse | undefined> {
     if (this.ipc) {
       return await this.ipc.invoke(SETTING_BACKUP, { items });
+    }
+    return undefined;
+  }
+
+  async restoreSettings(): Promise<CloudResponse | undefined> {
+    if (this.ipc) {
+      return await this.ipc.invoke(SETTING_BACKUP_RESTORE, {});
     }
     return undefined;
   }

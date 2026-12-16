@@ -150,6 +150,7 @@ const ENTRY_VERBS = Object.freeze({
   'settings.save': VERB.FILES_WRITE,
   'settings.reload': VERB.FILES_READ,
   'setting.backup': VERB.FILES_WRITE,
+  'setting.backup.restore': VERB.FILES_WRITE,
   'cloud.save': VERB.FILES_WRITE,
   'cloud.reload': VERB.FILES_READ,
   'cloud.upload': VERB.FILES_WRITE,

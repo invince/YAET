@@ -98,4 +98,9 @@ export class CloudService extends EncryptedConfigStoreService<CloudSettings> {
     const result = await this.electron.backupSettings(items);
     return result ?? { succeed: false, ok: [], ko: ['Backup failed: no response from backend'] };
   }
+
+  async restore(): Promise<CloudResponse> {
+    const result = await this.electron.restoreSettings();
+    return result ?? { succeed: false, ok: [], ko: ['Restore failed: no response from backend'] };
+  }
 }

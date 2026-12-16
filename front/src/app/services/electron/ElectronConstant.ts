@@ -75,6 +75,7 @@ export const CLOUD_RELOAD = 'cloud.reload';
 export const CLOUD_UPLOAD = 'cloud.upload';
 export const CLOUD_DOWNLOAD = 'cloud.download';
 export const SETTING_BACKUP = 'setting.backup';
+export const SETTING_BACKUP_RESTORE = 'setting.backup.restore';
 //#endregion "Cloud"
 
 //#region "Proxies"
