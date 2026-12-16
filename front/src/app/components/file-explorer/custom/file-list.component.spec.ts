@@ -1,5 +1,6 @@
 import {of, Subject, throwError} from 'rxjs';
 import {FileListComponent} from './file-list.component';
+import {FileOpsService} from './file-ops.service';
 import {Profile, ProfileCategory} from '../../../domain/profile/Profile';
 
 /**
@@ -37,7 +38,7 @@ describe('FileListComponent open/edit flow', () => {
     };
     const dialog = overrides.dialog || {open: jasmine.createSpy('open')};
     const component = new FileListComponent(
-      api, {} as any, local, {} as any, {} as any, {} as any, dialog, {} as any,
+      new FileOpsService(api), {} as any, local, {} as any, {} as any, {} as any, dialog, {} as any,
     );
     (component as any).ajaxSettings = {url: '/api/v1/scp/id', downloadUrl: '/api/v1/scp/download/id', uploadUrl: '/api/v1/scp/upload/id'};
     component.path = '/home/tester';
@@ -118,7 +119,7 @@ describe('FileListComponent copyCurrentPath', () => {
       error: jasmine.createSpy('error'),
     };
     const component = new FileListComponent(
-      api as any, {} as any, local as any, {} as any, {} as any, {} as any, dialog as any, notification as any,
+      new FileOpsService(api as any), {} as any, local as any, {} as any, {} as any, {} as any, dialog as any, notification as any,
     );
     return {component, notification};
   }
@@ -247,7 +248,7 @@ describe('FileListComponent behaviour', () => {
       ...overrides.notification,
     };
     const component = new FileListComponent(
-      api as any, dragDrop as any, local as any, tabService as any,
+      new FileOpsService(api as any), dragDrop as any, local as any, tabService as any,
       sessionService as any, profileService as any, dialog as any, notification as any,
     );
     component.ajaxSettings = overrides.ajaxSettings === undefined
@@ -1279,7 +1280,7 @@ describe('FileListComponent behaviour', () => {
       const consoleError = spyOn(console, 'error');
       const {component} = make();
       const blob = {arrayBuffer: () => Promise.reject(new Error('gone'))} as any;
-      (component as any).api.download.and.returnValue(of(blob));
+      (component as any).fileOps.api.download.and.returnValue(of(blob));
 
       component.handleFileDoubleClick(item('a.txt'));
       await flush();
@@ -1400,7 +1401,7 @@ describe('FileListComponent behaviour', () => {
       expect(api.read).toHaveBeenCalled();
       fileChanges.next('/tmp/w');
       await flush();
-      expect((component as any).api.upload).toHaveBeenCalled();
+      expect((component as any).fileOps.api.upload).toHaveBeenCalled();
     });
 
     it('ngOnDestroy unsubscribes, unwatches and removes resize listeners', () => {

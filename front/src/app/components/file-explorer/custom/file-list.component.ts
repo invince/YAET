@@ -20,13 +20,15 @@ import {TabInstance} from '../../../domain/TabInstance';
 import {DragDropTransferService} from '../../../services/drag-drop-transfer.service';
 import {SessionService} from '../../../services/session.service';
 import {LocalFileWatcherService} from '../../../services/electron/local-file.watcher.service';
-import {FileItem, FileSystemApiService} from '../../../services/file-system/file-system-api.service';
+import {FileItem} from '../../../services/file-system/file-system-api.service';
 import {FileEditorDialogComponent} from './file-editor-dialog.component';
 import {FolderNameDialogComponent} from './folder-name-dialog.component';
 import {RenameDialogComponent} from './rename-dialog.component';
 import {ProfileService} from '../../../services/profile.service';
 import {TabService} from '../../../services/tab.service';
 import {NotificationService} from '../../../services/notification.service';
+import {FileSelectionStore} from './file-selection.store';
+import {FileOpsService} from './file-ops.service';
 
 @Component({
     selector: 'app-file-list',
@@ -63,17 +65,25 @@ export class FileListComponent implements OnInit, OnDestroy {
     isEditingPath = false;
     editPath = '';
     isSaving = false;
-    clipboard: FileItem[] = [];
-    clipboardMode: 'copy' | 'cut' | null = null;
-    clipboardSourcePath = '';
     isDraggingOver = false;
     isDraggingFromAnotherTab = false;
     draggedItem: FileItem | null = null;
     dragOverFolder: FileItem | null = null;
     
-    // Selection (tracking paths strings to ensure stability across refreshes)
-    selection = new Set<string>();
-    lastSelected: FileItem | null = null; // We still keep the item object for lastSelected anchor, but need to handle staleness
+    // Selection + clipboard state lives in a plain store (E3 split). These
+    // getters keep the template bindings (selection.size, ...) unchanged.
+    private sel = new FileSelectionStore();
+    get selection(): Set<string> { return this.sel.selection; }
+    // Compatibility accessors: the state lives in the store, but the component
+    // keeps the old public shape (template + existing component spec).
+    get clipboard(): FileItem[] { return this.sel.clipboard; }
+    set clipboard(value: FileItem[]) { this.sel.clipboard = value; }
+    get clipboardMode(): 'copy' | 'cut' | null { return this.sel.clipboardMode; }
+    set clipboardMode(value: 'copy' | 'cut' | null) { this.sel.clipboardMode = value; }
+    get clipboardSourcePath(): string { return this.sel.clipboardSourcePath; }
+    set clipboardSourcePath(value: string) { this.sel.clipboardSourcePath = value; }
+    get lastSelected(): FileItem | null { return this.sel.lastSelected; }
+    set lastSelected(value: FileItem | null) { this.sel.lastSelected = value; }
 
     // Favorites
     filteredFavorites: string[] = [];
@@ -104,7 +114,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     @ViewChild(MatSort) sort!: MatSort;
 
     constructor(
-        private api: FileSystemApiService,
+        private fileOps: FileOpsService,
         private dragDropService: DragDropTransferService,
         private localFileService: LocalFileWatcherService,
         private tabService: TabService,
@@ -152,7 +162,7 @@ export class FileListComponent implements OnInit, OnDestroy {
         this.isLoading = true;
         this.loadError = null;
         this.readSub?.unsubscribe();
-        this.readSub = this.api.read(this.ajaxSettings.url, this.path).pipe(takeUntil(this.destroy$)).subscribe({
+        this.readSub = this.fileOps.read(this.ajaxSettings.url, this.path).pipe(takeUntil(this.destroy$)).subscribe({
             next: (res) => {
                 if (res.error) {
                     this.isLoading = false;
@@ -231,8 +241,7 @@ export class FileListComponent implements OnInit, OnDestroy {
             // Ensure path ends with / before appending if not root
             const separator = this.path.endsWith('/') ? '' : '/';
             this.path = `${this.path}${separator}${item.name}`;
-            this.selection.clear();
-            this.lastSelected = null;
+            this.sel.clear();
             this.isEditingPath = false;
             this.pathChange.emit(this.path);
             this.refresh();
@@ -303,8 +312,7 @@ export class FileListComponent implements OnInit, OnDestroy {
         const parts = this.path.split('/').filter(p => p);
         parts.pop();
         this.path = parts.length > 0 ? '/' + parts.join('/') : '/';
-        this.selection.clear();
-        this.lastSelected = null;
+        this.sel.clear();
         this.isEditingPath = false;
         this.pathChange.emit(this.path);
         this.refresh();
@@ -321,20 +329,8 @@ export class FileListComponent implements OnInit, OnDestroy {
     download(item: FileItem) {
         if (!this.ajaxSettings?.downloadUrl) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-
-        this.api.download(this.ajaxSettings.downloadUrl, fullPath, [item.name]).pipe(takeUntil(this.destroy$)).subscribe({
-            next: (blob) => {
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = item.name;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                window.URL.revokeObjectURL(url);
-            },
+        this.fileOps.download(this.ajaxSettings.downloadUrl, this.path, [item.name]).pipe(takeUntil(this.destroy$)).subscribe({
+            next: (blob) => this.fileOps.saveBlob(blob, item.name),
             error: (err) => {
                 console.error('Error downloading file', err);
                 alert('Failed to download file: ' + (err.error?.error?.message || err.message));
@@ -345,10 +341,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     deleteItem(item: FileItem) {
         if (!confirm(`Are you sure you want to delete ${item.name}?`)) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-
-        this.api.delete(this.ajaxSettings.url, fullPath, [item]).pipe(takeUntil(this.destroy$)).subscribe({
+        this.fileOps.delete(this.ajaxSettings.url, this.path, [item]).pipe(takeUntil(this.destroy$)).subscribe({
             next: () => {
                 this.refresh();
             },
@@ -367,11 +360,8 @@ export class FileListComponent implements OnInit, OnDestroy {
 
         dialogRef.afterClosed().pipe(takeUntil(this.destroy$)).subscribe(newName => {
             if (newName) {
-                const separator = this.path.endsWith('/') ? '' : '/';
-                const fullPath = `${this.path}${separator}`;
-
                 this.isSaving = true;
-                this.api.rename(this.ajaxSettings.url, fullPath, item.name, newName).pipe(takeUntil(this.destroy$)).subscribe({
+                this.fileOps.rename(this.ajaxSettings.url, this.path, item.name, newName).pipe(takeUntil(this.destroy$)).subscribe({
                     next: () => {
                         this.isSaving = false;
                         this.refresh();
@@ -394,10 +384,7 @@ export class FileListComponent implements OnInit, OnDestroy {
 
         dialogRef.afterClosed().pipe(takeUntil(this.destroy$)).subscribe(folderName => {
             if (folderName) {
-                const separator = this.path.endsWith('/') ? '' : '/';
-                const fullPath = `${this.path}${separator}`;
-
-                this.api.create(this.ajaxSettings.url, fullPath, folderName, 'folder').pipe(takeUntil(this.destroy$)).subscribe({
+                this.fileOps.create(this.ajaxSettings.url, this.path, folderName, 'folder').pipe(takeUntil(this.destroy$)).subscribe({
                     next: () => {
                         this.refresh();
                     },
@@ -483,10 +470,7 @@ export class FileListComponent implements OnInit, OnDestroy {
         if (!this.ajaxSettings?.downloadUrl) return;
 
         // Download file content first
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-
-        this.api.download(this.ajaxSettings.downloadUrl, fullPath, [item.name]).pipe(takeUntil(this.destroy$)).subscribe(blob => {
+        this.fileOps.download(this.ajaxSettings.downloadUrl, this.path, [item.name]).pipe(takeUntil(this.destroy$)).subscribe(blob => {
             const reader = new FileReader();
             reader.onload = () => {
                 if (this.destroyed) return;
@@ -503,7 +487,7 @@ export class FileListComponent implements OnInit, OnDestroy {
                         // the remote file was gone if the upload failed, and the
                         // delete/upload pair could disagree about the path.
                         const file = new File([result], item.name, { type: 'text/plain' });
-                        this.api.upload(this.ajaxSettings.uploadUrl, fullPath, file, true).pipe(takeUntil(this.destroy$)).subscribe({
+                        this.fileOps.upload(this.ajaxSettings.uploadUrl, this.path, file, true).pipe(takeUntil(this.destroy$)).subscribe({
                             next: () => {
                                 this.isSaving = false;
                                 this.refresh();
@@ -530,8 +514,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     navigateToPath() {
         if (this.editPath && this.editPath.trim()) {
             this.path = this.editPath.trim();
-            this.selection.clear();
-            this.lastSelected = null;
+            this.sel.clear();
             this.pathChange.emit(this.path);
             this.isEditingPath = false;
             this.refresh();
@@ -611,29 +594,23 @@ export class FileListComponent implements OnInit, OnDestroy {
     }
 
     copyItems(items: FileItem[]) {
-        this.clipboard = items;
-        this.clipboardMode = 'copy';
-        this.clipboardSourcePath = this.path;
+        this.sel.copy(items, this.path);
     }
 
     cutItems(items: FileItem[]) {
-        this.clipboard = items;
-        this.clipboardMode = 'cut';
-        this.clipboardSourcePath = this.path;
+        this.sel.cut(items, this.path);
     }
 
     pasteItems() {
-        if (this.clipboard.length === 0 || !this.clipboardMode) return;
+        if (!this.sel.canPaste()) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const targetPath = `${this.path}${separator}`;
-        const sourceSeparator = this.clipboardSourcePath.endsWith('/') ? '' : '/';
-        const sourcePath = `${this.clipboardSourcePath}${sourceSeparator}`;
-        const names = this.clipboard.map(item => item.name);
+        const targetPath = this.path;
+        const sourcePath = this.sel.clipboardSourcePath;
+        const names = this.sel.clipboard.map(item => item.name);
 
-        if (this.clipboardMode === 'copy') {
+        if (this.sel.clipboardMode === 'copy') {
             this.isSaving = true;
-            this.api.copy(this.ajaxSettings.url, sourcePath, targetPath, names).pipe(takeUntil(this.destroy$)).subscribe({
+            this.fileOps.copy(this.ajaxSettings.url, sourcePath, targetPath, names).pipe(takeUntil(this.destroy$)).subscribe({
                 next: () => {
                     this.isSaving = false;
                     this.refresh();
@@ -644,14 +621,12 @@ export class FileListComponent implements OnInit, OnDestroy {
                     alert('Failed to copy items');
                 }
             });
-        } else if (this.clipboardMode === 'cut') {
+        } else if (this.sel.clipboardMode === 'cut') {
             this.isSaving = true;
-            this.api.move(this.ajaxSettings.url, sourcePath, targetPath, names).pipe(takeUntil(this.destroy$)).subscribe({
+            this.fileOps.move(this.ajaxSettings.url, sourcePath, targetPath, names).pipe(takeUntil(this.destroy$)).subscribe({
                 next: () => {
                     this.isSaving = false;
-                    this.clipboard = [];
-                    this.clipboardMode = null;
-                    this.clipboardSourcePath = '';
+                    this.sel.clearClipboard();
                     this.refresh();
                 },
                 error: (err: any) => {
@@ -664,7 +639,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     }
 
     canPaste(): boolean {
-        return this.clipboard.length > 0 && this.clipboardMode !== null;
+        return this.sel.canPaste();
     }
 
     onDragOver(event: DragEvent) {
@@ -709,16 +684,13 @@ export class FileListComponent implements OnInit, OnDestroy {
     uploadFiles(files: FileList) {
         if (!this.ajaxSettings?.uploadUrl) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-
         this.isSaving = true;
         let uploadCount = 0;
         const totalFiles = files.length;
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
-            this.api.upload(this.ajaxSettings.uploadUrl, fullPath, file).pipe(takeUntil(this.destroy$)).subscribe({
+            this.fileOps.upload(this.ajaxSettings.uploadUrl, this.path, file).pipe(takeUntil(this.destroy$)).subscribe({
                 next: () => {
                     uploadCount++;
                     if (uploadCount === totalFiles) {
@@ -811,11 +783,10 @@ export class FileListComponent implements OnInit, OnDestroy {
         this.dragOverFolder = null;
 
         if (this.draggedItem && this.draggedItem.name !== targetFolder.name) {
-            const separator = this.path.endsWith('/') ? '' : '/';
-            const targetPath = `${this.path}${separator}${targetFolder.name}/`;
+            const targetPath = `${this.fileOps.dirPath(this.path)}${targetFolder.name}/`;
 
             this.isSaving = true;
-            this.api.move(this.ajaxSettings.url, this.path + separator, targetPath, [this.draggedItem.name]).pipe(takeUntil(this.destroy$)).subscribe({
+            this.fileOps.move(this.ajaxSettings.url, this.path, targetPath, [this.draggedItem.name]).pipe(takeUntil(this.destroy$)).subscribe({
                 next: () => {
                     this.isSaving = false;
                     this.refresh();
@@ -836,10 +807,8 @@ export class FileListComponent implements OnInit, OnDestroy {
         if (!dragData || !dragData.files || dragData.files.length === 0) return;
         if (!this.ajaxSettings?.uploadUrl || !dragData.ajaxSettings?.downloadUrl) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const targetPath = `${this.path}${separator}`;
-        const sourceSeparator = dragData.path.endsWith('/') ? '' : '/';
-        const sourcePath = `${dragData.path}${sourceSeparator}`;
+        const targetPath = this.path;
+        const sourcePath = dragData.path;
 
         this.isSaving = true;
         let transferCount = 0;
@@ -859,13 +828,13 @@ export class FileListComponent implements OnInit, OnDestroy {
             }
 
             // Download from source
-            this.api.download(dragData.ajaxSettings.downloadUrl, sourcePath, [file.name]).pipe(takeUntil(this.destroy$)).subscribe({
+            this.fileOps.download(dragData.ajaxSettings.downloadUrl, sourcePath, [file.name]).pipe(takeUntil(this.destroy$)).subscribe({
                 next: (blob) => {
                     // Convert blob to File object
                     const fileObj = new File([blob], file.name, { type: blob.type || 'application/octet-stream' });
 
                     // Upload to target
-                    this.api.upload(this.ajaxSettings.uploadUrl, targetPath, fileObj).pipe(takeUntil(this.destroy$)).subscribe({
+                    this.fileOps.upload(this.ajaxSettings.uploadUrl, targetPath, fileObj).pipe(takeUntil(this.destroy$)).subscribe({
                         next: () => {
                             transferCount++;
                             if (transferCount === totalFiles) {
@@ -897,76 +866,26 @@ export class FileListComponent implements OnInit, OnDestroy {
     }
 
 
-    // Selection methods
+    // Selection methods (state + rules live in FileSelectionStore)
     isSelected(item: FileItem): boolean {
-        return this.selection.has(item.name); // Using name as unique identifier in the current folder
+        return this.sel.isSelected(item);
     }
 
     onRowClick(event: MouseEvent, item: FileItem) {
-        // If meta key (Ctrl/Cmd) is pressed, toggle selection
-        if (event.ctrlKey || event.metaKey) {
-            if (this.selection.has(item.name)) {
-                this.selection.delete(item.name);
-            } else {
-                this.selection.add(item.name);
-                this.lastSelected = item;
-            }
-        }
-        // If shift key is pressed and we have a last selected item, select range
-        else if (event.shiftKey && this.lastSelected) {
-            // We need to find the index of the lastSelected item.
-            // Since objects might change (refresh), we should find by name.
-            const index1 = this.dataSource.data.findIndex(f => f.name === this.lastSelected!.name);
-            const index2 = this.dataSource.data.indexOf(item);
-
-            if (index1 !== -1 && index2 !== -1) {
-                const start = Math.min(index1, index2);
-                const end = Math.max(index1, index2);
-
-                this.selection.clear();
-
-                for (let i = start; i <= end; i++) {
-                    this.selection.add(this.dataSource.data[i].name);
-                }
-            } else {
-                // If anchor not found, just select current
-                this.selection.clear();
-                this.selection.add(item.name);
-                this.lastSelected = item;
-            }
-        }
-        // Normal click: just clear selection (unless we want to support single-select without modifiers, but user requested otherwise)
-        // User requested to enable it back: "也可以选中它"
-        else {
-            this.selection.clear();
-            this.selection.add(item.name); // Restore single selection
-            this.lastSelected = item;
-        }
+        this.sel.onClick(event, item, this.dataSource.data);
     }
 
     clearSelection() {
-        this.selection.clear();
-        this.lastSelected = null;
+        this.sel.clear();
     }
 
     downloadSelected() {
         if (!this.ajaxSettings?.downloadUrl || this.selection.size === 0) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-        const names = Array.from(this.selection);
+        const names = Array.from(this.sel.selection);
 
-        this.api.download(this.ajaxSettings.downloadUrl, fullPath, names).pipe(takeUntil(this.destroy$)).subscribe({
-            next: (blob) => {
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = names.length === 1 ? names[0] : 'download.zip';
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                window.URL.revokeObjectURL(url);
-            },
+        this.fileOps.download(this.ajaxSettings.downloadUrl, this.path, names).pipe(takeUntil(this.destroy$)).subscribe({
+            next: (blob) => this.fileOps.saveBlob(blob, names.length === 1 ? names[0] : 'download.zip'),
             error: (err) => {
                 console.error('Error downloading selected files', err);
                 alert('Failed to download selected files: ' + (err.error?.error?.message || err.message));
@@ -984,11 +903,9 @@ export class FileListComponent implements OnInit, OnDestroy {
 
         if (!confirm(msg)) return;
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
-        const items = this.dataSource.data.filter(item => this.selection.has(item.name));
+        const items = this.getSelectedItems();
 
-        this.api.delete(this.ajaxSettings.url, fullPath, items).pipe(takeUntil(this.destroy$)).subscribe({
+        this.fileOps.delete(this.ajaxSettings.url, this.path, items).pipe(takeUntil(this.destroy$)).subscribe({
             next: () => {
                 this.clearSelection();
                 this.refresh();
@@ -1001,15 +918,13 @@ export class FileListComponent implements OnInit, OnDestroy {
     }
 
     private getSelectedItems(): FileItem[] {
-        return this.dataSource.data.filter(item => this.selection.has(item.name));
+        return this.sel.selectedItemsOf(this.dataSource.data);
     }
 
     copySelected() {
         const items = this.getSelectedItems();
         if (items.length > 0) {
-            this.clipboard = items;
-            this.clipboardMode = 'copy';
-            this.clipboardSourcePath = this.path;
+            this.sel.copy(items, this.path);
             this.clearSelection();
         }
     }
@@ -1017,9 +932,7 @@ export class FileListComponent implements OnInit, OnDestroy {
     cutSelected() {
         const items = this.getSelectedItems();
         if (items.length > 0) {
-            this.clipboard = items;
-            this.clipboardMode = 'cut';
-            this.clipboardSourcePath = this.path;
+            this.sel.cut(items, this.path);
             this.clearSelection();
         }
     }
@@ -1076,10 +989,9 @@ export class FileListComponent implements OnInit, OnDestroy {
 
         this.isLoading = true; // Show spinner during download
 
-        const separator = this.path.endsWith('/') ? '' : '/';
-        const fullPath = `${this.path}${separator}`;
+        const fullPath = this.fileOps.dirPath(this.path);
 
-        this.api.download(this.ajaxSettings.downloadUrl, fullPath, [item.name]).pipe(takeUntil(this.destroy$)).subscribe({
+        this.fileOps.download(this.ajaxSettings.downloadUrl, this.path, [item.name]).pipe(takeUntil(this.destroy$)).subscribe({
             next: async (blob) => {
                 try {
                     const buffer = await blob.arrayBuffer();
@@ -1160,7 +1072,7 @@ export class FileListComponent implements OnInit, OnDestroy {
 
                 this.isSaving = true;
 
-                this.api.upload(meta.uploadUrl, meta.remotePath, file, true).pipe(takeUntil(this.destroy$)).subscribe({
+                this.fileOps.upload(meta.uploadUrl, meta.remotePath, file, true).pipe(takeUntil(this.destroy$)).subscribe({
                     next: () => {
                         this.isSaving = false;
                         console.log('Auto-uploaded file change for', meta.item.name);
