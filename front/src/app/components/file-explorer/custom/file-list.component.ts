@@ -22,6 +22,7 @@ import {SessionService} from '../../../services/session.service';
 import {LocalFileWatcherService} from '../../../services/electron/local-file.watcher.service';
 import {FileItem} from '../../../services/file-system/file-system-api.service';
 import {FileEditorDialogComponent} from './file-editor-dialog.component';
+import {CastReplayDialogComponent} from './cast-replay-dialog.component';
 import {FolderNameDialogComponent} from './folder-name-dialog.component';
 import {RenameDialogComponent} from './rename-dialog.component';
 import {ProfileService} from '../../../services/profile.service';
@@ -324,6 +325,23 @@ export class FileListComponent implements OnInit, OnDestroy {
         const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
         const i = Math.floor(Math.log(bytes) / Math.log(k));
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    /** Replay an asciinema recording (.cast) in a dialog instead of the text editor. */
+    replayCast(item: FileItem) {
+        if (!this.ajaxSettings?.downloadUrl) return;
+        this.fileOps.download(this.ajaxSettings.downloadUrl, this.path, [item.name]).pipe(takeUntil(this.destroy$)).subscribe({
+            next: (blob) => {
+                blob.text().then((content) => {
+                    if (this.destroyed) return;
+                    this.dialog.open(CastReplayDialogComponent, {width: '900px', data: {fileName: item.name, content}});
+                });
+            },
+            error: (err) => {
+                console.error('Error loading recording', err);
+                alert('Failed to load recording: ' + (err.error?.error?.message || err.message));
+            }
+        });
     }
 
     download(item: FileItem) {
