@@ -48,6 +48,12 @@ export class ElectronTerminalService extends AbstractElectronService {
     this.ipc.send(SESSION_OPEN_LOCAL_TERMINAL, { id: session.id, terminalExec: localProfile.execPath });
   }
 
+  /** Forward a completion signal to main for OS notification + webhook (C3). */
+  notifyCompletion(payload: { title: string; text: string; session: string }): Promise<any> {
+    if (!this.ipc) return Promise.resolve(null);
+    return this.ipc.invoke('terminal.notify', payload).catch(() => null);
+  }
+
   sendTerminalInput(terminalId: string, input: string) {
     if (this.ipc) {
       this.ipc.send(TERMINAL_INPUT, { id: terminalId, input: input });

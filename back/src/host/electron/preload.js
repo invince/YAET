@@ -46,6 +46,7 @@ const CORE_SEND_CHANNELS = [
 
 const CORE_INVOKE_CHANNELS = [
   'settings.get',
+  'terminal.notify',
   'app.startup-error',
   'plugins.list',
   'plugins.getMergedManifest',

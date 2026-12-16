@@ -501,6 +501,10 @@ function initHandlerBeforeSettingLoad() {
 
   initKnownHostsIpcHandler(log, mainWindow);
 
+  // Command-completion notifications (roadmap C3): OS notification + webhook
+  // POST happen in main because the renderer CSP forbids arbitrary connects.
+  require("../../adapter/ipc/terminalNotify").initTerminalNotifyIpc(ipcMain, { log });
+
   initLocalFileHandler(log, mainWindow);
 
   // Allow renderer to check if settings were already loaded before its listener registered

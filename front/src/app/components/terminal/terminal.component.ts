@@ -24,6 +24,9 @@ import {TabInstance} from '../../domain/TabInstance';
 import {ElectronTerminalService} from '../../services/electron/electron-terminal.service';
 import {TabService} from '../../services/tab.service';
 import {TerminalInstanceService} from '../../services/terminal-instance.service';
+import {NotificationService} from '../../services/notification.service';
+import {SettingStorageService} from '../../services/setting-storage.service';
+import {extractCompletionSignal, buildWebhookPayload, normalizeNotifyMode} from '../../services/completion-notify';
 
 @Component({
   selector: 'app-terminal',
@@ -85,6 +88,8 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     private tabService: TabService,
     private sessionService: SessionService,
     private terminalInstanceService: TerminalInstanceService,
+    private notification: NotificationService,
+    private settingStorage: SettingStorageService,
   ) {
     const isWin = (window as any).electronAPI?.platform === 'win32';
     this.xtermUnderlying = new Terminal({
@@ -235,6 +240,7 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.terminalOutputCleanup?.();
     this.terminalOutputCleanup = this.electron.onTerminalOutput(this.session.id, (data) => {
       this.xtermUnderlying?.write(data.data);
+      this.maybeNotifyCompletion(data.data);
     });
 
     // Send user input back to Electron main process (dispose previous:
@@ -268,6 +274,25 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
       if (resizeAttempts++ >= 8) { this.stopResizeRetry(); return; }
       sendResize();
     }, 250);
+  }
+
+  /**
+   * Roadmap C3: surface a completion signal (BEL / OSC 9 / OSC 777) from the
+   * output stream. Mode comes from TerminalSettings: 'off' ignores, 'toast'
+   * shows an in-app notification, 'full' also forwards to main for an OS
+   * notification + webhook POST (renderer CSP forbids arbitrary connects).
+   */
+  private maybeNotifyCompletion(raw: string): void {
+    const mode = normalizeNotifyMode(this.settingStorage.settings?.terminal?.completionNotifyMode);
+    if (mode === 'off') return;
+    const signal = extractCompletionSignal(typeof raw === 'string' ? raw : '');
+    if (!signal) return;
+    const label = this.session?.profile?.name || this.session?.id || 'terminal';
+    const payload = buildWebhookPayload(label, signal);
+    this.notification.info(signal.text ? `${label}: ${signal.text}` : `${label}: command finished`);
+    if (mode === 'full') {
+      this.electron.notifyCompletion({ title: payload.title, text: payload.text, session: payload.session });
+    }
   }
 
   private stopResizeRetry() {
