@@ -76,7 +76,7 @@ function writeEncryptedFixtures(home) {
   return written;
 }
 
-function runSync(home, action, password = GIT_PASSWORD, items = ITEMS) {
+function runSync(home, action, password = GIT_PASSWORD, items = ITEMS, strategy = '') {
   const result = spawnSync(process.execPath, [CHILD], {
     encoding: 'utf8',
     timeout: 120000,
@@ -90,6 +90,7 @@ function runSync(home, action, password = GIT_PASSWORD, items = ITEMS) {
       YAET_IT_GIT_USER: GIT_USER,
       YAET_IT_GIT_PASSWORD: password,
       YAET_IT_GIT_ITEMS: JSON.stringify(items),
+      YAET_IT_GIT_STRATEGY: strategy,
     },
   });
   let response;
@@ -156,6 +157,29 @@ describe('settings sync against a disposable Git remote', () => {
       assert.equal(restored, uploaded[name], `${name} was not restored byte-identically`);
       assert.deepEqual(JSON.parse(decryptString(restored, MASTER_KEY)), expected, `${name} does not decrypt to the fixture`);
     }
+
+    // E2: a local edit that differs from the remote must NOT be overwritten
+    // silently. The default download refuses with a plan and leaves the local
+    // file alone; force-remote is the explicit decision and keeps a backup.
+    const editedPath = path.join(DOWNLOAD_HOME, '.yaet', 'settings.json');
+    const edited = encryptString(JSON.stringify({ theme: 'edited-locally' }), MASTER_KEY);
+    fs.writeFileSync(editedPath, edited);
+
+    const refused = runSync(DOWNLOAD_HOME, 'download');
+    assert.equal(refused.response.succeed, false, 'a diverged download must be refused');
+    assert.equal(refused.response.requiresDecision, true);
+    assert.deepEqual(refused.response.plan.diverged, ['settings.json']);
+    assert.equal(fs.readFileSync(editedPath, 'utf8'), edited, 'refused download must not touch the local file');
+
+    const forced = runSync(DOWNLOAD_HOME, 'download', GIT_PASSWORD, ITEMS, 'force-remote');
+    assert.equal(forced.response.succeed, true, JSON.stringify(forced.response.ko));
+    assert.deepEqual(
+      JSON.parse(decryptString(fs.readFileSync(editedPath, 'utf8'), MASTER_KEY)),
+      FIXTURES['settings.json'],
+      'force-remote must restore the remote copy',
+    );
+    const backupDirs = fs.readdirSync(path.join(DOWNLOAD_HOME, '.yaet', 'backup'));
+    assert.ok(backupDirs.length >= 1, 'force-remote must keep a backup of the replaced files');
 
     const bad = runSync(BAD_AUTH_HOME, 'download', 'definitely-wrong-password');
     assert.equal(bad.response.succeed, false, 'a wrong password must not succeed');

@@ -163,10 +163,19 @@ export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {
       let cloud = this.formToModel();
       this.cloudService.save(cloud).then(
         () => {
-          this.cloudService.upload(cloud).then((response) => {
+          const runUpload = (strategy?: string): Promise<any> => this.cloudService.upload(cloud, strategy).then((response) => {
             this.spinner.hide();
             if (response.succeed) {
               this.notification.info(this.translate.instant('CLOUD.UPLOADED'));
+            } else if (response.requiresDecision) {
+              // E2: local and remote both changed the same file. Overwriting the
+              // remote is a decision, never automatic.
+              const names = (response.plan?.diverged || []).join(', ');
+              if (confirm(`These files differ between this machine and the cloud:\n${names}\n\nOverwrite the CLOUD copies with the local ones?`)) {
+                this.spinner.show();
+                runUpload('force-local');
+                return;
+              }
             } else {
               this.notification.error(this.translate.instant('CLOUD.ERROR_OCCURRED') + ': ' + response.ko);
             }
@@ -176,6 +185,7 @@ export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {
             this.processing = false;
             this.notification.error(this.translate.instant('CLOUD.UPLOAD_FAILED') + ': ' + err.message);
           });
+          runUpload();
         }
       );
     }
@@ -188,8 +198,18 @@ export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {
       let cloud = this.formToModel();
       this.cloudService.save(cloud).then(
         () => {
-          this.cloudService.download(cloud).then((response) => {
+          const runDownload = (strategy?: string): Promise<any> => this.cloudService.download(cloud, strategy).then((response) => {
             this.spinner.hide();
+            if (!response.succeed && response.requiresDecision) {
+              const names = (response.plan?.diverged || []).join(', ');
+              if (confirm(`These files differ between this machine and the cloud:\n${names}\n\nReplace the LOCAL copies with the cloud ones? (old files are backed up first)`)) {
+                this.spinner.show();
+                runDownload('force-remote');
+                return;
+              }
+              this.processing = false;
+              return;
+            }
             if (response.succeed) {
               this.notification.info(this.translate.instant('CLOUD.DOWNLOADED'));
               for (const item of cloud.items) {
@@ -214,7 +234,8 @@ export class CloudComponent extends MenuComponent implements OnInit, OnDestroy {
             this.spinner.hide();
             this.processing = false;
             this.notification.error(this.translate.instant('CLOUD.DOWNLOAD_FAILED') + ': ' + err.message);
-          })
+          });
+          runDownload();
         });
     }
   }

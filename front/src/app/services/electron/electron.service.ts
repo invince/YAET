@@ -394,7 +394,7 @@ export class ElectronService extends AbstractElectronService {
     }
   }
 
-  async downloadCloud(cloudSettings: CloudSettings): Promise<CloudResponse | undefined> {
+  async downloadCloud(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse | undefined> {
     if (this.ipc) {
 
       let cloud = this.prepareCloudSettings(cloudSettings);
@@ -403,12 +403,12 @@ export class ElectronService extends AbstractElectronService {
         return undefined;
       }
 
-      return this.ipc.invoke(CLOUD_DOWNLOAD, { data: cloud });
+      return this.ipc.invoke(CLOUD_DOWNLOAD, { data: cloud, strategy });
     }
     return undefined;
   }
 
-  async uploadCloud(cloudSettings: CloudSettings): Promise<CloudResponse | undefined> {
+  async uploadCloud(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse | undefined> {
     if (this.ipc) {
 
       let cloud = this.prepareCloudSettings(cloudSettings);
@@ -416,7 +416,7 @@ export class ElectronService extends AbstractElectronService {
         this.log({ level: 'error', message: "Invalid Cloud Settings" });
         return undefined;
       }
-      return await this.ipc.invoke(CLOUD_UPLOAD, { data: cloud });
+      return await this.ipc.invoke(CLOUD_UPLOAD, { data: cloud, strategy });
     }
     return undefined;
   }
