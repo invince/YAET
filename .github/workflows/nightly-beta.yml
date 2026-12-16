@@ -165,7 +165,9 @@ jobs:
 
       - name: Build and Publish beta (Windows)
         if: matrix.os == 'windows-latest'
-        run: npx electron-builder --windows --publish "$PUBLISH"
+        # PowerShell is the default shell on windows-latest: env vars are
+        # $env:NAME there, not the bash $NAME the other steps can use.
+        run: npx electron-builder --windows --publish "$env:PUBLISH"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_PRE_RELEASE: 'true'
