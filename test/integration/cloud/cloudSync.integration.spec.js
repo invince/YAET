@@ -110,11 +110,36 @@ function cloneRemote(destination) {
   });
 }
 
+/**
+ * The git-remote container persists between runs. E2 refuses to overwrite a
+ * diverged remote (and the ciphertext differs every run), so a stale repo
+ * would fail the first upload. Clear its tracked files so each run starts from
+ * a known state; a fresh/empty remote is already fine and left alone.
+ */
+function resetRemote() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-cloud-reset-'));
+  const authed = GIT_URL.replace('://', `://${encodeURIComponent(GIT_USER)}:${encodeURIComponent(GIT_PASSWORD)}@`);
+  const env = {...process.env, GIT_TERMINAL_PROMPT: '0'};
+  try {
+    const clone = spawnSync('git', ['clone', '--quiet', authed, dir], {env, stdio: ['ignore', 'ignore', 'ignore']});
+    if (clone.status !== 0) return; // unreachable remote: the real test reports it
+    if (spawnSync('git', ['-C', dir, 'rev-parse', '--verify', 'HEAD']).status !== 0) return; // empty repo
+    execFileSync('git', ['-C', dir, 'config', 'user.name', 'YAET Integration']);
+    execFileSync('git', ['-C', dir, 'config', 'user.email', 'yaet-integration@example.invalid']);
+    execFileSync('git', ['-C', dir, 'rm', '-r', '-q', '--ignore-unmatch', '.']);
+    execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'reset for integration run']);
+    execFileSync('git', ['-C', dir, 'push', '-q', 'origin', 'HEAD:main'], {env});
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+}
+
 before(() => {
   for (const home of [UPLOAD_HOME, DOWNLOAD_HOME, BAD_AUTH_HOME]) {
     fs.rmSync(home, { recursive: true, force: true });
     fs.mkdirSync(home, { recursive: true });
   }
+  resetRemote();
 });
 
 describe('settings sync against a disposable Git remote', () => {
