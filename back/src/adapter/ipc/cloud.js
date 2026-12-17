@@ -8,14 +8,14 @@ function initCloudIpcHandler(log, proxyRepo, secretRepo) {
     if (!data || !data.data) {
       return { succeed: false, ok: [], ko: ['no cloud setting found'] };
     }
-    return cloudService.upload(data.data, proxyRepo, secretRepo);
+    return cloudService.upload(data.data, proxyRepo, secretRepo, { strategy: data.strategy });
   });
 
   ipcMain.handle('cloud.download', async (event, data) => {
     if (!data || !data.data) {
       return { succeed: false, ok: [], ko: ['no cloud setting found'] };
     }
-    return cloudService.download(data.data, proxyRepo, secretRepo);
+    return cloudService.download(data.data, proxyRepo, secretRepo, { strategy: data.strategy });
   });
 }
 

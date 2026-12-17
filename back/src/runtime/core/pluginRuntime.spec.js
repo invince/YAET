@@ -294,6 +294,20 @@ test('refuses an undeclared channel and registers no handler', async (t) => {
   await h.ipc.invoke('test.pid');
   await waitFor(() => logText(h.log).includes('test.undeclared'));
   assert.match(logText(h.log), /PLUGIN_CHANNEL_DENIED/);
+  // The refusal must also land in the audit chain (roadmap §2 acceptance):
+  // one decision:deny line keyed by the plugin, carrying the refusal code.
+  const auditText = fs.readdirSync(h.sandbox.home, { recursive: true })
+    .filter((f) => String(f).endsWith('.log'))
+    .map((f) => fs.readFileSync(path.join(h.sandbox.home, f), 'utf8'))
+    .join('\n');
+  const denyLines = auditText.split('\n').filter((l) => l.includes('PLUGIN_CHANNEL_DENIED'));
+  assert.equal(denyLines.length, 1, `expected exactly one audit deny line, got:\n${auditText}`);
+  const deny = JSON.parse(denyLines[0]);
+  assert.equal(deny.phase, 'decision');
+  assert.equal(deny.decision, 'deny');
+  assert.equal(deny.caller, `plugin:${h.manifest.id}`);
+  assert.equal(deny.policyId, 'PLUGIN_CHANNEL_DENIED');
+  assert.equal(deny.args.name, 'handle:test.undeclared');
 });
 
 test('refuses a declared crown-jewel channel', async (t) => {

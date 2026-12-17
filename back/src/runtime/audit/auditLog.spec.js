@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   auditToolCall, auditLogPath, scrubCommand, resolveTarget,
-  recordIngress, recordDecision, recordResult, cleanupOldLogs, MAX_ARGS_BYTES,
+  recordIngress, recordDecision, recordResult, recordCapabilityDeny, cleanupOldLogs, MAX_ARGS_BYTES,
 } = require('./auditLog');
 
 describe('auditLog', () => {
@@ -132,6 +132,22 @@ describe('auditLog', () => {
     assert.equal(entries[0].args.password, '[REDACTED]');
     assert.equal(entries[1].policyId, 'deny-exec-dangerous-command');
     assert.equal(entries[2].durationMs, 42);
+  });
+
+  it('records a capability deny as one decision line keyed by plugin', () => {
+    recordCapabilityDeny({
+      pluginId: 'evil-plugin', surface: 'channel', name: 'handle:masterkey.match',
+      code: 'PLUGIN_CHANNEL_FORBIDDEN', message: 'may not use',
+    });
+    const entry = JSON.parse(fs.readFileSync(auditLogPath(), 'utf8').trim());
+    assert.equal(entry.phase, 'decision');
+    assert.equal(entry.caller, 'plugin:evil-plugin');
+    assert.equal(entry.tool, 'plugin:evil-plugin');
+    assert.equal(entry.decision, 'deny');
+    assert.equal(entry.policyId, 'PLUGIN_CHANNEL_FORBIDDEN');
+    assert.equal(entry.verb, 'channel');
+    assert.equal(entry.target, 'evil-plugin');
+    assert.equal(entry.args.name, 'handle:masterkey.match');
   });
 
   it('records three linked phases for an allow and only two for a deny', async () => {

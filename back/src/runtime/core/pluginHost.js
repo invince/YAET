@@ -8,6 +8,7 @@ const { checkChannel } = require('./pluginChannels');
 const { manifestHash, manifestHmac } = require('./manifestHash');
 const { effectForVerb, ENTRY_VERBS, TOOL_VERBS } = require('../policy/action');
 const connectorRegistry = require('../connectors/registry');
+const { recordCapabilityDeny } = require('../audit/auditLog');
 const {
   registerLazyPrefix,
   unregisterLazyPrefix,
@@ -637,6 +638,7 @@ class PluginManager {
       }
       const verdict = this._placeholderGate(id, plugin.manifest, channel, kinds);
       if (!verdict.ok) {
+        recordCapabilityDeny({ pluginId: id, surface: 'channel', name: channel, code: verdict.code, message: verdict.message });
         this.logger.warn(`[PluginManager] ${id} refused placeholder ${channel} (${verdict.code})`);
         continue;
       }
@@ -999,6 +1001,10 @@ class PluginManager {
       // child only ever receives a local forwarding endpoint to dial.
       proxyTunnel: () => context.proxyTunnel,
       proxyService: () => context.proxyService,
+      // C1: terminal recording registry, injected like the other capabilities.
+      sessionRecorder: typeof context.sessionRecorder === 'function'
+        ? context.sessionRecorder
+        : () => context.sessionRecorder,
       // #317: the host must know which channels this plugin already owns via
       // the lazy placeholders, so the child's own registration is absorbed
       // rather than double-registered or refused as taken.

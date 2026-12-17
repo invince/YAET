@@ -105,6 +105,10 @@
     <mat-icon>cloud_download</mat-icon>
     {{ 'CLOUD.DOWNLOAD' | translate }}
   </button>
+  <button mat-fab extended (click)="restore()" class="small-icon" [disabled]="processing">
+    <mat-icon>settings_backup_restore</mat-icon>
+    {{ 'CLOUD.RESTORE' | translate }}
+  </button>
   <button mat-fab extended (click)="backup()" class="small-icon" [disabled]="processing || !(form.get('items')?.value?.length)">
     <mat-icon>archive</mat-icon>
     {{ 'CLOUD.BACKUP' | translate }}

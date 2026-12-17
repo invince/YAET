@@ -24,6 +24,9 @@ import {TabInstance} from '../../domain/TabInstance';
 import {ElectronTerminalService} from '../../services/electron/electron-terminal.service';
 import {TabService} from '../../services/tab.service';
 import {TerminalInstanceService} from '../../services/terminal-instance.service';
+import {NotificationService} from '../../services/notification.service';
+import {SettingStorageService} from '../../services/setting-storage.service';
+import {extractCompletionSignal, buildWebhookPayload, normalizeNotifyMode} from '../../services/completion-notify';
 
 @Component({
   selector: 'app-terminal',
@@ -45,6 +48,13 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('scrollbarThumb', { static: false }) scrollbarThumbRef!: ElementRef;
 
   private isViewInitialized = false;
+  /** C1: a recording is in progress for this session. */
+  isRecording = false;
+
+  /** C1: the user can turn recording off entirely in Settings > Terminal. */
+  get recordingAllowed(): boolean {
+    return this.settingStorage.settings?.terminal?.recordingEnabled !== false;
+  }
 
   private xtermUnderlying: Terminal;
   private fitAddon = new FitAddon();
@@ -85,6 +95,8 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     private tabService: TabService,
     private sessionService: SessionService,
     private terminalInstanceService: TerminalInstanceService,
+    private notification: NotificationService,
+    private settingStorage: SettingStorageService,
   ) {
     const isWin = (window as any).electronAPI?.platform === 'win32';
     this.xtermUnderlying = new Terminal({
@@ -235,12 +247,13 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.terminalOutputCleanup?.();
     this.terminalOutputCleanup = this.electron.onTerminalOutput(this.session.id, (data) => {
       this.xtermUnderlying?.write(data.data);
+      this.maybeNotifyCompletion(data.data);
     });
 
     // Send user input back to Electron main process (dispose previous:
     // initTab runs on every session switch, onData would stack otherwise).
     this.terminalOnDataDisposable?.dispose();
-    this.terminalOnDataDisposable = this.xtermUnderlying.onData(data => this.electron.sendTerminalInput(this.session.id, data));
+    this.terminalOnDataDisposable = this.xtermUnderlying.onData(data => this.sendInput(data));
 
     // Push current pty size immediately: the SSH backend defaults to 80x24
     // when cols/rows are absent, which desyncs wrapping (long lines overwrite
@@ -270,6 +283,78 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
     }, 250);
   }
 
+  /**
+   * Roadmap C3: surface a completion signal (BEL / OSC 9 / OSC 777) from the
+   * output stream. Mode comes from TerminalSettings: 'off' ignores, 'toast'
+   * shows an in-app notification, 'full' also forwards to main for an OS
+   * notification + webhook POST (renderer CSP forbids arbitrary connects).
+   */
+  /** C2: send a keystroke to this terminal, and to every other connected
+   *  terminal when broadcast is on (split panes / cluster-wide commands). */
+  private sendInput(data: string): void {
+    this.electron.sendTerminalInput(this.session.id, data);
+    if (!this.tabService.broadcastInput) return;
+    for (const target of this.tabService.broadcastTargets(this.session.id)) {
+      this.electron.sendTerminalInput(target.id, data);
+    }
+  }
+
+  /** C2: toggle input broadcast; runtime-only, resets on restart. */
+  toggleBroadcast(): void {
+    this.tabService.broadcastInput = !this.tabService.broadcastInput;
+    if (this.tabService.broadcastInput) {
+      this.notification.warn('Input broadcast ON: keystrokes go to every connected terminal');
+    } else {
+      this.notification.info('Input broadcast off');
+    }
+  }
+
+  get broadcastInput(): boolean {
+    return this.tabService.broadcastInput;
+  }
+
+  /** C2: open an independent session for the same profile (no shared state:
+   *  a new Session means a new terminal id and a new backend connection). */
+  cloneSession(): void {
+    if (!this.session) return;
+    const cloned = this.sessionService.cloneSession(this.session);
+    if (!cloned) this.notification.error('Could not clone this session');
+  }
+
+  /**
+   * Roadmap C1: record this terminal to an asciinema .cast. Output/input/
+   * resize are captured in the main process; this only toggles the session id.
+   */
+  async toggleRecording(): Promise<void> {
+    if (this.isRecording) {
+      const res = await this.electron.stopRecording(this.session.id);
+      this.isRecording = false;
+      if (res?.path) this.notification.success(`Recording saved: ${res.path}`);
+      else this.notification.info('Recording stopped');
+      return;
+    }
+    const cols = this.xtermUnderlying?.cols || 80;
+    const rows = this.xtermUnderlying?.rows || 24;
+    const label = this.session?.profile?.name || this.session?.id || 'terminal';
+    const res = await this.electron.startRecording(this.session.id, cols, rows, label);
+    this.isRecording = !!res?.recording;
+    if (this.isRecording) this.notification.info(`Recording ${label} → ${res.file}`);
+    else this.notification.error('Could not start recording');
+  }
+
+  private maybeNotifyCompletion(raw: string): void {
+    const mode = normalizeNotifyMode(this.settingStorage.settings?.terminal?.completionNotifyMode);
+    if (mode === 'off') return;
+    const signal = extractCompletionSignal(typeof raw === 'string' ? raw : '');
+    if (!signal) return;
+    const label = this.session?.profile?.name || this.session?.profileType || 'terminal';
+    const payload = buildWebhookPayload(label, signal);
+    this.notification.info(signal.text ? `${label}: ${signal.text}` : `${label}: command finished`);
+    if (mode === 'full') {
+      this.electron.notifyCompletion({ title: payload.title, text: payload.text, session: payload.session });
+    }
+  }
+
   private stopResizeRetry() {
     if (this.resizeRetryTimer !== null) {
       clearInterval(this.resizeRetryTimer);
@@ -278,6 +363,11 @@ export class TerminalComponent implements AfterViewInit, OnChanges, OnDestroy {
   }
 
   ngOnDestroy() {
+    // C1: never leave a recording stream open when the tab goes away.
+    if (this.isRecording) {
+      this.electron.stopRecording(this.session.id);
+      this.isRecording = false;
+    }
     this.stopResizeRetry();
     // Cleanup contextmenu listener
     if (this.contextMenuHandler && this.termContainer?.nativeElement) {

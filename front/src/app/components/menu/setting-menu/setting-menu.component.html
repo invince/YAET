@@ -217,6 +217,24 @@
                 </mat-select>
               </mat-form-field>
 
+              <mat-checkbox formControlName="recordingEnabled">{{ 'SETTINGS.RECORD_SESSIONS' | translate
+                }}</mat-checkbox>
+
+              <mat-form-field class="field" appearance="outline">
+                <mat-label>{{ 'SETTINGS.COMPLETION_NOTIFY' | translate }}</mat-label>
+                <mat-select formControlName="completionNotifyMode">
+                  <mat-option value="off">{{ 'SETTINGS.COMPLETION_NOTIFY_OFF' | translate }}</mat-option>
+                  <mat-option value="toast">{{ 'SETTINGS.COMPLETION_NOTIFY_TOAST' | translate }}</mat-option>
+                  <mat-option value="full">{{ 'SETTINGS.COMPLETION_NOTIFY_FULL' | translate }}</mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <mat-form-field class="field" appearance="outline"
+                [class.cdk-visually-hidden]="terminalForm.get('completionNotifyMode')?.value !== 'full'">
+                <mat-label>{{ 'SETTINGS.COMPLETION_WEBHOOK_URL' | translate }}</mat-label>
+                <input matInput type="url" formControlName="completionNotifyWebhookUrl" placeholder="https://..." />
+              </mat-form-field>
+
               <mat-form-field class="field" appearance="outline"
                 [class.cdk-visually-hidden]="terminalForm.get('localTerminalType')?.value != 'custom'">
                 <mat-label>{{ 'SETTINGS.EXEC_PATH' | translate }}</mat-label>
@@ -282,6 +300,30 @@
               </mat-form-field>
 
               @if (aiForm.get('aiMode')?.value === 'web') {
+              <div class="form-section">
+                <div class="section-title">{{ 'SETTINGS.AI_PROVIDERS' | translate }}</div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                  <mat-form-field class="field" style="flex: 1;" appearance="outline">
+                    <mat-label>{{ 'SETTINGS.AI_ACTIVE_PROVIDER' | translate }}</mat-label>
+                    <mat-select [value]="activeProvider?.id" (selectionChange)="onSelectProvider($event.value)">
+                      @for (p of providers; track p.id) {
+                      <mat-option [value]="p.id">{{ p.name }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                  <button mat-icon-button (click)="addProvider()" [title]="'SETTINGS.AI_ADD_PROVIDER' | translate">
+                    <mat-icon>add</mat-icon>
+                  </button>
+                  <button mat-icon-button (click)="removeProvider()" [disabled]="providers.length <= 1"
+                    [title]="'SETTINGS.AI_REMOVE_PROVIDER' | translate">
+                    <mat-icon>delete</mat-icon>
+                  </button>
+                </div>
+                <mat-form-field class="field" appearance="outline">
+                  <mat-label>{{ 'SETTINGS.AI_PROVIDER_NAME' | translate }}</mat-label>
+                  <input matInput [value]="activeProvider?.name || ''" (change)="renameProvider($any($event.target).value)" />
+                </mat-form-field>
+
               <mat-form-field class="field" appearance="outline">
                 <mat-label>API URL</mat-label>
                 <input matInput type="text" formControlName="aiApiUrl" />
@@ -312,6 +354,23 @@
                   title="Refresh models from API" style="margin-top: 4px;">
                   <mat-icon>refresh</mat-icon>
                 </button>
+              </div>
+
+              <mat-form-field class="field" appearance="outline">
+                <mat-label>{{ 'SETTINGS.AI_ENABLED_TOOLS' | translate }}</mat-label>
+                <input matInput type="text" formControlName="providerTools" placeholder="ssh_execute, local_execute, ..." />
+              </mat-form-field>
+
+              <div class="section-title">{{ 'SETTINGS.AI_USAGE' | translate }}</div>
+              @for (p of providers; track p.id) {
+              <div class="usage-row">
+                <strong>{{ p.name }}</strong>:
+                {{ usageFor(p.id).calls }} calls ·
+                {{ formatTokens(usageFor(p.id).total) }} tokens
+                ({{ formatTokens(usageFor(p.id).prompt) }} in / {{ formatTokens(usageFor(p.id).completion) }} out)
+              </div>
+              }
+              <button mat-button (click)="resetUsage()">{{ 'SETTINGS.AI_RESET_USAGE' | translate }}</button>
               </div>
               }
 

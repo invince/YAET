@@ -321,6 +321,33 @@ test.describe('26. SCP file explorer against the containerized sshd', () => {
     await expect.poll(() => readSshdFile(fileName), {timeout: 30000}).toBe('after-edit');
   });
 
+  test('replays a .cast recording in the in-app replay dialog', async ({mainWindow}) => {
+    const app = new AppPage(mainWindow);
+    const fileName = `e2e-replay-${crypto.randomBytes(6).toString('hex')}.cast`;
+    const marker = 'replay-marker-' + crypto.randomBytes(4).toString('hex');
+    const content = [
+      JSON.stringify({version: 2, width: 80, height: 24, title: 'e2e'}),
+      JSON.stringify([0, 'o', marker + '\r\n']),
+      JSON.stringify([0.1, 'i', 'ignored\r']),
+      JSON.stringify([0.2, 'o', 'second-line\r\n']),
+    ].join('\n') + '\n';
+    writeSshdFile(fileName, content);
+
+    await connectToSshdExplorer(mainWindow, app, `R${crypto.randomBytes(3).toString('hex')}`, SSH_PASSWORD);
+    await navigateToPath(mainWindow, SCP_PATH);
+    await expect(rowByName(mainWindow, fileName)).toBeVisible({timeout: 20000});
+
+    await openRowMenu(mainWindow, fileName);
+    await clickMenuItem(mainWindow, 'Replay recording');
+
+    const replay = mainWindow.locator('app-cast-replay-dialog');
+    await expect(replay).toBeVisible({timeout: 10000});
+    await expect(replay.locator('.xterm')).toContainText(marker, {timeout: 10000});
+    await expect(replay.locator('.xterm')).toContainText('second-line');
+    // input events are not replayed
+    await expect(replay.locator('.xterm')).not.toContainText('ignored');
+  });
+
   test('uploads a dropped file to the server', async ({mainWindow}) => {
     const app = new AppPage(mainWindow);
     const fileName = `e2e-up-${crypto.randomBytes(6).toString('hex')}.txt`;

@@ -95,6 +95,33 @@ describe('TabService', () => {
     });
   });
 
+  describe('broadcastTargets', () => {
+    it('returns connected terminal tabs except the source', () => {
+      const source = createTab('source');
+      const peer = createTab('peer');
+      const fileExplorer = createTab('fe', ProfileCategory.FILE_EXPLORER);
+      const offline = createTab('offline');
+      service.addTab(source);
+      service.addTab(peer);
+      service.addTab(fileExplorer);
+      service.addTab(offline);
+      service.connected(source.id);
+      service.connected(peer.id);
+      service.connected(fileExplorer.id); // category still excludes it
+      // offline is never marked connected
+
+      const ids = service.broadcastTargets(source.id).map(t => t.id);
+      expect(ids).toEqual([peer.id]);
+    });
+
+    it('is empty when nothing else is connected', () => {
+      const source = createTab('solo');
+      service.addTab(source);
+      service.connected(source.id);
+      expect(service.broadcastTargets(source.id)).toEqual([]);
+    });
+  });
+
   describe('removeTab', () => {
     it('should remove a tab by index and pane', () => {
       service.addTab(createTab('A'));

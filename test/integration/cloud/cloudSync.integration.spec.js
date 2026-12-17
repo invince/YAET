@@ -76,7 +76,7 @@ function writeEncryptedFixtures(home) {
   return written;
 }
 
-function runSync(home, action, password = GIT_PASSWORD, items = ITEMS) {
+function runSync(home, action, password = GIT_PASSWORD, items = ITEMS, strategy = '') {
   const result = spawnSync(process.execPath, [CHILD], {
     encoding: 'utf8',
     timeout: 120000,
@@ -90,6 +90,7 @@ function runSync(home, action, password = GIT_PASSWORD, items = ITEMS) {
       YAET_IT_GIT_USER: GIT_USER,
       YAET_IT_GIT_PASSWORD: password,
       YAET_IT_GIT_ITEMS: JSON.stringify(items),
+      YAET_IT_GIT_STRATEGY: strategy,
     },
   });
   let response;
@@ -109,11 +110,36 @@ function cloneRemote(destination) {
   });
 }
 
+/**
+ * The git-remote container persists between runs. E2 refuses to overwrite a
+ * diverged remote (and the ciphertext differs every run), so a stale repo
+ * would fail the first upload. Clear its tracked files so each run starts from
+ * a known state; a fresh/empty remote is already fine and left alone.
+ */
+function resetRemote() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-cloud-reset-'));
+  const authed = GIT_URL.replace('://', `://${encodeURIComponent(GIT_USER)}:${encodeURIComponent(GIT_PASSWORD)}@`);
+  const env = {...process.env, GIT_TERMINAL_PROMPT: '0'};
+  try {
+    const clone = spawnSync('git', ['clone', '--quiet', authed, dir], {env, stdio: ['ignore', 'ignore', 'ignore']});
+    if (clone.status !== 0) return; // unreachable remote: the real test reports it
+    if (spawnSync('git', ['-C', dir, 'rev-parse', '--verify', 'HEAD']).status !== 0) return; // empty repo
+    execFileSync('git', ['-C', dir, 'config', 'user.name', 'YAET Integration']);
+    execFileSync('git', ['-C', dir, 'config', 'user.email', 'yaet-integration@example.invalid']);
+    execFileSync('git', ['-C', dir, 'rm', '-r', '-q', '--ignore-unmatch', '.']);
+    execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'reset for integration run']);
+    execFileSync('git', ['-C', dir, 'push', '-q', 'origin', 'HEAD:main'], {env});
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+}
+
 before(() => {
   for (const home of [UPLOAD_HOME, DOWNLOAD_HOME, BAD_AUTH_HOME]) {
     fs.rmSync(home, { recursive: true, force: true });
     fs.mkdirSync(home, { recursive: true });
   }
+  resetRemote();
 });
 
 describe('settings sync against a disposable Git remote', () => {
@@ -156,6 +182,29 @@ describe('settings sync against a disposable Git remote', () => {
       assert.equal(restored, uploaded[name], `${name} was not restored byte-identically`);
       assert.deepEqual(JSON.parse(decryptString(restored, MASTER_KEY)), expected, `${name} does not decrypt to the fixture`);
     }
+
+    // E2: a local edit that differs from the remote must NOT be overwritten
+    // silently. The default download refuses with a plan and leaves the local
+    // file alone; force-remote is the explicit decision and keeps a backup.
+    const editedPath = path.join(DOWNLOAD_HOME, '.yaet', 'settings.json');
+    const edited = encryptString(JSON.stringify({ theme: 'edited-locally' }), MASTER_KEY);
+    fs.writeFileSync(editedPath, edited);
+
+    const refused = runSync(DOWNLOAD_HOME, 'download');
+    assert.equal(refused.response.succeed, false, 'a diverged download must be refused');
+    assert.equal(refused.response.requiresDecision, true);
+    assert.deepEqual(refused.response.plan.diverged, ['settings.json']);
+    assert.equal(fs.readFileSync(editedPath, 'utf8'), edited, 'refused download must not touch the local file');
+
+    const forced = runSync(DOWNLOAD_HOME, 'download', GIT_PASSWORD, ITEMS, 'force-remote');
+    assert.equal(forced.response.succeed, true, JSON.stringify(forced.response.ko));
+    assert.deepEqual(
+      JSON.parse(decryptString(fs.readFileSync(editedPath, 'utf8'), MASTER_KEY)),
+      FIXTURES['settings.json'],
+      'force-remote must restore the remote copy',
+    );
+    const backupDirs = fs.readdirSync(path.join(DOWNLOAD_HOME, '.yaet', 'backup'));
+    assert.ok(backupDirs.length >= 1, 'force-remote must keep a backup of the replaced files');
 
     const bad = runSync(BAD_AUTH_HOME, 'download', 'definitely-wrong-password');
     assert.equal(bad.response.succeed, false, 'a wrong password must not succeed');

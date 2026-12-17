@@ -126,12 +126,41 @@ function appVersion() {
 }
 
 function parseArgs(argv) {
-  const opts = { masterKey: null };
+  const opts = { masterKey: null, forceRemote: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--master-key') opts.masterKey = argv[++i];
+    else if (argv[i] === '--force-remote') opts.forceRemote = true;
     else throw new Error(`Unknown option: ${argv[i]}`);
   }
   return opts;
+}
+
+function loadCloud(key) {
+  try {
+    return decryptJson('cloud.json', key);
+  } catch (e) {
+    if (e.code === 'ENOENT') throw new Error('No cloud.json found — run `yaet cloud setup` or configure cloud sync in the GUI first.');
+    throw e;
+  }
+}
+
+function printPlan(plan) {
+  for (const f of plan.files) console.log(`  ${f.state.padEnd(12)} ${f.name}`);
+  if (plan.diverged.length) {
+    console.error(`  diverged: ${plan.diverged.join(', ')} (choose --force-remote to replace local, or push from the GUI to replace remote)`);
+  }
+}
+
+async function cmdPlan(argv) {
+  const opts = parseArgs(argv);
+  const { key, source } = await resolveMasterKeyWithSource(opts.masterKey);
+  console.log(`Master key: from ${source}`);
+  const cloud = loadCloud(key);
+  const proxies = tryDecryptJson('proxies.json', key);
+  const secrets = tryDecryptJson('secrets.json', key);
+  const svc = new CloudService(log);
+  const plan = await svc.plan(cloud, () => proxies, () => secrets);
+  printPlan(plan);
 }
 
 async function cmdStatus(argv) {
@@ -180,9 +209,12 @@ async function cmdDownload(argv) {
   const proxies = tryDecryptJson('proxies.json', key);
   const secrets = tryDecryptJson('secrets.json', key);
   const svc = new CloudService(log);
-  const res = await svc.download(cloud, () => proxies, () => secrets);
+  const res = await svc.download(cloud, () => proxies, () => secrets, {
+    strategy: opts.forceRemote ? 'force-remote' : undefined,
+  });
   for (const line of res.ok) console.log(`  ok: ${line}`);
   for (const line of res.ko) console.error(`  ko: ${line}`);
+  if (res.plan) printPlan(res.plan);
   if (!res.succeed) throw new Error('Cloud download failed.');
   console.log('Cloud download succeeded.');
 }
@@ -268,7 +300,8 @@ yaet cloud — headless cloud sync
 
 Usage:
   yaet cloud status [--master-key <key>]
-  yaet cloud download [--master-key <key>]
+  yaet cloud plan [--master-key <key>]
+  yaet cloud download [--force-remote] [--master-key <key>]
   yaet cloud setup --url <git-url> --login <user>
     [--password <pw> | --password-stdin]
     [--master-key <key>] [--force] [--download]
@@ -284,6 +317,7 @@ async function runCloud(argv) {
   const [sub, ...rest] = argv;
   if (sub === 'status') return cmdStatus(rest);
   if (sub === 'download') return cmdDownload(rest);
+  if (sub === 'plan') return cmdPlan(rest);
   if (sub === 'setup') return cmdSetup(rest);
   printHelp();
   if (sub && sub !== '--help' && sub !== '-h') throw new Error(`Unknown subcommand: ${sub}`);

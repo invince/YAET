@@ -110,10 +110,92 @@ describe('local git round trip', () => {
     assert.deepEqual(remote, { v: 1 });
 
     fs.writeFileSync(localFile, JSON.stringify({ v: 2 }));
-    const down = await svc.download(cloud, null, null);
+    // E2: local now diverges from the remote, so a plain download refuses;
+    // force-remote is the explicit "remote wins" decision.
+    const refused = await svc.download(cloud, null, null);
+    assert.equal(refused.succeed, false);
+    assert.equal(refused.requiresDecision, true);
+    assert.deepEqual(refused.plan.diverged, ['settings.json']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(localFile, 'utf8')), { v: 2 }, 'local file must be untouched');
+
+    const down = await svc.download(cloud, null, null, { strategy: 'force-remote' });
     assert.equal(down.succeed, true, JSON.stringify(down.ko));
     assert.ok(down.ok.includes('<->settings.json'));
     assert.deepEqual(JSON.parse(fs.readFileSync(localFile, 'utf8')), { v: 1 });
+  });
+
+  it('upload refuses to overwrite a diverged remote without force-local', async () => {
+    const bare = path.join(tmp, 'remote2.git');
+    git(['init', '--bare', '--initial-branch=main', bare]);
+    const localFile = path.join(CONFIG_DIR, 'settings.json');
+    fs.writeFileSync(localFile, JSON.stringify({ v: 'local' }));
+    const svc = new CloudService(fakeLog());
+    const cloud = { url: bare, items: ['Setting'], login: 'u', password: 'p' };
+
+    const up1 = await svc.upload(cloud, null, null);
+    assert.equal(up1.succeed, true, JSON.stringify(up1.ko));
+
+    fs.writeFileSync(localFile, JSON.stringify({ v: 'changed' }));
+    const refused = await svc.upload(cloud, null, null);
+    assert.equal(refused.succeed, false);
+    assert.equal(refused.requiresDecision, true);
+    assert.deepEqual(refused.plan.diverged, ['settings.json']);
+    assert.deepEqual(
+      JSON.parse(git(['--git-dir', bare, 'show', 'main:settings.json'])),
+      { v: 'local' }, 'remote must be untouched after a refused upload',
+    );
+
+    const forced = await svc.upload(cloud, null, null, { strategy: 'force-local' });
+    assert.equal(forced.succeed, true, JSON.stringify(forced.ko));
+    assert.deepEqual(
+      JSON.parse(git(['--git-dir', bare, 'show', 'main:settings.json'])),
+      { v: 'changed' },
+    );
+
+    // Symmetry with the download backup: the pre-overwrite remote tip is a
+    // pushed tag, so the old content is one `git checkout <tag>` away.
+    const backupTag = forced.ok.find((line) => line.startsWith('tag yaet-backup-'));
+    assert.ok(backupTag, `expected a backup tag in the ok list: ${JSON.stringify(forced.ok)}`);
+    const tagName = backupTag.slice('tag '.length);
+    assert.deepEqual(
+      JSON.parse(git(['--git-dir', bare, 'show', `${tagName}:settings.json`])),
+      { v: 'local' }, 'the tag must point at the pre-overwrite remote content',
+    );
+  });
+
+  it('download keeps every backup generation instead of deleting the old one', async () => {
+    const bare = path.join(tmp, 'remote3.git');
+    git(['init', '--bare', '--initial-branch=main', bare]);
+    const localFile = path.join(CONFIG_DIR, 'settings.json');
+    fs.writeFileSync(localFile, JSON.stringify({ gen: 1 }));
+    const svc = new CloudService(fakeLog());
+    const cloud = { url: bare, items: ['Setting'], login: 'u', password: 'p' };
+    assert.equal((await svc.upload(cloud, null, null)).succeed, true);
+
+    fs.writeFileSync(localFile, JSON.stringify({ gen: 2 }));
+    assert.equal((await svc.download(cloud, null, null, { strategy: 'force-remote' })).succeed, true);
+    fs.writeFileSync(localFile, JSON.stringify({ gen: 3 }));
+    assert.equal((await svc.download(cloud, null, null, { strategy: 'force-remote' })).succeed, true);
+
+    const backupRoot = path.join(CONFIG_DIR, 'backup');
+    const generations = fs.readdirSync(backupRoot);
+    assert.ok(generations.length >= 2, `expected >=2 backup generations, got ${generations.join(',')}`);
+  });
+
+  it('plan() reports per-file state without writing anything', async () => {
+    const bare = path.join(tmp, 'remote4.git');
+    git(['init', '--bare', '--initial-branch=main', bare]);
+    const localFile = path.join(CONFIG_DIR, 'settings.json');
+    fs.writeFileSync(localFile, JSON.stringify({ v: 1 }));
+    const svc = new CloudService(fakeLog());
+    const cloud = { url: bare, items: ['Setting'], login: 'u', password: 'p' };
+    assert.equal((await svc.upload(cloud, null, null)).succeed, true);
+
+    fs.writeFileSync(localFile, JSON.stringify({ v: 2 }));
+    const plan = await svc.plan(cloud, null, null);
+    assert.deepEqual(plan.diverged, ['settings.json']);
+    assert.equal(plan.files[0].state, 'diverged');
+    assert.deepEqual(JSON.parse(fs.readFileSync(localFile, 'utf8')), { v: 2 });
   });
 
   it('reports a clone failure without throwing', async () => {

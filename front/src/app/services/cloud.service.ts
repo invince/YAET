@@ -84,18 +84,23 @@ export class CloudService extends EncryptedConfigStoreService<CloudSettings> {
     await this.persist(cloud);
   }
 
-  async upload(cloudSettings: CloudSettings): Promise<CloudResponse> {
-    const result = await this.electron.uploadCloud(cloudSettings);
+  async upload(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse> {
+    const result = await this.electron.uploadCloud(cloudSettings, strategy);
     return result ?? { succeed: false, ok: [], ko: ['Upload failed: no response from backend'] };
   }
 
-  async download(cloudSettings: CloudSettings): Promise<CloudResponse> {
-    const result = await this.electron.downloadCloud(cloudSettings);
+  async download(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse> {
+    const result = await this.electron.downloadCloud(cloudSettings, strategy);
     return result ?? { succeed: false, ok: [], ko: ['Download failed: no response from backend'] };
   }
 
   async backup(items: string[]): Promise<CloudResponse> {
     const result = await this.electron.backupSettings(items);
     return result ?? { succeed: false, ok: [], ko: ['Backup failed: no response from backend'] };
+  }
+
+  async restore(): Promise<CloudResponse> {
+    const result = await this.electron.restoreSettings();
+    return result ?? { succeed: false, ok: [], ko: ['Restore failed: no response from backend'] };
   }
 }

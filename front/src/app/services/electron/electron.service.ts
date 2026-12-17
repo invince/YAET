@@ -52,6 +52,7 @@ import {
   SETTINGS_RELOAD,
   SETTINGS_SAVE,
   SETTING_BACKUP,
+  SETTING_BACKUP_RESTORE,
   TUNNELS_LIST,
   TUNNELS_START,
   TUNNELS_STATUS_CHANGED,
@@ -394,7 +395,7 @@ export class ElectronService extends AbstractElectronService {
     }
   }
 
-  async downloadCloud(cloudSettings: CloudSettings): Promise<CloudResponse | undefined> {
+  async downloadCloud(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse | undefined> {
     if (this.ipc) {
 
       let cloud = this.prepareCloudSettings(cloudSettings);
@@ -403,12 +404,12 @@ export class ElectronService extends AbstractElectronService {
         return undefined;
       }
 
-      return this.ipc.invoke(CLOUD_DOWNLOAD, { data: cloud });
+      return this.ipc.invoke(CLOUD_DOWNLOAD, strategy ? { data: cloud, strategy } : { data: cloud });
     }
     return undefined;
   }
 
-  async uploadCloud(cloudSettings: CloudSettings): Promise<CloudResponse | undefined> {
+  async uploadCloud(cloudSettings: CloudSettings, strategy?: string): Promise<CloudResponse | undefined> {
     if (this.ipc) {
 
       let cloud = this.prepareCloudSettings(cloudSettings);
@@ -416,7 +417,7 @@ export class ElectronService extends AbstractElectronService {
         this.log({ level: 'error', message: "Invalid Cloud Settings" });
         return undefined;
       }
-      return await this.ipc.invoke(CLOUD_UPLOAD, { data: cloud });
+      return await this.ipc.invoke(CLOUD_UPLOAD, strategy ? { data: cloud, strategy } : { data: cloud });
     }
     return undefined;
   }
@@ -424,6 +425,13 @@ export class ElectronService extends AbstractElectronService {
   async backupSettings(items: string[]): Promise<CloudResponse | undefined> {
     if (this.ipc) {
       return await this.ipc.invoke(SETTING_BACKUP, { items });
+    }
+    return undefined;
+  }
+
+  async restoreSettings(): Promise<CloudResponse | undefined> {
+    if (this.ipc) {
+      return await this.ipc.invoke(SETTING_BACKUP_RESTORE, {});
     }
     return undefined;
   }

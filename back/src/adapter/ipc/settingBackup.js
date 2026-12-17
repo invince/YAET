@@ -1,66 +1,71 @@
 const { ipcMain, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const JSZip = require('jszip');
 const { getAppConfigPath } = require('../../runtime/services/envConfig');
+const {
+  collectFiles, buildArchive, restoreArchive, stampFor,
+} = require('../../runtime/services/backupArchive');
 
-// Sync item name (as shown in the Setting Sync page) -> local JSON file.
-// Files are zipped as stored on disk (encrypted blobs stay encrypted).
-const ITEM_FILES = {
-  setting: 'settings.json',
-  profile: 'profiles.json',
-  secret: 'secrets.json',
-  proxy: 'proxies.json',
-};
-
-function stamp(date) {
-  const p = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
-}
-
+/**
+ * Settings backup IPC (E4). Thin dialog wrapper around
+ * runtime/services/backupArchive: pick files, show a save/open dialog, do IO.
+ *
+ *   invoke 'setting.backup'         {items} -> {succeed, ok, ko}  (save .zip)
+ *   invoke 'setting.backup.restore'  {}      -> {succeed, ok, ko}  (open .zip)
+ *
+ * Restored files are written back encrypted as they came; the app must be
+ * restarted to reload them, which the renderer tells the user.
+ */
 function initSettingBackupIpcHandler(log, mainWindow) {
   ipcMain.handle('setting.backup', async (event, data) => {
     const items = (data && data.items) || [];
-    const files = [];
-    for (const item of items) {
-      const f = ITEM_FILES[String(item).toLowerCase()];
-      if (f && !files.includes(f)) files.push(f);
-    }
-    if (files.length === 0) {
+    const entries = collectFiles(getAppConfigPath(), items);
+    if (items.length === 0) {
       return { succeed: false, ok: [], ko: ['no items selected'] };
     }
-
+    if (entries.length === 0) {
+      return { succeed: false, ok: [], ko: ['none of the selected files exist locally'] };
+    }
     try {
-      const zip = new JSZip();
-      const ok = [];
-      for (const f of files) {
-        const abs = path.join(getAppConfigPath(), f);
-        if (!fs.existsSync(abs)) {
-          log.warn(`Backup: skipping missing file ${f}`);
-          continue;
-        }
-        zip.file(f, fs.readFileSync(abs));
-        ok.push('+' + f);
-      }
-      if (ok.length === 0) {
-        return { succeed: false, ok: [], ko: ['none of the selected files exist locally'] };
-      }
-
-      const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const buf = await buildArchive(entries);
       const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
         title: 'Save settings backup',
-        defaultPath: `yaet-backup-${stamp(new Date())}.zip`,
+        defaultPath: `yaet-backup-${stampFor(new Date())}.zip`,
         filters: [{ name: 'ZIP archive', extensions: ['zip'] }],
       });
       if (canceled || !filePath) {
         return { succeed: false, ok: [], ko: ['cancelled'] };
       }
       fs.writeFileSync(filePath, buf);
-      ok.push('saved: ' + filePath);
-      return { succeed: true, ok, ko: [] };
+      return { succeed: true, ok: [...entries.map((e) => '+' + e.name), 'saved: ' + filePath], ko: [] };
     } catch (err) {
       const msg = (err && err.message) || String(err);
       log.error('Backup failed:', msg);
+      return { succeed: false, ok: [], ko: [msg] };
+    }
+  });
+
+  ipcMain.handle('setting.backup.restore', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Restore settings backup',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP archive', extensions: ['zip'] }],
+    });
+    if (canceled || !filePaths || filePaths.length === 0) {
+      return { succeed: false, ok: [], ko: ['cancelled'] };
+    }
+
+    try {
+      const buffer = fs.readFileSync(filePaths[0]);
+      const result = await restoreArchive(buffer, getAppConfigPath());
+      const ok = result.restored.map((name) => '<->' + name);
+      if (result.backupDir) ok.push('previous files saved in ' + path.basename(result.backupDir));
+      const ko = result.skipped.map((name) => 'skipped: ' + name);
+      if (result.restored.length === 0) ko.push('nothing recognizable to restore');
+      return { succeed: result.restored.length > 0, ok, ko };
+    } catch (err) {
+      const msg = (err && err.message) || String(err);
+      log.error('Restore failed:', msg);
       return { succeed: false, ok: [], ko: [msg] };
     }
   });

@@ -46,6 +46,10 @@ const CORE_SEND_CHANNELS = [
 
 const CORE_INVOKE_CHANNELS = [
   'settings.get',
+  'terminal.notify',
+  'session.record.start',
+  'session.record.stop',
+  'session.record.status',
   'app.startup-error',
   'plugins.list',
   'plugins.getMergedManifest',
@@ -88,6 +92,7 @@ const CORE_INVOKE_CHANNELS = [
   'cloud.upload',
   'cloud.download',
   'setting.backup',
+  'setting.backup.restore',
   'local-file.save-temp',
   'local-file.open',
   'local-file.read',

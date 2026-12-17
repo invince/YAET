@@ -163,6 +163,12 @@
                             <mat-icon>edit</mat-icon>
                             <span>Edit</span>
                         </button>
+                        @if (element.name.endsWith('.cast')) {
+                        <button mat-menu-item (click)="replayCast(element)">
+                            <mat-icon>play_circle</mat-icon>
+                            <span>Replay recording</span>
+                        </button>
+                        }
                         <button mat-menu-item (click)="download(element)">
                             <mat-icon>download</mat-icon>
                             <span>Download</span>

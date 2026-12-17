@@ -3,7 +3,8 @@
  * require time exactly like production (#303).
  *
  *   YAET_HOME, YAET_IT_GIT_ACTION=upload|download, YAET_IT_GIT_URL,
- *   YAET_IT_GIT_USER, YAET_IT_GIT_PASSWORD, YAET_IT_GIT_ITEMS (JSON array)
+ *   YAET_IT_GIT_USER, YAET_IT_GIT_PASSWORD, YAET_IT_GIT_ITEMS (JSON array),
+ *   YAET_IT_GIT_STRATEGY (optional: force-local|force-remote, default refuse)
  *
  * Prints the CloudService response as JSON on stdout; the spec asserts on it.
  */
@@ -19,9 +20,10 @@ async function main() {
     password: process.env.YAET_IT_GIT_PASSWORD,
     items: JSON.parse(process.env.YAET_IT_GIT_ITEMS || '[]'),
   };
+  const options = { strategy: process.env.YAET_IT_GIT_STRATEGY || undefined };
   const response = process.env.YAET_IT_GIT_ACTION === 'download'
-    ? await service.download(cloud)
-    : await service.upload(cloud);
+    ? await service.download(cloud, null, null, options)
+    : await service.upload(cloud, null, null, options);
   process.stdout.write(JSON.stringify(response));
 }
 

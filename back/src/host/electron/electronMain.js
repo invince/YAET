@@ -213,6 +213,13 @@ let pluginManager = null;
 let platform = null;
 
 const log = require("electron-log")
+// C1: live terminal recording. One registry for local PTYs, plugin terminals
+// and the renderer's input/resize, so every terminal type records the same
+// byte stream the user sees.
+const sessionRecorder = new (require('../../runtime/session/sessionRecorder').SessionRecorderRegistry)({
+  dir: () => require('path').join(getAppConfigPath(), 'recordings'),
+  log,
+});
 const configService = new ConfigService(log);
 const { initCommonIpc } = require("../../adapter/ipc/commonIpc");
 const { installIpcAudit } = require("../../runtime/execution/entries/ipc");
@@ -341,6 +348,7 @@ app.on('ready', () => {
     platform,
     terminalMap,
     sessionRegistry: () => sessionRegistry,
+    sessionRecorder: () => sessionRecorder,
     runtimeAPI: () => runtime,
     proxyService: () => allProxies,
     // Capability injection, not a repo getter: plugins must not require
@@ -360,7 +368,7 @@ app.on('ready', () => {
   // window.electronAPI (#289). Installed after the backends so the channels they
   // registered are in the index, and after installIpcAudit so each forwarded call
   // is recorded with caller: plugin:<id>.
-  initPluginRpc(ipcMain, { log });
+  initPluginRpc(ipcMain, { log, onDeny: (d) => require("../../runtime/audit/auditLog").recordCapabilityDeny(d) });
   // Plugin frontends are served from yaet-plugin://<id>/<token>/… — a real origin
   // per plugin, because srcdoc inherits the app CSP and its inline scripts are
   // blocked. Needs `frame-src 'self' yaet-plugin:` in index.html.
@@ -435,7 +443,8 @@ function initHandlerBeforeSettingLoad() {
   initCloudIpcHandler(log, () => allProxies, () => allSecrets);
   initSettingBackupIpcHandler(log, mainWindow);
   initSecurityIpcHandler(log, platform);
-  initTerminalIpcHandler(log, terminalMap);
+  initTerminalIpcHandler(log, terminalMap, sessionRecorder);
+  require("../../adapter/ipc/sessionRecord").initSessionRecordIpc(ipcMain, sessionRecorder, () => lastSettings);
 
 
 
@@ -501,6 +510,10 @@ function initHandlerBeforeSettingLoad() {
 
   initKnownHostsIpcHandler(log, mainWindow);
 
+  // Command-completion notifications (roadmap C3): OS notification + webhook
+  // POST happen in main because the renderer CSP forbids arbitrary connects.
+  require("../../adapter/ipc/terminalNotify").initTerminalNotifyIpc(ipcMain, { log });
+
   initLocalFileHandler(log, mainWindow);
 
   // Allow renderer to check if settings were already loaded before its listener registered
@@ -548,7 +561,7 @@ function initHandlerAfterSettingLoad(settings) {
     if (autoUpdate) {
       initAutoUpdater(log, settings, () => allProxies, () => allSecrets, () => lastSettings);
     }
-    initLocalTerminalIpcHandler(settings, log, terminalMap, sessionRegistry);
+    initLocalTerminalIpcHandler(settings, log, terminalMap, sessionRegistry, sessionRecorder);
     initialized = true;
   }
 

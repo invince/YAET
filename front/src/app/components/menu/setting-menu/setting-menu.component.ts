@@ -19,7 +19,7 @@ import packageJson from '../../../../../../package.json';
 import {LocalTerminalProfile, LocalTerminalType} from '../../../domain/profile/LocalTerminalProfile';
 import {Proxy} from '../../../domain/Proxy';
 import {SecretType} from '../../../domain/Secret';
-import {AiMode, AiSettings} from '../../../domain/setting/AiSettings';
+import {AiMode, AiProvider, AiSettings, activeAiProvider, migrateAiProviders, syncActiveAiProvider} from '../../../domain/setting/AiSettings';
 import {AiService} from '../../../services/ai.service';
 import {FileExplorerSettings} from '../../../domain/setting/FileExplorerSettings';
 import {GeneralSettings} from '../../../domain/setting/GeneralSettings';
@@ -358,11 +358,103 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   }
 
   private initTerminalForm() {
-    return this.mfcLocalTerminal.onInitForm(this.fb);
+    const form = this.mfcLocalTerminal.onInitForm(this.fb);
+    // Not part of LocalTerminalProfile: the recording switch belongs to
+    // TerminalSettings, so it rides on the same group as an extra control.
+    form.addControl('recordingEnabled', this.fb.control(true));
+    form.addControl('completionNotifyMode', this.fb.control('off'));
+    form.addControl('completionNotifyWebhookUrl', this.fb.control(''));
+    return form;
   }
 
   private initAiForm() {
-    return this.mfcAi.onInitForm(this.fb);
+    const form = this.mfcAi.onInitForm(this.fb);
+    form.addControl('providerTools', this.fb.control(''));
+    return form;
+  }
+
+  // ── D2 provider management ────────────────────────────────────────────
+  get providers(): AiProvider[] {
+    return this.settingsCopy?.ai?.providers || [];
+  }
+
+  get activeProvider(): AiProvider | null {
+    return activeAiProvider(this.settingsCopy?.ai);
+  }
+
+  /** Write the visible API fields back into the provider they belong to. */
+  private commitProviderFields(providerId: string): void {
+    const ai = this.settingsCopy?.ai;
+    const provider = ai?.providers?.find((p: AiProvider) => p.id === providerId);
+    if (!provider) return;
+    provider.apiUrl = this.aiForm.get('aiApiUrl')?.value || '';
+    provider.token = this.aiForm.get('aiToken')?.value || '';
+    provider.model = this.aiForm.get('aiModel')?.value || '';
+    const raw = String(this.aiForm.get('providerTools')?.value || '');
+    const tools = raw.split(',').map(s => s.trim()).filter(Boolean);
+    provider.enabledTools = tools.length ? tools : null;
+  }
+
+  private loadProviderIntoForm(provider: AiProvider | null): void {
+    this.aiForm.patchValue({
+      aiApiUrl: provider?.apiUrl || '',
+      aiToken: provider?.token || '',
+      aiModel: provider?.model || '',
+      providerTools: (provider?.enabledTools || []).join(', '),
+    });
+  }
+
+  onSelectProvider(id: string): void {
+    const ai = this.settingsCopy.ai;
+    this.commitProviderFields(ai.activeProviderId);
+    ai.activeProviderId = id;
+    syncActiveAiProvider(ai);
+    this.loadProviderIntoForm(this.activeProvider);
+    this.aiModelOptions = [];
+  }
+
+  addProvider(): void {
+    const ai = this.settingsCopy.ai;
+    this.commitProviderFields(ai.activeProviderId);
+    const id = 'p' + Math.random().toString(36).slice(2, 8);
+    ai.providers.push({
+      id, name: `Provider ${ai.providers.length + 1}`,
+      apiUrl: 'https://api.openai.com/v1', token: '', model: '', enabledTools: null,
+    });
+    ai.activeProviderId = id;
+    syncActiveAiProvider(ai);
+    this.loadProviderIntoForm(this.activeProvider);
+    this.aiModelOptions = [];
+  }
+
+  removeProvider(): void {
+    const ai = this.settingsCopy.ai;
+    if (ai.providers.length <= 1) return;
+    ai.providers = ai.providers.filter((p: AiProvider) => p.id !== ai.activeProviderId);
+    ai.activeProviderId = ai.providers[0].id;
+    syncActiveAiProvider(ai);
+    this.loadProviderIntoForm(this.activeProvider);
+    this.aiModelOptions = [];
+  }
+
+  renameProvider(name: string): void {
+    const provider = this.activeProvider;
+    if (provider) provider.name = name || provider.name;
+  }
+
+  usageFor(providerId: string): { prompt: number; completion: number; total: number; calls: number } {
+    return this.settingsCopy?.ai?.usage?.[providerId] || { prompt: 0, completion: 0, total: 0, calls: 0 };
+  }
+
+  formatTokens(n: number): string {
+    n = Math.round(n || 0);
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+    return String(n);
+  }
+
+  resetUsage(): void {
+    if (this.settingsCopy?.ai) this.settingsCopy.ai.usage = {};
   }
 
   ngOnDestroy(): void {
@@ -624,6 +716,9 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         value.terminal.localTerminal = new LocalTerminalProfile();
       }
       this.mfcLocalTerminal.refreshForm(value.terminal.localTerminal, this.terminalForm);
+      this.terminalForm.get('recordingEnabled')?.setValue(value.terminal.recordingEnabled !== false);
+      this.terminalForm.get('completionNotifyMode')?.setValue(value.terminal.completionNotifyMode || 'off');
+      this.terminalForm.get('completionNotifyWebhookUrl')?.setValue(value.terminal.completionNotifyWebhookUrl || '');
     }
 
     if (this.fileExplorerForm) {
@@ -640,6 +735,7 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
         value.ai = new AiSettings();
       }
       this.mfcAi.refreshForm(value.ai, this.aiForm);
+      this.aiForm.get('providerTools')?.setValue((this.activeProvider?.enabledTools || []).join(', '));
     }
   }
 
@@ -663,6 +759,9 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   private termFormToModel() {
     let term = new TerminalSettings();
     term.localTerminal = this.mfcLocalTerminal.formToModel(new LocalTerminalProfile(), this.terminalForm);
+    term.recordingEnabled = this.terminalForm.get('recordingEnabled')?.value !== false;
+    term.completionNotifyMode = this.terminalForm.get('completionNotifyMode')?.value || 'off';
+    term.completionNotifyWebhookUrl = (this.terminalForm.get('completionNotifyWebhookUrl')?.value || '').trim();
     return term;
   }
 
@@ -671,7 +770,15 @@ export class SettingMenuComponent extends MenuComponent implements OnInit, OnDes
   }
 
   private aiFormToModel() {
-    return this.mfcAi.formToModel(new AiSettings(), this.aiForm);
+    const ai = this.mfcAi.formToModel(new AiSettings(), this.aiForm);
+    // The provider list/usage live outside the form; carry the edited state
+    // over and re-mirror the active provider into apiUrl/token/model.
+    this.commitProviderFields(this.settingsCopy?.ai?.activeProviderId);
+    ai.providers = this.settingsCopy?.ai?.providers || [];
+    ai.activeProviderId = this.settingsCopy?.ai?.activeProviderId || '';
+    ai.usage = this.settingsCopy?.ai?.usage || {};
+    migrateAiProviders(ai);
+    return ai;
   }
 
   async commitChange() {
