@@ -74,6 +74,24 @@ function asarParentDirs(paths) {
 let allowNetCache = null;
 
 /**
+ * Environment for a probe that runs `process.execPath` as Node.
+ *
+ * Under Electron `process.execPath` is the Electron binary, so a spawn without
+ * `ELECTRON_RUN_AS_NODE=1` starts another copy of the app instead of a Node
+ * process. With a live instance holding the single-instance lock that copy
+ * exits 0, making `supportsAllowNet()` report true for a Node runtime that
+ * actually rejects `--allow-net`; every plugin child then dies with
+ * `bad option: --allow-net` (packaged SSH black screen). With no instance
+ * running the probe pops up an extra GUI window. `child_process.fork()` sets
+ * this variable itself, so the probe must match the fork transport.
+ */
+function nodeProbeEnv() {
+  const env = { ...process.env };
+  if (process.versions && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+  return env;
+}
+
+/**
  * Whether `process.execPath` accepts `--allow-net` (Node >= 26; 22.x answers
  * `bad option` and exits 9, and does not gate the network at all). Cached: the
  * answer depends on the interpreter, not on the plugin.
@@ -81,7 +99,11 @@ let allowNetCache = null;
 function supportsAllowNet() {
   if (allowNetCache !== null) return allowNetCache;
   try {
-    const r = spawnSync(process.execPath, ['--permission', '--allow-net', '-e', ''], { timeout: 10000 });
+    const r = spawnSync(
+      process.execPath,
+      ['--permission', '--allow-net', '-e', ''],
+      { timeout: 10000, env: nodeProbeEnv() },
+    );
     allowNetCache = r.status === 0;
   } catch {
     allowNetCache = false;
@@ -183,7 +205,7 @@ function probe(execArgv = []) {
   const result = spawnSync(
     process.execPath,
     [...execArgv, '-e', "require('fs').readFileSync('/etc/hostname')"],
-    { encoding: 'utf8', timeout: 10000 },
+    { encoding: 'utf8', timeout: 10000, env: nodeProbeEnv() },
   );
   const stderr = result.stderr || '';
   return {
@@ -193,4 +215,4 @@ function probe(execArgv = []) {
   };
 }
 
-module.exports = { planSandbox, probe, supportsAllowNet };
+module.exports = { planSandbox, probe, supportsAllowNet, nodeProbeEnv };

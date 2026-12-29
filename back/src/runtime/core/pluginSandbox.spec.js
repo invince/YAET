@@ -16,7 +16,7 @@ const path = require('node:path');
 
 const { PluginRuntimeHost } = require('./pluginRuntime/host');
 const { createForkTransport } = require('./pluginRuntime/transport');
-const { planSandbox, probe, supportsAllowNet } = require('./pluginRuntime/sandbox');
+const { planSandbox, probe, supportsAllowNet, nodeProbeEnv } = require('./pluginRuntime/sandbox');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
 
@@ -233,6 +233,24 @@ test('lets the plugin write its own temp directory but not the config directory'
   });
   assert.equal(denied.ok, false);
   assert.equal(denied.code, 'ERR_ACCESS_DENIED');
+});
+
+test('probe env runs process.execPath as Node under Electron', () => {
+  // Electron's process.execPath is the app binary. A probe spawned without
+  // ELECTRON_RUN_AS_NODE boots a second copy of the app: with the single
+  // instance lock held it exits 0 (false-positive --allow-net -> every plugin
+  // child dies with `bad option`), without it an extra window pops up.
+  const had = Object.prototype.hasOwnProperty.call(process.versions, 'electron');
+  const saved = process.versions.electron;
+  try {
+    process.versions.electron = '0.0.0-test';
+    assert.equal(nodeProbeEnv().ELECTRON_RUN_AS_NODE, '1');
+    delete process.versions.electron;
+    assert.equal(nodeProbeEnv().ELECTRON_RUN_AS_NODE, undefined);
+  } finally {
+    if (had) process.versions.electron = saved;
+    else delete process.versions.electron;
+  }
 });
 
 test('plans --allow-net exactly when the runtime supports it (Node 26 gates the network behind it)', async (t) => {
