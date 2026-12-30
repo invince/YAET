@@ -28,6 +28,17 @@ const PROFILE_TYPES = ['RDP_REMOTE_DESKTOP'];
 function createRoutes(context) {
   const { ipcMain, logger, sessionRegistry } = context;
 
+  // The plugin child runs under the Node permission model and cannot write
+  // ~/.yaet, so certificate pins go through main's rdpKnownHosts capability
+  // (works with both the process-runtime proxy and the in-process factory).
+  function resolvePinStore() {
+    const raw = context.rdpKnownHostsService;
+    if (!raw) return null;
+    const svc = typeof raw === 'function' ? raw(logger) : raw;
+    if (!svc || typeof svc.getPin !== 'function' || typeof svc.setPin !== 'function') return null;
+    return svc;
+  }
+
   const getRegistry = () => (typeof sessionRegistry === 'function' ? sessionRegistry() : sessionRegistry);
   const proxies = new Map();
 
@@ -46,7 +57,11 @@ function createRoutes(context) {
       return;
     }
     logger.info('Starting mstsc...');
-    const args = [`/v:${hostname}`];
+    // /v:host:port — mstsc ignores the RDP port dropdown; a non-default port
+    // has to be part of the address or it dials 3389.
+    const port = Number(options.port) || 3389;
+    const address = port === 3389 ? hostname : `${hostname}:${port}`;
+    const args = [`/v:${address}`];
     if (options.fullscreen) args.push('/f');
     if (options.admin) args.push('/admin');
 
@@ -68,7 +83,8 @@ function createRoutes(context) {
 
     await stopProxy(id);
 
-    const proxy = await startProxy(logger, { host, port: targetPort }, id);
+    const pinStore = resolvePinStore();
+    const proxy = await startProxy(logger, { host, port: targetPort }, id, { pinStore });
     const emitter = new EventEmitter();
     emitter.disconnect = () => stopProxy(id);
     emitter.isAlive = () => proxies.has(id);

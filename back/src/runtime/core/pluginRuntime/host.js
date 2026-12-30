@@ -50,6 +50,7 @@ class PluginRuntimeHost {
    * @param {object|Function} [deps.terminalMap] - shared Map or getter
    * @param {object|Function} [deps.sessionRegistry] - registry or getter
    * @param {object|Function} [deps.knownHosts] - pinned host-key store or getter (#311)
+   * @param {object|Function} [deps.rdpKnownHosts] - RDP cert pin store or getter
    * @param {object|Function} [deps.proxyTunnel] - ProxyService instance/factory (#339-B)
    * @param {object|Function} [deps.proxyService] - proxy-config repo getter ({proxies}) (#339-B)
    * @param {object|Function} [deps.sessionRecorder] - terminal recording registry (C1)
@@ -67,6 +68,7 @@ class PluginRuntimeHost {
     terminalMap,
     sessionRegistry,
     knownHosts,
+    rdpKnownHosts,
     proxyTunnel,
     proxyService,
     sessionRecorder,
@@ -89,6 +91,7 @@ class PluginRuntimeHost {
       ? sessionRegistry
       : () => sessionRegistry || null;
     this.getKnownHosts = typeof knownHosts === 'function' ? knownHosts : () => knownHosts || null;
+    this.getRdpKnownHosts = typeof rdpKnownHosts === 'function' ? rdpKnownHosts : () => rdpKnownHosts || null;
     this.getProxyTunnel = typeof proxyTunnel === 'function' ? proxyTunnel : () => proxyTunnel || null;
     this.getProxyService = typeof proxyService === 'function' ? proxyService : () => proxyService || null;
     this.getSessionRecorder = typeof sessionRecorder === 'function' ? sessionRecorder : () => sessionRecorder || null;
@@ -211,6 +214,7 @@ class PluginRuntimeHost {
       projectRoot,
       extraRead: options.readPaths || [],
       allowAddons: options.allowAddons === true,
+      allowChildProcess: options.allowChildProcess === true,
     });
     this.sandboxPlan = plan;
 
@@ -271,6 +275,7 @@ class PluginRuntimeHost {
       projectRoot,
       manifest: plugin.manifest,
       modules: allowedModules,
+      source: plugin.source || 'external',
     });
 
     try {
@@ -563,6 +568,21 @@ class PluginRuntimeHost {
             return reply(false, undefined, {
               code: 'PLUGIN_CAPABILITY_UNAVAILABLE',
               message: `known_hosts store has no ${msg.method}()`,
+            });
+          }
+          const value = await svc[msg.method](...args);
+          return reply(true, value);
+        }
+
+        // RDP certificate pins (TOFU): the RDP backend cannot write the config
+        // dir under the permission model, so main owns rdp_known_hosts.json.
+        case 'rdpKnownHosts': {
+          const raw = this.getRdpKnownHosts();
+          const svc = typeof raw === 'function' ? raw() : raw;
+          if (!svc || typeof svc[msg.method] !== 'function') {
+            return reply(false, undefined, {
+              code: 'PLUGIN_CAPABILITY_UNAVAILABLE',
+              message: `rdpKnownHosts store has no ${msg.method}()`,
             });
           }
           const value = await svc[msg.method](...args);

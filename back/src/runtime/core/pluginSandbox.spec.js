@@ -105,7 +105,7 @@ function makeFakeIpc() {
   };
 }
 
-async function boot(t, { id = 'sandbox-fixture', sandboxPlanner } = {}) {
+async function boot(t, { id = 'sandbox-fixture', sandboxPlanner, startOptions = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yaet-sandbox-'));
   const pluginDir = writePlugin(root, id);
   const log = makeLog();
@@ -129,7 +129,7 @@ async function boot(t, { id = 'sandbox-fixture', sandboxPlanner } = {}) {
     fs.rmSync(path.join(os.tmpdir(), 'yaet-plugins', id), { recursive: true, force: true });
   });
 
-  await host.start(plugin, { projectRoot: PROJECT_ROOT });
+  await host.start(plugin, { projectRoot: PROJECT_ROOT, ...startOptions });
   return { root, pluginDir, log, ipc, plugin, host };
 }
 
@@ -213,6 +213,29 @@ test('denies spawning a child process', async (t) => {
   const res = await h.ipc.invoke('sandbox.op', { op: 'spawn' });
   assert.equal(res.ok, false);
   assert.equal(res.code, 'ERR_ACCESS_DENIED');
+});
+
+test('allows spawning only when the host opts in (bundled RDP/WinRM plugins)', async (t) => {
+  const h = await boot(t, { startOptions: { allowChildProcess: true } });
+  const res = await h.ipc.invoke('sandbox.op', { op: 'spawn' });
+  assert.equal(res.ok, true, res.message);
+});
+
+test('planSandbox only adds --allow-child-process on explicit opt-in', () => {
+  const pluginId = `cp-fixture-${process.pid}`;
+  try {
+    const base = {
+      pluginId,
+      pluginDir: path.join(os.tmpdir(), pluginId),
+      projectRoot: PROJECT_ROOT,
+    };
+    assert.ok(!planSandbox(base).execArgv.includes('--allow-child-process'));
+    assert.ok(
+      planSandbox({ ...base, allowChildProcess: true }).execArgv.includes('--allow-child-process'),
+    );
+  } finally {
+    fs.rmSync(path.join(os.tmpdir(), 'yaet-plugins', pluginId), { recursive: true, force: true });
+  }
 });
 
 test('lets the plugin write its own temp directory but not the config directory', async (t) => {

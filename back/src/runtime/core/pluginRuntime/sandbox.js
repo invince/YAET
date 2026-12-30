@@ -4,7 +4,9 @@
  * The child is started with `--permission` and a small allowlist: it may read
  * its own plugin directory, the project's `node_modules`, the plugin runtime
  * itself and its own temp directory; it may write only that temp directory.
- * `child_process` is denied by the permission model.
+ * `child_process` is denied by the permission model, except for bundled
+ * plugins that declare it in manifest dependencies (`allowChildProcess`, e.g.
+ * RDP's mstsc launcher and WinRM's exec).
  *
  * This narrows the file and process-creation surface. It is **not** a sandbox:
  * network access is opened explicitly (`--allow-net`) because plugins are
@@ -125,7 +127,7 @@ function supportsAllowNet() {
  * @returns {{execArgv: string[], tmpDir: string, supported: boolean}}
  */
 function planSandbox({
-  pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [], allowAddons = false,
+  pluginId, pluginDir, projectRoot, tmpRoot = os.tmpdir(), extraRead = [], allowAddons = false, allowChildProcess = false,
 }) {
   const tmpDir = path.join(tmpRoot, 'yaet-plugins', pluginId);
   fs.mkdirSync(tmpDir, { recursive: true });
@@ -152,6 +154,10 @@ function planSandbox({
   // planner only encodes the decision. Node warns that this flag can undercut
   // the model, which is why it is per-plugin and declared, never global.
   if (allowAddons) execArgv.push('--allow-addons');
+
+  // Only bundled plugins whose manifest declares `child_process` get this
+  // (RDP spans mstsc on Windows, WinRM runs exec/pty). External plugins never.
+  if (allowChildProcess) execArgv.push('--allow-child-process');
 
   // `node-gyp-build` (used by serialport and every prebuild-based package) calls
   // `fs.existsSync('/etc/alpine-release')` while resolving its binary. The

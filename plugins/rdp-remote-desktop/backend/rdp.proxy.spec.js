@@ -13,6 +13,7 @@ const {
   pinKey,
   certFingerprint,
   verifyRdpCertificate,
+  verifyRdpCertificateWithStore,
   trustRdpCertificate,
 } = require('./rdp.proxy');
 
@@ -142,5 +143,39 @@ describe('RDP certificate pinning (TOFU)', () => {
       () => verifyRdpCertificate(fakeTlsSocket(null), HOST, PORT, quietLog()),
       (err) => err.code === 'RDP_CERT_MISSING',
     );
+  });
+
+  it('pins through an injected store without touching the config dir', async () => {
+    const pins = new Map();
+    const store = {
+      async getPin(key) { return pins.has(key) ? pins.get(key) : null; },
+      async setPin(key, fp) { pins.set(key, fp); },
+      async clearPin(key) { pins.delete(key); },
+    };
+    const fpA = certFingerprint({ raw: CERT_A });
+    const fpB = certFingerprint({ raw: CERT_B });
+
+    assert.equal(
+      await verifyRdpCertificateWithStore(fakeTlsSocket(CERT_A), HOST, PORT, quietLog(), store),
+      fpA,
+    );
+    assert.equal(pins.get(`${HOST}:${PORT}`), fpA);
+    assert.equal(fs.existsSync(rdpKnownHostsPath()), false, 'store path must not write the file');
+
+    await assert.rejects(
+      verifyRdpCertificateWithStore(fakeTlsSocket(CERT_B), HOST, PORT, quietLog(), store),
+      (err) => err.code === 'RDP_CERT_CHANGED' && err.pinnedFingerprint === fpA && err.presentedFingerprint === fpB,
+    );
+    assert.equal(pins.get(`${HOST}:${PORT}`), fpA, 'a refused certificate must not overwrite the pin');
+    assert.equal(
+      await verifyRdpCertificateWithStore(fakeTlsSocket(CERT_A), HOST, PORT, quietLog(), store),
+      fpA,
+    );
+  });
+
+  it('falls back to the config-dir file when no store is given', async () => {
+    const fp = await verifyRdpCertificateWithStore(fakeTlsSocket(CERT_A), HOST, PORT, quietLog(), null);
+    const pins = JSON.parse(fs.readFileSync(rdpKnownHostsPath(), 'utf8'));
+    assert.equal(pins[`${HOST}:${PORT}`], fp);
   });
 });

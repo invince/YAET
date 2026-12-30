@@ -308,6 +308,20 @@ function createKnownHostsProxy() {
 }
 
 /**
+ * RDP certificate pin proxy. The pin file lives in main (the child cannot write
+ * the config dir under --permission), so each call is a capability round-trip.
+ * Only bundled plugins receive this key.
+ */
+function createRdpKnownHostsProxy() {
+  return {
+    getPin: (key) => capRequest('rdpKnownHosts', 'getPin', [key]),
+    setPin: (key, fingerprint) => capRequest('rdpKnownHosts', 'setPin', [key, fingerprint]),
+    clearPin: (key) => capRequest('rdpKnownHosts', 'clearPin', [key]),
+    list: () => capRequest('rdpKnownHosts', 'list', []),
+  };
+}
+
+/**
  * #339-B: real `proxyTunnel` for the process runtime. The plugin contract is
  * `(log) => ProxyService`-shaped (or a ready instance), and ssh/telnet call
  * `createProxyConnection(proxy, host, port, secretRepo)` expecting a socket
@@ -457,6 +471,7 @@ function buildContext(init, { projectRequire, secrets, settings, platform, expre
     proxyService: createProxyServiceStub(),
     proxyTunnel: createProxyTunnelCapability(),
     knownHostsService: createKnownHostsProxy(),
+    ...(init.source === 'bundled' ? { rdpKnownHostsService: createRdpKnownHostsProxy() } : {}),
     expressApp,
     settings: () => settings,
     ipcMain: ipcShim,

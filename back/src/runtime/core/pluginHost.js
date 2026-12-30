@@ -997,6 +997,9 @@ class PluginManager {
       // #311: ssh verifies host keys against the store main owns; the child only
       // gets a capability proxy, never the file.
       knownHosts: () => context.knownHostsService,
+      // RDP certificate pins: main owns rdp_known_hosts.json, the child only
+      // gets a capability proxy (same pattern as SSH known_hosts).
+      rdpKnownHosts: () => context.rdpKnownHostsService,
       // #339-B: proxied connections are opened by main's ProxyService; the
       // child only ever receives a local forwarding endpoint to dial.
       proxyTunnel: () => context.proxyTunnel,
@@ -1032,6 +1035,13 @@ class PluginManager {
       // `--allow-addons`, which the permission model otherwise refuses.
       allowAddons: Array.isArray(plugin.manifest.nativeDependencies)
         && plugin.manifest.nativeDependencies.length > 0,
+      // Bundled plugins that declare `child_process` in their manifest
+      // dependencies may spawn (RDP launches mstsc on Windows, WinRM needs
+      // exec). Under --permission that is denied unless we opt in; external
+      // plugins never get this.
+      allowChildProcess: plugin.source === 'bundled'
+        && Array.isArray(plugin.manifest.dependencies)
+        && plugin.manifest.dependencies.includes('child_process'),
     }).catch((err) => {
       this.logger.error(`[PluginManager] Failed to start plugin ${id} in process runtime: ${err.message}`);
       throw err;

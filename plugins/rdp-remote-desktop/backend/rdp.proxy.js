@@ -228,6 +228,12 @@ function peerCertFingerprint(tlsSocket) {
   return certFingerprint(tlsSocket.getPeerCertificate());
 }
 
+/**
+ * Reads pins without a store. Only used when the plugin runs standalone (unit
+ * tests) — inside the plugin runtime the store is the `rdpKnownHosts`
+ * capability proxy, because the permission-model child cannot write the config
+ * directory.
+ */
 function readPins(log) {
   let raw;
   try {
@@ -305,6 +311,72 @@ function verifyRdpCertificate(tlsSocket, host, port, log) {
 }
 
 /**
+ * Default pin store backed by rdp_known_hosts.json in the config dir.
+ * The plugin runtime child cannot write there, so it passes the capability
+ * proxy instead (see verifyRdpCertificateWithStore).
+ */
+function defaultPinStore(log) {
+  return {
+    async getPin(key) {
+      const pins = readPins(log);
+      return Object.prototype.hasOwnProperty.call(pins, key) ? pins[key] : null;
+    },
+    async setPin(key, fingerprint) {
+      const pins = readPins(log);
+      pins[key] = fingerprint;
+      writePins(pins);
+    },
+    async clearPin(key) {
+      const pins = readPins(log);
+      if (Object.prototype.hasOwnProperty.call(pins, key)) {
+        delete pins[key];
+        writePins(pins);
+      }
+    },
+  };
+}
+
+/**
+ * Async TOFU check for the live handshake. `store` is `{getPin, setPin}` —
+ * either the main-process capability proxy or the local file store.
+ */
+async function verifyRdpCertificateWithStore(tlsSocket, host, port, log, store) {
+  const key = pinKey(host, port);
+  const fingerprint = peerCertFingerprint(tlsSocket);
+  if (!fingerprint) {
+    const err = new Error(`RDP server ${key} presented no certificate`);
+    err.code = 'RDP_CERT_MISSING';
+    throw err;
+  }
+
+  const pins = store || defaultPinStore(log);
+  const pinned = await pins.getPin(key);
+
+  if (pinned === null || pinned === undefined) {
+    await pins.setPin(key, fingerprint);
+    log?.info?.(`[rdp] first connection to ${key}; pinned certificate SHA256:${fingerprint}`);
+    return fingerprint;
+  }
+
+  if (pinned !== fingerprint) {
+    const err = new Error(
+      `RDP certificate for ${key} changed: pinned SHA256:${pinned}, presented SHA256:${fingerprint}. `
+      + `Refusing to connect (possible man-in-the-middle). If this is expected, re-trust the host `
+      + `with trustRdpCertificate('${host}', ${Number(port) || 3389}).`
+    );
+    err.code = 'RDP_CERT_CHANGED';
+    err.host = host;
+    err.port = Number(port) || 3389;
+    err.pinnedFingerprint = pinned;
+    err.presentedFingerprint = fingerprint;
+    throw err;
+  }
+
+  log?.debug?.(`[rdp] certificate for ${key} matches the pinned SHA256:${pinned}`);
+  return pinned;
+}
+
+/**
  * Explicitly accept a certificate for a host. With a fingerprint, that exact
  * cert is pinned; without one, the pin is dropped and the next connection
  * records whatever the host presents (plain TOFU again).
@@ -321,7 +393,7 @@ function trustRdpCertificate(host, port, fingerprint, log) {
   log?.info?.(`[rdp] ${fingerprint ? `pinned ${fingerprint} for` : `cleared the certificate pin for`} ${key}`);
 }
 
-function performRDPHandshake(host, port, x224Request, log) {
+function performRDPHandshake(host, port, x224Request, log, pinStore) {
   return new Promise((resolve, reject) => {
     const tcpSocket = net.createConnection({ host, port }, () => {
       tcpSocket.write(x224Request);
@@ -355,20 +427,20 @@ function performRDPHandshake(host, port, x224Request, log) {
       const tlsSocket = tls.connect(
         tlsOptions,
         () => {
-          try {
-            verifyRdpCertificate(tlsSocket, host, port, log);
-          } catch (err) {
-            tlsSocket.destroy();
-            reject(err);
-            return;
-          }
-          log?.debug?.(`[rdp] TLS ${tlsSocket.getProtocol()} (${tlsSocket.getCipher()?.name}) established with ${host}:${port}`);
-          const peerCert = tlsSocket.getPeerCertificate(true);
-          resolve({
-            x224Response: Buffer.from(x224Response),
-            certChain: extractCertChain(peerCert),
-            tlsSocket,
-          });
+          verifyRdpCertificateWithStore(tlsSocket, host, port, log, pinStore)
+            .then(() => {
+              log?.debug?.(`[rdp] TLS ${tlsSocket.getProtocol()} (${tlsSocket.getCipher()?.name}) established with ${host}:${port}`);
+              const peerCert = tlsSocket.getPeerCertificate(true);
+              resolve({
+                x224Response: Buffer.from(x224Response),
+                certChain: extractCertChain(peerCert),
+                tlsSocket,
+              });
+            })
+            .catch((err) => {
+              tlsSocket.destroy();
+              reject(err);
+            });
         }
       );
 
@@ -447,7 +519,7 @@ function setupRelay(ws, tlsSocket, log, id) {
   });
 }
 
-function handleConnection(ws, log, allowed, id) {
+function handleConnection(ws, log, allowed, id, pinStore) {
   ws.once('message', async (data) => {
     try {
       const request = parseRDCleanPathRequest(data);
@@ -461,7 +533,9 @@ function handleConnection(ws, log, allowed, id) {
       const { x224Response, certChain, tlsSocket } = await performRDPHandshake(
         allowed.host,
         allowed.port,
-        request.x224ConnectionRequest
+        request.x224ConnectionRequest,
+        log,
+        pinStore,
       );
 
       ws.send(buildRDCleanPathResponse(`${allowed.host}:${allowed.port}`, x224Response, certChain));
@@ -486,7 +560,8 @@ function handleConnection(ws, log, allowed, id) {
  * @param {{host: string, port: number}} allowed destination this proxy may reach
  * @param {string} id session id (for logs)
  */
-async function startProxy(log, allowed, id) {
+async function startProxy(log, allowed, id, options = {}) {
+  const pinStore = options.pinStore || null;
   const ports = await findFreePorts(1, { startPort: 7000 });
   const port = ports[0];
   const wss = new WebSocket.Server({ port, host: '127.0.0.1' });
@@ -495,7 +570,7 @@ async function startProxy(log, allowed, id) {
   wss.on('connection', (ws) => {
     sockets.add(ws);
     ws.on('close', () => sockets.delete(ws));
-    handleConnection(ws, log, allowed, id);
+    handleConnection(ws, log, allowed, id, pinStore);
   });
 
   wss.on('error', (err) => {
@@ -521,5 +596,6 @@ module.exports = {
   pinKey,
   certFingerprint,
   verifyRdpCertificate,
+  verifyRdpCertificateWithStore,
   trustRdpCertificate,
 };

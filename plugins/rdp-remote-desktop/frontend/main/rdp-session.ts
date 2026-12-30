@@ -31,7 +31,7 @@ export class RdpSession extends Session {
 
     // Windows keeps launching the native mstsc client.
     if (platform() === 'win32') {
-      const options = {fullscreen: rdpProfile.fullScreen, admin: rdpProfile.asAdmin};
+      const options = {fullscreen: rdpProfile.fullScreen, admin: rdpProfile.asAdmin, port: rdpProfile.port};
       (window as any).electronAPI?.send('session.open.rd.rdp', {hostname: rdpProfile.host, options});
       super.open();
       return;
