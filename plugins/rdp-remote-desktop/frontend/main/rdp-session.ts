@@ -50,7 +50,8 @@ export class RdpSession extends Session {
       })
       .catch(err => {
         void this.spinner.hide();
-        this.notification.error('ERROR: ' + err.message);
+        const message = err?.message || err?.error || (typeof err === 'string' ? err : JSON.stringify(err));
+        this.notification.error('ERROR: ' + (message || 'Unknown RDP error'));
       });
     super.open();
   }

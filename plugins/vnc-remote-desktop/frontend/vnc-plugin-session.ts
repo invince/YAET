@@ -33,7 +33,8 @@ export class VncPluginSession extends Session {
       ).catch(
       err => {
         this.spinner.hide();
-        this.notification.error('ERROR: ' + err.message);
+        const message = err?.message || err?.error || (typeof err === 'string' ? err : JSON.stringify(err));
+        this.notification.error('ERROR: ' + (message || 'Unknown VNC error'));
       }
     );
     super.open();
