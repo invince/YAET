@@ -273,6 +273,25 @@ class SshTerminalSession extends TerminalRuntimeApi {
   }
 
   /**
+   * Pull a fresh known_hosts snapshot before a handshake. The plugin child
+   * caches the parsed entries (ssh2's hostVerifier is synchronous), so a key
+   * pinned in another process — MCP `yaet_known_hosts pin`, the CLI, or the
+   * GUI — would otherwise stay invisible until the child restarts and every
+   * connect would fail closed with UNKNOWN. No-op when the injected service is
+   * in-process (it already reads the file per call, so it has no refresh()).
+   */
+  async _refreshKnownHosts() {
+    const svc = this._knownHostsSvc();
+    if (typeof svc.refresh === 'function') {
+      try {
+        await svc.refresh();
+      } catch (err) {
+        this.log.warn('known_hosts refresh failed; keeping cached snapshot:', err);
+      }
+    }
+  }
+
+  /**
    * Build an ssh2 hostVerifier for one leg (target or jumper). Fail-closed:
    * any key that is not pinned in known_hosts (and not the one-shot
    * modal-approved key) records a classified failure and rejects the
@@ -300,6 +319,8 @@ class SshTerminalSession extends TerminalRuntimeApi {
     const merged = { ...(this._initialConfig || {}), ...options };
     const { proxy, secretRepo, initPath, initCmd, rows, cols, id, jumper, trustOnce, knownHostsSvc, noShell, ...sshConfig } = merged;
     if (knownHostsSvc) this._knownHosts = knownHostsSvc;
+    // fresh pin snapshot: the child caches entries, the host does not
+    await this._refreshKnownHosts();
     const hostKey = {}; // collector for hostVerifier failures (fail-closed)
 
     // P2: SSH wire-protocol debug is chatty — only attach it when explicitly
