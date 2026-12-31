@@ -22,7 +22,7 @@
  * Scope note: "frame" measures the plugin-runtime hop, not RFB network or
  * canvas paint. This is deliberately not an e2e (the issue asks for a script,
  * not Playwright); end-to-end VNC painting is covered by
- * test/e2e/_17_remote_desktop.spec.ts. See docs/plugin-runtime-performance.md.
+ * test/e2e/_17_remote_desktop.spec.ts. See https://github.com/invince/YAET/wiki/plugin-runtime-performance.
  *
  * Usage:
  *   node scripts/bench/plugin-runtime.js                 measure + gate

@@ -4,7 +4,7 @@
  * This is the only place allowed to know that plugins exist: it discovers the
  * plugins and hands the runtime a lazy surface. Since #317 nothing is required
  * from a plugin backend here - the backend runs in its own process (see
- * docs/plugin-development.md) and is forked on first use, exactly like the GUI
+ * https://github.com/invince/YAET/wiki/plugin-development) and is forked on first use, exactly like the GUI
  * path. `PluginManager` owns that; this module only composes it for headless
  * entries (CLI/MCP/ACP).
  *

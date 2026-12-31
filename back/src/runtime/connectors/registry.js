@@ -8,7 +8,7 @@
  * `createConnector()` instead of `require`-ing a plugin directly.
  *
  * This module is deliberately dependency-free: no electron, no plugin paths,
- * no adapter imports. See docs/2027 layering rules — `runtime/**` must not
+ * no adapter imports. See AGENTS.md 2027 layering rules — `runtime/**` must not
  * know plugins exist.
  */
 
