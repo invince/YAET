@@ -30,7 +30,7 @@ irm https://raw.githubusercontent.com/invince/YAET/master/install.ps1 | iex
 
 Prebuilt installer packages (`.exe`, `.AppImage`, `.deb`, `.dmg`/`.zip`) are published at https://github.com/invince/YAET-RELEASE.
 
-On servers without a display, prefer the `.deb` release (AppImage needs FUSE) and follow [docs/headless-cli.md](docs/headless-cli.md) for the headless bootstrap (`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`).
+On servers without a display, prefer the `.deb` release (AppImage needs FUSE) and follow [https://github.com/invince/YAET/wiki/headless-cli](https://github.com/invince/YAET/wiki/headless-cli) for the headless bootstrap (`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`).
 
 ## Key Features
 
@@ -106,7 +106,7 @@ On servers without a display, prefer the `.deb` release (AppImage needs FUSE) an
 - **Built-in AI Chat (36 tools)**: profile management, local execution, SCP/FTP/Samba file operations, PTY sessions
 - **Context Awareness**: Ask questions about your active terminal output or specific session context
 - **Command Approval**: Dangerous commands require user approval before execution
-- **Execution Policy + Audit Trail**: every agent call is checked against a verb/effect policy and recorded as `ingress → decision → result`; human actions (UI, CLI) are recorded too. See [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
+- **Execution Policy + Audit Trail**: every agent call is checked against a verb/effect policy and recorded as `ingress → decision → result`; human actions (UI, CLI) are recorded too. See [https://github.com/invince/YAET/wiki/execution-lifecycle](https://github.com/invince/YAET/wiki/execution-lifecycle)
 - **Persistent Chat History**: Manage multiple chat sessions with persistent storage, renaming, and history tracking
 - **Draggable Chat Panel**: Resizable, repositionable floating chat window
 
@@ -187,7 +187,7 @@ Because the credential stays inside YAET, an MCP tool-call transcript, an agent 
 **Edges worth knowing**
 
 - `profileId` is the stable selector and is resolved first when supplied. `profileName` remains a convenience alias; it matches exact names first, then unique prefixes (`"DG"` → `"DGX"`). An ambiguous prefix is an error listing the candidates (`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`); it never guesses.
-- Agent tools reject manual `host`, `port`, `username`, `password`, and `privateKey` fields with `MANUAL_CREDENTIALS_FORBIDDEN`, even alongside a valid profile. The human-only [`known-hosts` CLI](docs/headless-cli.md) retains manual host support.
+- Agent tools reject manual `host`, `port`, `username`, `password`, and `privateKey` fields with `MANUAL_CREDENTIALS_FORBIDDEN`, even alongside a valid profile. The human-only [`known-hosts` CLI](https://github.com/invince/YAET/wiki/headless-cli) retains manual host support.
 - Masking stops at the credential boundary: command **output** still comes back to the agent, so do not `cat` secret files through these tools.
 - The master key itself is never an MCP argument. The server resolves it in-process, in this order: `YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → OS keyring (see the two scenarios below).
 
@@ -254,7 +254,7 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 
 **Headless CLI**: on machines without a desktop, `doctor --fix-shim` installs the `yaet` shim, then `masterkey set` → `cloud setup` → `cloud download` → `doctor` → `--mcp`.
 AppImage needs FUSE — on servers prefer the .deb.
-See [docs/headless-cli.md](docs/headless-cli.md) for the full flow and command reference.
+See [https://github.com/invince/YAET/wiki/headless-cli](https://github.com/invince/YAET/wiki/headless-cli) for the full flow and command reference.
 
 **CLI mode syncs profile secrets; it does not create them.** There is no GUI profile editor in headless mode, so create or rotate connections and their credentials in the desktop app first. Typical setup: configure all connections on your PC → sync them to your own Gitea → set up an Ubuntu Server → install Hermes → install the YAET headless CLI and run `cloud setup` / `cloud download`. Hermes can then call `yaet_profiles` and use those preconfigured remote connections through MCP without ever seeing the credentials.
 
@@ -266,7 +266,7 @@ See [docs/headless-cli.md](docs/headless-cli.md) for the full flow and command r
 - **Dynamic frontend loading**: external plugin frontend bundles are loaded at runtime via IPC — no rebuild required
 - **Shared UI**: plugins can reuse core components like `TerminalComponent`, `FileExplorerComponent`, and `RemoteTerminalProfileFormComponent`
 - **3 example plugins**: see [`ext-plugins-example/`](ext-plugins-example/) — WebDAV, SPICE, S3
-- See [docs/plugin-development.md](docs/plugin-development.md) for how to write your own plugin
+- See [https://github.com/invince/YAET/wiki/plugin-development](https://github.com/invince/YAET/wiki/plugin-development) for how to write your own plugin
 
 ### 🏗️ Architecture
 
@@ -294,7 +294,7 @@ flowchart TB
     Core --> Plugins
 ```
 
-> The built-in AI Chat has its own 36 tools; MCP and ACP are separate protocol-server adapters and both expose the same 21 shared tools. Every agent route runs the same lifecycle — `docs/execution-lifecycle.md`.
+> The built-in AI Chat has its own 36 tools; MCP and ACP are separate protocol-server adapters and both expose the same 21 shared tools. Every agent route runs the same lifecycle — `https://github.com/invince/YAET/wiki/execution-lifecycle`.
 
 - **Runtime** has zero Electron dependency — shared by all adapters, and it is the only place policy, approval and audit live
 - **Plugins** make every connection type interchangeable (`bootstrapPlugins()` is the composition root)

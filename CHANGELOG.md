@@ -81,7 +81,7 @@ an audit trail.
   asserts that each channel declared under `ipc.invoke` is registered by the
   *child* (a manifest-declared placeholder is not enough), refuses channels the
   child was never granted, and fails if `loadAll()` forks anything. `--self-test`
-  covers the six bad shapes. `docs/plugin-startup-baseline.md` records what "all
+  covers the six bad shapes. `https://github.com/invince/YAET/wiki/plugin-startup-baseline` records what "all
   plugins up" costs: 10 children at 612684 / 274175 KB RSS/PSS, main process
   60536 / 24044 KB (#318).
 - **Plugin runtime benchmark with a gate** (`npm run bench:plugin-runtime`,
@@ -104,13 +104,13 @@ an audit trail.
   (fail-closed), and credential channels never record their arguments.
 - Human actions and the agent work they trigger share one chain via
   `parentRequestId`.
-- New reference: [`docs/execution-lifecycle.md`](docs/execution-lifecycle.md).
-- **Plugin runtime reference for plugin authors.** `docs/plugin-development.md`
+- New reference: [`https://github.com/invince/YAET/wiki/execution-lifecycle`](https://github.com/invince/YAET/wiki/execution-lifecycle).
+- **Plugin runtime reference for plugin authors.** `https://github.com/invince/YAET/wiki/plugin-development`
   now carries a per-key capability table (what `ipcMain`, `projectRequire`,
   `secretService`, `knownHostsService`, `expressApp`, … really are inside the
   child, including the two keys that are not implemented there yet), the
   fork/timeout/SIGKILL/crash-cleanup lifecycle in
-  `docs/execution-lifecycle.md`, a hard rule in `AGENTS.md` naming the tests that
+  `https://github.com/invince/YAET/wiki/execution-lifecycle`, a hard rule in `AGENTS.md` naming the tests that
   break if a backend is ever `require()`d in the app process, and a
   troubleshooting section with three runnable diagnostics for undeclared modules,
   denied paths and missing host objects (#313).

@@ -79,7 +79,7 @@ flowchart TB
     Core --> Plugins
 ```
 
-> 内置 AI Chat 有自己的 36 个工具；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 21 个共享工具。所有 agent 入口走同一条生命周期 —— 见 `docs/execution-lifecycle.md`。
+> 内置 AI Chat 有自己的 36 个工具；MCP 和 ACP 是独立协议服务器适配器，两者暴露完全相同的 21 个共享工具。所有 agent 入口走同一条生命周期 —— 见 `https://github.com/invince/YAET/wiki/execution-lifecycle`。
 
 - **运行时层**零 Electron 依赖 — 所有适配器共享，且策略 / 审批 / 审计只在这里存在
 - **插件层**使所有连接类型可互换（`bootstrapPlugins()` 是组装根）
@@ -109,7 +109,7 @@ flowchart TB
 - **内置 AI Chat（36 个工具）**：配置管理、本地执行、SCP/FTP/Samba 文件操作、PTY 会话
 - **上下文感知**：可就当前终端输出或特定会话上下文提问
 - **命令审批**：危险命令需要用户批准后才能执行
-- **执行策略 + 审计**：每次 agent 调用先过 verb/effect 策略，再落 `ingress → decision → result` 三行审计；人的操作（UI、CLI）也记录。详见 [docs/execution-lifecycle.md](docs/execution-lifecycle.md)
+- **执行策略 + 审计**：每次 agent 调用先过 verb/effect 策略，再落 `ingress → decision → result` 三行审计；人的操作（UI、CLI）也记录。详见 [https://github.com/invince/YAET/wiki/execution-lifecycle](https://github.com/invince/YAET/wiki/execution-lifecycle)
 - **持久聊天记录**：管理多个聊天会话，支持持久存储、重命名和历史追踪
 - **可拖拽聊天面板**：可调整大小和位置的浮动聊天窗口
 
@@ -190,7 +190,7 @@ flowchart TB
 **几个边界**
 
 - `profileId` 是稳定选择器，传入时优先解析。`profileName` 仍作为便利别名保留；它先精确匹配名称，再唯一前缀匹配（`"DG"` → `"DGX"`）；前缀有歧义直接报错并列出候选（`Ambiguous profile '0 PVE Nu': 0 PVE Nuc, …`），不会瞎猜。
-- Agent 工具拒绝手填 `host`、`port`、`username`、`password`、`privateKey`，即使同时指定有效 profile，也会返回 `MANUAL_CREDENTIALS_FORBIDDEN`。供人使用的 [`known-hosts` CLI](docs/headless-cli.md) 仍支持手填主机。
+- Agent 工具拒绝手填 `host`、`port`、`username`、`password`、`privateKey`，即使同时指定有效 profile，也会返回 `MANUAL_CREDENTIALS_FORBIDDEN`。供人使用的 [`known-hosts` CLI](https://github.com/invince/YAET/wiki/headless-cli) 仍支持手填主机。
 - 脱敏止步于凭据边界：命令的**输出**依然会回到 agent，所以别用这些工具去 `cat` 密钥文件。
 - 主密钥本身永远不是 MCP 参数。服务器在进程内按这个顺序解析：`YAET_MASTER_KEY` → `YAET_MASTER_KEY_FILE` → 系统密钥链（见下面两个场景）。
 
@@ -255,7 +255,7 @@ Environment=YAET_MASTER_KEY_FILE=/run/credentials/yaet.service/yaet_master_key
 LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 ```
 
-**无头 CLI（只读摆渡）**：无桌面机器上按 `doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download` → `doctor` → `--mcp` 摆渡后开服（安装后二进制直接认 `masterkey` / `cloud` / `doctor` / `upgrade` 裸子命令，`--cli …` 写法对包括 `known-hosts` 在内的所有子命令都等价）。AppImage 需要 FUSE，服务器上优先用 .deb。完整流程与命令手册见 [docs/headless-cli.md](docs/headless-cli.md)。
+**无头 CLI（只读摆渡）**：无桌面机器上按 `doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download` → `doctor` → `--mcp` 摆渡后开服（安装后二进制直接认 `masterkey` / `cloud` / `doctor` / `upgrade` 裸子命令，`--cli …` 写法对包括 `known-hosts` 在内的所有子命令都等价）。AppImage 需要 FUSE，服务器上优先用 .deb。完整流程与命令手册见 [https://github.com/invince/YAET/wiki/headless-cli](https://github.com/invince/YAET/wiki/headless-cli)。
 
 **CLI 模式只负责同步 profile secret，不负责创建。** 无头模式没有 GUI 配置编辑器，请先在桌面版里创建或轮换连接及其凭据。典型场景：在 PC 上配置好所有连接 → 同步到自建 Gitea → 准备一台 Ubuntu Server → 安装 Hermes → 再安装 YAET headless CLI 并执行 `cloud setup` / `cloud download` 同步配置。之后 Hermes 就能通过 MCP 调用 `yaet_profiles`，访问这些预先配置好的远程连接，全程拿不到密码。
 
@@ -267,7 +267,7 @@ LoadCredential=yaet_master_key:/etc/yaet/yaet_master_key
 - **动态前端加载**：外部插件的前端 bundle 在运行时通过 IPC 加载 — 无需重新构建
 - **共享 UI**：插件可以复用核心组件，如 `TerminalComponent`、`FileExplorerComponent` 和 `RemoteTerminalProfileFormComponent`
 - **3 个示例插件**：参见 [`ext-plugins-example/`](ext-plugins-example/) — WebDAV、SPICE、S3
-- 详见 [docs/plugin-development.md](docs/plugin-development.md) 了解如何编写自己的插件
+- 详见 [https://github.com/invince/YAET/wiki/plugin-development](https://github.com/invince/YAET/wiki/plugin-development) 了解如何编写自己的插件
 
 ## 环境要求
 
@@ -318,7 +318,7 @@ irm https://raw.githubusercontent.com/invince/YAET/master/install.ps1 | iex
 
 预编译安装包（`.exe`、`.AppImage`、`.deb`、`.dmg`/`.zip`）发布在 https://github.com/invince/YAET-RELEASE。
 
-无显示器的服务器请用 `.deb` 包，并按 [docs/headless-cli.md](docs/headless-cli.md) 做无头初始化（`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`）。
+无显示器的服务器请用 `.deb` 包，并按 [https://github.com/invince/YAET/wiki/headless-cli](https://github.com/invince/YAET/wiki/headless-cli) 做无头初始化（`doctor --fix-shim` → `masterkey set` → `cloud setup` → `cloud download`）。
 
 3. **重新编译原生模块**（安装失败时执行）
    ```bash

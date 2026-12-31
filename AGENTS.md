@@ -2,7 +2,7 @@
 
 Orientation for an AI agent (or a human in a hurry) working in this repo.
 It is deliberately short: the rules below are the ones that have tests behind
-them. Everything else lives in `docs/` and is linked at the bottom.
+them. Everything else lives in the [GitHub wiki](https://github.com/invince/YAET/wiki) and is linked at the bottom.
 
 **YAET** is an Electron + Angular desktop app that manages terminal and file
 connections to many hosts. Every connection type is a plugin. The same
@@ -77,7 +77,7 @@ back/src/runtime/
   credentials/         profile resolution, master key
 plugins/               one directory per connection type (manifest + back + front)
 front/                 Angular renderer
-docs/                  the reference material (see below)
+wiki (GitHub)          the reference material (see below)
 ```
 
 `runtime/` has no Electron dependency and must keep it that way: Electron lives
@@ -168,9 +168,9 @@ applied to human routes by design.
 
 ## Read more
 
-- `docs/execution-lifecycle.md` — the lifecycle, log format, dispatch points
-- `AI-Integration.md` — tool surfaces, why MCP/ACP/chat agree, agent boundaries
-- `docs/plugin-development.md` — writing a connector plugin
-- `docs/headless-cli.md` — CLI/scripting surface and its guarantees
+- [Execution Lifecycle](https://github.com/invince/YAET/wiki/execution-lifecycle) — the lifecycle, log format, dispatch points
+- [AI Integration](https://github.com/invince/YAET/wiki/AI-Integration) — tool surfaces, why MCP/ACP/chat agree, agent boundaries
+- [Plugin Development](https://github.com/invince/YAET/wiki/plugin-development) — writing a connector plugin
+- [Headless CLI](https://github.com/invince/YAET/wiki/headless-cli) — CLI/scripting surface and its guarantees
 - `CHANGELOG.md` — what changed and why, per release
-- `docs/plugin-runtime-performance.md` — child-process runtime perf baseline/gate
+- [Plugin Runtime Performance](https://github.com/invince/YAET/wiki/plugin-runtime-performance) — child-process runtime perf baseline/gate
