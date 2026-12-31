@@ -204,6 +204,26 @@ body {
   --mdc-dialog-headline-color: #{t.$color-header-text-light};
 }
 
+// Keep every dialog within the window; scroll the content instead of letting
+// the action buttons fall below the viewport.
+.mat-mdc-dialog-surface {
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mat-mdc-dialog-title,
+.mat-mdc-dialog-actions {
+  flex-shrink: 0;
+}
+
+.mat-mdc-dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 // Dialog backdrop
 .cdk-overlay-backdrop {
   background: rgba(0, 0, 0, 0.6);

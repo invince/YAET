@@ -47,7 +47,7 @@ mat-form-field {
 
 ::ng-deep .cloud-dialog .mat-mdc-dialog-content {
   max-height: none;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 ::ng-deep .cloud-dialog .mat-mdc-dialog-title {
