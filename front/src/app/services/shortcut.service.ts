@@ -126,7 +126,7 @@ export class ShortcutService {
       return;
     }
 
-    if (ctrl && shift && key === 'i') {
+    if (ctrl && shift && key === 'a') {
       event.preventDefault();
       // Smart single shortcut: closed → open + focus; open but input not
       // focused → focus; input focused → close. One key cycles everything.

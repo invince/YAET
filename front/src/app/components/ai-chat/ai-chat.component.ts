@@ -340,7 +340,7 @@ export class AiChatComponent implements OnInit, AfterViewInit {
 
   toggleChat() {
     // Close = hide only. A run keeps going in the background (same as the
-    // toolbar button / Ctrl+Shift+I) — reopen to see its progress. Stop is
+    // toolbar button / Ctrl+Shift+A) — reopen to see its progress. Stop is
     // the only thing that aborts a run.
     if (this.aiChatService.isOpen && this.pendingCommand) {
       // A pending approval can't be answered while hidden — deny it rather

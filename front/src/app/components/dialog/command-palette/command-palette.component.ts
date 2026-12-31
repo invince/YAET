@@ -208,7 +208,7 @@ export class CommandPaletteComponent {
       {
         id: 'action-ai-chat',
         label: 'Toggle AI Chat',
-        hint: 'Ctrl+Shift+I',
+        hint: 'Ctrl+Shift+A',
         group: 'ACTION',
         icon: 'smart_toy',
         keywords: 'assistant ai agent llm',
